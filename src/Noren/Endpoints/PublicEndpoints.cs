@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Http.Features;
 using Noren.Data;
 using Noren.Services;
 
@@ -6,6 +7,9 @@ namespace Noren.Endpoints;
 /// <summary>画面ではない URL (生きているかの確認・Webhook・ダウンロード・商品画像)。</summary>
 public static class PublicEndpoints
 {
+    /// <summary>Webhook の本文の上限 (1 MB)</summary>
+    public const long WebhookMaxBytes = 1024 * 1024;
+
     static IResult Text(int status, string body) => Results.Text(body, "text/plain; charset=utf-8", statusCode: status);
 
     /// <summary>RFC 5987 の filename*。日本語のファイル名でも壊れない形 (encodeURIComponent と同じ)</summary>
@@ -23,6 +27,10 @@ public static class PublicEndpoints
         // Stripe のダッシュボードの Webhook 先。扱うイベントは Webhook.cs
         app.MapPost("/api/stripe/webhook", async (HttpContext http, Webhook webhook) =>
         {
+            // Kestrel の本文の上限はアップロードのために外してある。Webhook の本文は数十 KB なので、
+            // 署名を確かめる前に読む量をここで 1 MB に縛る (超えると Kestrel が 413 を返す)
+            if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = WebhookMaxBytes;
+            if (http.Request.ContentLength > WebhookMaxBytes) return Text(413, "本文が大きすぎます");
             // 署名は生の本文に対して付いているので、パースする前の文字列のまま渡す
             using var reader = new StreamReader(http.Request.Body);
             var body = await reader.ReadToEndAsync();

@@ -47,8 +47,16 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 
 var app = builder.Build();
 
-if (Env.Get("PUBLIC_URL") is null)
+foreach (var name in new[] { "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET" })
+    if (Env.Get(name) is null) app.Logger.LogWarning("{Name} が空です。カードなどのオンライン決済は動きません", name);
+// PUBLIC_URL が空だと、メールのリンクを Host ヘッダから作る。Host を偽られると他人宛のメールに別のドメインが載るので、本番では必ず入れる
+if (Env.Get("PUBLIC_URL") is not { } publicUrl)
     app.Logger.LogWarning("PUBLIC_URL が空です。メールのリンクはリクエストの Host から作ります (本番では入れてください)");
+// 間違ったまま動くと、最初の注文や Webhook で 500 になる。起動のときに止める
+else if (!Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out _))
+    throw new InvalidOperationException($"PUBLIC_URL が URL ではありません: {publicUrl}");
+if (Env.Get("SMTP_HOST") is null)
+    app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します");
 
 app.UseForwardedHeaders();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);

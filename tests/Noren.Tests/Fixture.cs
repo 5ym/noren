@@ -56,6 +56,9 @@ public static class TestEnvironment
     public static void Set()
     {
         System.Environment.SetEnvironmentVariable("STRIPE_WEBHOOK_SECRET", "whsec_test_secret");
+        // Stripe の API は偽の HttpMessageHandler で受ける (StripeApiTests)。本物には向けない
+        System.Environment.SetEnvironmentVariable("STRIPE_SECRET_KEY", "sk_test_dummy");
+        System.Environment.SetEnvironmentVariable("STRIPE_API_URL", "http://stripe.test");
         System.Environment.SetEnvironmentVariable("SHOP_MAIL_TO", "shop@example.test");
         System.Environment.SetEnvironmentVariable("NOTIFY_WEBHOOK_URL", null);
         System.Environment.SetEnvironmentVariable("PUBLIC_URL", null);

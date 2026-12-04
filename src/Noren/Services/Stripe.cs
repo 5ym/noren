@@ -37,10 +37,19 @@ public sealed class StripeApi(IHttpClientFactory http)
     static async Task<JsonObject> Read(HttpResponseMessage res, CancellationToken ct)
     {
         var body = await res.Content.ReadAsStringAsync(ct);
-        var json = JsonNode.Parse(body) as JsonObject;
+        JsonObject? json;
+        try
+        {
+            json = JsonNode.Parse(body) as JsonObject;
+        }
+        catch (JsonException)
+        {
+            // 前段のゲートウェイが返す HTML (502 など)。状態コードと本文を下の例外に残す
+            json = null;
+        }
         if (!res.IsSuccessStatusCode)
         {
-            var message = json?["error"]?["message"]?.GetValue<string>() ?? body;
+            var message = json?["error"]?["message"]?.GetValue<string>() ?? (body.Length > 200 ? body[..200] : body);
             throw new StripeException($"Stripe: {(int)res.StatusCode} {message}", (int)res.StatusCode);
         }
         return json ?? throw new StripeException("Stripe: 応答が JSON ではありません", (int)res.StatusCode);
