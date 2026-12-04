@@ -1,0 +1,61 @@
+@inherits LayoutComponentBase
+@inject Settings Settings
+
+@{
+    var shop = Settings.Shop();
+    var path = "/" + Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0];
+    var role = Http?.Items["role"] as string;
+}
+
+<PageTitle>@shop.Name</PageTitle>
+<HeadContent>
+    @if (shop.Tagline != "")
+    {
+        <meta name="description" content="@shop.Tagline" />
+    }
+</HeadContent>
+
+<div class="site">
+    <header class="bar">
+        <nav class="page bar-in" aria-label="サイト">
+            <a class="logo" href="/"><Logo />@shop.Name</a>
+            <span class="grow"></span>
+            @if (role is not null)
+            {
+                <a class="nav-link" href="/staff">スタッフ</a>
+            }
+            @if (role == "admin")
+            {
+                <a class="nav-link" href="/admin">管理</a>
+            }
+            <a class="nav-link" href="/" aria-current="@(path == "/" ? "page" : null)">商品一覧</a>
+            <a class="nav-link" href="/about" aria-current="@(path == "/about" ? "page" : null)">お店について</a>
+        </nav>
+    </header>
+    <main class="page grow">
+        @Body
+    </main>
+    @* 誰の店か・どこで確かめられるか・どう連絡するかを全ページの足元に置く。中身は管理画面の「お店の設定」 *@
+    <footer class="foot">
+        <div class="page foot-in">
+            <nav class="foot-links" aria-label="ご案内">
+                <a href="/about">お店について</a>
+                <a href="/tokushoho">特定商取引法に基づく表記</a>
+                @if (shop.Email != "")
+                {
+                    <a href="mailto:@shop.Email"><Icon Name="mail" Size="1rem" />@shop.Email</a>
+                }
+                @foreach (var link in shop.Links)
+                {
+                    <a href="@link.Href" rel="noopener me" target="_blank">@link.Label</a>
+                }
+            </nav>
+            <p class="tiny muted">© @shop.Name@(shop.Owner != "" ? $" {shop.Owner}" : "")</p>
+        </div>
+    </footer>
+</div>
+
+@code {
+    [Inject] NavigationManager Nav { get; set; } = default!;
+    [CascadingParameter] HttpContext? Http { get; set; }
+}

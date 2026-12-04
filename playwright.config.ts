@@ -24,7 +24,11 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    command: "bun run build && bun e2e/serve.ts",
+    // NOREN_APP=dotnet は .NET のアプリ (移し終えるまでは公開ページだけ。package.json の test:e2e)
+    command:
+      process.env.NOREN_APP === "dotnet"
+        ? "dotnet build src/Noren -nologo -v q && bun e2e/serve.ts"
+        : "bun run build && bun e2e/serve.ts",
     url: "http://127.0.0.1:4173/api/health",
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,

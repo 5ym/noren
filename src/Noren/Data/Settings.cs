@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using Dapper;
 using Noren.Domain;
 
 namespace Noren.Data;
@@ -20,12 +19,18 @@ public sealed partial class Settings(Db db)
     [GeneratedRegex(@"^https?://[^\s]+$", RegexOptions.IgnoreCase)]
     private static partial Regex HttpUrl();
 
+    sealed record Row
+    {
+        public string Key { get; init; } = "";
+        public string Value { get; init; } = "";
+    }
+
     static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     Dictionary<string, string> ReadAll()
     {
         using var c = db.Open();
-        return c.Query<(string Key, string Value)>("SELECT key, value FROM setting").ToDictionary(r => r.Key, r => r.Value);
+        return c.Query<Row>("SELECT key AS Key, value AS Value FROM setting").ToDictionary(r => r.Key, r => r.Value);
     }
 
     /// <summary>店の情報。まだ設定していない項目は見本の値。毎回 DB から読む (安い)</summary>

@@ -20,28 +20,28 @@ noren を SvelteKit + Bun から .NET (ASP.NET Core と Blazor) に書き換え�
 
 ## 機能の対応
 
-| SvelteKit の今のもの                                      | .NET での置き場                                                            |
-| --------------------------------------------------------- | -------------------------------------------------------------------------- |
-| `src/lib/server/db.ts` (bun:sqlite)                       | `Data/Db.cs` (Microsoft.Data.Sqlite + Dapper)                              |
-| `src/lib/server/products.ts`                              | `Data/Products.cs`                                                         |
-| `src/lib/server/purchase.ts`                              | `Data/Orders.cs`                                                           |
-| `src/lib/server/settings.ts`、`src/lib/shop.ts`           | `Data/Settings.cs`、`Domain/Shop.cs`                                       |
-| `src/lib/server/random.ts`                                | `Data/Random.cs`                                                           |
-| `src/lib/server/selection.ts`                             | `Domain/Selection.cs`                                                      |
-| `src/lib/richtext.ts`                                     | `Domain/RichText.cs` (同じ許可リスト・同じ出力)                            |
-| `src/lib/product.ts`、`src/lib/order.ts`                  | `Domain/Product.cs`、`Domain/Order.cs`                                     |
-| `src/lib/server/stripe.ts`・`checkout.ts`・`webhook.ts`   | `Services/` (Stripe.net)                                                   |
-| `src/lib/server/smtp.ts`・`mail.ts`・`deliver.ts`         | `Services/` (MailKit。件名と本文は今の文のまま)                            |
-| `src/lib/server/oidc.ts`・`session.ts`、`hooks.server.ts` | `Services/` (ASP.NET Core の OpenID Connect と、DB に持つセッション)       |
-| `src/lib/server/qr.ts` (qrcode)                           | `Services/` (QRCoder で SVG)                                               |
-| `src/lib/server/notify.ts`・`square.ts`・`download.ts`    | `Services/`                                                                |
-| `src/routes/**/+page.svelte`                              | `Components/Pages/*.razor` (Static SSR)                                    |
-| `src/routes/**/+server.ts`                                | Minimal API (`Endpoints/`)                                                 |
-| Blades (Pico) の CSS                                      | `wwwroot/app.css` (denpa の色・間隔・角丸の値を写す。npm は使わない)       |
-| Tiptap のエディタ                                         | `wwwroot/js/editor.js` (contenteditable。依存なし)                         |
-| html5-qrcode の読み取り                                   | `wwwroot/js/scan.js` (BarcodeDetector。無い端末は barcode-detector で補う) |
-| `tests/*.test.ts` (bun test)                              | `tests/Noren.Tests` (TUnit)                                                |
-| `e2e/*.spec.ts` (Playwright)                              | そのまま使う。`e2e/serve.ts` が .NET のアプリを起動する                    |
+| SvelteKit の今のもの                                      | .NET での置き場                                                                  |
+| --------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `src/lib/server/db.ts` (bun:sqlite)                       | `Data/Db.cs`・`Data/Sql.cs` (Microsoft.Data.Sqlite と、自前の小さな読み書き)     |
+| `src/lib/server/products.ts`                              | `Data/Products.cs`                                                               |
+| `src/lib/server/purchase.ts`                              | `Data/Orders.cs`                                                                 |
+| `src/lib/server/settings.ts`、`src/lib/shop.ts`           | `Data/Settings.cs`、`Domain/Shop.cs`                                             |
+| `src/lib/server/random.ts`                                | `Data/Random.cs`                                                                 |
+| `src/lib/server/selection.ts`                             | `Domain/Selection.cs`                                                            |
+| `src/lib/richtext.ts`                                     | `Domain/RichText.cs` (同じ許可リスト・同じ出力)                                  |
+| `src/lib/product.ts`、`src/lib/order.ts`                  | `Domain/Product.cs`、`Domain/Order.cs`                                           |
+| `src/lib/server/stripe.ts`・`checkout.ts`・`webhook.ts`   | `Services/Stripe.cs`・`Checkout.cs` (HttpClient で自前。署名の検証も自前)        |
+| `src/lib/server/smtp.ts`・`mail.ts`・`deliver.ts`         | `Services/Smtp.cs`・`Mailer.cs` (smtp.ts を移した自前。件名と本文は今の文のまま) |
+| `src/lib/server/oidc.ts`・`session.ts`、`hooks.server.ts` | `Services/` (oidc.ts を移した自前と、DB に持つセッション)                        |
+| `src/lib/server/qr.ts` (qrcode)                           | `Services/` (QRCoder で SVG)                                                     |
+| `src/lib/server/notify.ts`・`square.ts`・`download.ts`    | `Services/`                                                                      |
+| `src/routes/**/+page.svelte`                              | `Components/Pages/*.razor` (Static SSR)                                          |
+| `src/routes/**/+server.ts`                                | Minimal API (`Endpoints/`)                                                       |
+| Blades (Pico) の CSS                                      | `wwwroot/app.css` (denpa の色・間隔・角丸の値を写す。npm は使わない)             |
+| Tiptap のエディタ                                         | `wwwroot/js/editor.js` (contenteditable。依存なし)                               |
+| html5-qrcode の読み取り                                   | `wwwroot/js/scan.js` (BarcodeDetector。無い端末は zxing-wasm を Worker で)       |
+| `tests/*.test.ts` (bun test)                              | `tests/Noren.Tests` (TUnit)                                                      |
+| `e2e/*.spec.ts` (Playwright)                              | そのまま使う。`NOREN_APP=dotnet` で `e2e/serve.ts` が .NET のアプリを起動する    |
 
 ## 画面の描き方 (レンダーモード)
 
@@ -87,7 +87,8 @@ NuGet の大きさは nupkg の大きさで、複数の TFM を含むので実�
 | linq2db                                        | 3,337  | 6.6.0 (2026-11-18)    | 2026-12-04     | 752                 | MIT        | 14.7 MB                      | 29,940,103  |
 | sqlite-net-pcl                                 | 4,454  | 1.11.285 (2026-07-13) | 2026-07-13     | 620                 | MIT        | 263 KB                       | 25,911,027  |
 
-**Microsoft.Data.Sqlite に Dapper を重ねます。** 今の SQL をそのまま移せて、書き換えの前後で同じ文が DB に届きます。
+**Microsoft.Data.Sqlite だけを使い、Dapper は使いません。** SQLite は .NET に入っていないので、Microsoft.Data.Sqlite は外せません。今の SQL をそのまま移せて、書き換えの前後で同じ文が DB に届きます。
+Dapper で使うのは、引数を `@名前` に渡すこと・`IN @list` を広げること・行を型に詰めることの 3 つだけでした。`Data/Sql.cs` の 100 行ほどで足りるので、自前にしました (最初の PR では Dapper を使い、2 本目で外した)。
 テーブルは 6 つで、マイグレーションも変更追跡も要らないので、EF Core と linq2db は重さに見合いません。sqlite-net-pcl はテーブルの形を型から作るので、今のテーブルを読むのに向きません。
 
 #### Stripe
@@ -99,8 +100,9 @@ NuGet の大きさは nupkg の大きさで、複数の TFM を含むので実�
 | ServiceStack.Stripe                    | 5,499 | 10.5.0 (2026-11-11) | 2026-12-01     | 35               | 商用の規約 | 248 KB + 依存 | 564,334     |
 | Soenneker.Stripe.* (Stripe.net を包む) | 不明  | 11.0.x              | 不明           | 不明             | 不明       | 不明          | 545,207     |
 
-**Stripe.net を使います。** Checkout Session の作成と取得、PaymentIntent の取得、Webhook の署名の検証がそろっています。
-署名の検証を自前で書くと、時刻の許容幅や比べ方を間違える余地が残ります。e2e の偽の Stripe には `STRIPE_API_URL` を `StripeClient` の `apiBase` に渡してつなぎます。
+**HttpClient で自前に書きます。** 呼ぶのは Checkout Session の作成と取得、PaymentIntent の取得の 3 つの API だけで、Stripe.net (14.6 MB) は大きすぎます。
+送るのはフォームの形 (`line_items[0][price_data][currency]` のような括弧の名前)、受けるのは JSON で、どちらも標準の HttpClient と System.Text.Json で扱えます。e2e の偽の Stripe には `STRIPE_API_URL` で向けます。
+Webhook の署名 (`t=<秒>,v1=<HMAC-SHA256>`) も自前で確かめます。時刻の許容幅は Stripe の SDK と同じ 300 秒、比べるのは時間が一定の比較 (`CryptographicOperations.FixedTimeEquals`) で、どちらもテストで確かめています (`WebhookTests`)。
 
 #### メールの送信 (SMTP)
 
@@ -112,7 +114,8 @@ NuGet の大きさは nupkg の大きさで、複数の TFM を含むので実�
 | jcamp.FluentEmail (フォーク)          | 80    | 5.0.0 (2026-12-02)   | 2026-12-02     | 0                | MIT        | 不明   | 584,709               |
 | Rebex.Smtp / Mail.dll                 | 不明  | 8.0.9820 / 3.0.26318 | 不明           | 不明             | 商用       | 不明   | 1,412,752 / 6,898,179 |
 
-**MailKit を使います。** 465 番の TLS と 587 番の STARTTLS の両方を扱えて、添付と日本語の件名のエンコードも任せられます。
+**今の smtp.ts を C# に移します (MailKit は使いません)。** 送るのは 1 つのリレーへの 1 通ずつで、使う手順は EHLO・STARTTLS・AUTH LOGIN・MAIL・RCPT・DATA だけです。TcpClient と SslStream で 270 行ほどに収まり、MailKit (6.6 MB) は大きすぎます。
+組み立てるメールの形 (境界の文字列・件名の encoded-word の割り方・添付の `filename*`) も今と同じなので、e2e の偽の SMTP が今のまま読めます。465 番の TLS と 587 番の STARTTLS の両方を扱います。
 組み込みの SmtpClient は、Microsoft の docs が新しいコードでは使わないよう書いています。FluentEmail はテンプレートの層で、このアプリには要りません。
 
 #### OpenID Connect のログイン
@@ -125,8 +128,9 @@ NuGet の大きさは nupkg の大きさで、複数の TFM を含むので実�
 | Duende.IdentityModel.OidcClient                          | 177    | 7.1.1 (2026-10-16)  | 2026-12-01     | 2                       | Apache-2.0 | 425 KB          | 5,122,742   |
 | 自前 (今の oidc.ts を移す)                               | -      | -                   | -              | -                       | -          | 0               | -           |
 
-**公式の OpenIdConnect を使います。** 認可コードと PKCE、ID トークンの署名の検証、discovery と鍵の取得がそろっています。
-ログインのあとは今と同じく DB の `session` に控えを書き、クッキー `noren_session` で読みます。ロールの読み方 (`roles`・`groups`・`OIDC_ROLE_CLAIM` のパス) と、断るときの文は今のものを移します。
+**今の oidc.ts を C# に移します (公式の OpenIdConnect も使いません)。** 認可コードと PKCE、discovery、ID トークンの RS256 の署名の検証は、標準の HttpClient・RSA・System.Text.Json で書けて、今のコードもコメントを入れて 400 行ほどです。
+公式のものは認証の仕組み (クッキー認証・チャレンジ) とまとめて使う作りで、ログインのあとに DB の `session` に控えを書き、クッキー `noren_session` で読む今の形に合わせるには、イベントを差し替えて回り道をすることになります。
+ロールの読み方 (`roles`・`groups`・`OIDC_ROLE_CLAIM` のパス) と、断るときの文は今のものを移し、今の `tests/oidc.test.ts` を同じ値で移して確かめます。
 Duende の 2 つは、外の API を呼ぶためのトークンの更新と、デスクトップ・モバイルのアプリ向けです。OpenIddict は IdP も作れる大きな仕組みで、ログインするだけには大きすぎます。
 
 #### QR の SVG
@@ -172,21 +176,61 @@ Trix は段落を `div` と `br` で、見出しを `h1` で持ち、下線が�
 execCommand は MDN で非推奨と書かれていますが、主なブラウザは全部動き、代わりの API はありません。ブラウザが出す `b`・`i`・`strike` は sanitizer が `strong`・`em`・`s` に寄せます。保存した HTML は必ずサーバで sanitize します。
 execCommand が使えなくなったときは Squire (同じく contenteditable の上に作られていて、段落のタグを `p` に指定できる) に移します。
 
+Blazor の部品として配られているエディタも比べました (2026-12-04)。「HTML を保つか」は、今の説明 (`p`・`h2`・`h3`・`u`・`ul`・`ol`・`blockquote`・`pre`・`hr`・`a`) を読み込んで、そのまま保存したときに同じ HTML が返るかです。
+
+| 候補                                 | ★     | 最新 (公開日)        | Static SSR で動くか | HTML を保つか                                                     | ライセンス        |
+| ------------------------------------ | ----- | -------------------- | ------------------- | ----------------------------------------------------------------- | ----------------- |
+| Blazored.TextEditor (Quill を包む)   | 329   | 1.1.3 (非推奨と表示) | 動かない            | 保たない (`ul` が `ol[data-list=bullet]`、`pre` と `hr` が変わる) | MIT               |
+| Radzen.Blazor の HtmlEditor          | 4,393 | 13.4.2 (2026-12-02)  | 動かない            | 一部 (書式を `span style` で付ける)                               | MIT               |
+| MudExRichTextEditor (Quill を包む)   | 139   | 9.5.7                | 動かない            | 保たない                                                          | MIT               |
+| Tizzani.MudBlazor.HtmlEditor (Quill) | 67    | 2.3.0 (2024-12-25)   | 動かない            | 保たない                                                          | MIT               |
+| Spillgebees.Blazor.RichTextEditor    | 20    | 3.1.0                | 動かない            | 保たない                                                          | MIT               |
+| TinyMCE.Blazor                       | 57    | 2.2.2                | 動かない            | 一部                                                              | 本体は GPL か商用 |
+| Lumeo.Editor (Tiptap を包む)         | 24    | 5.17.0               | 動かない            | 一部 (`li` の中を `p` で包む)                                     | MIT               |
+| Syncfusion・Telerik・DevExpress      | -     | -                    | 動かない            | 確かめていない                                                    | 商用              |
+
+どれも Interactive Server か WebAssembly の部品で、全部の画面を Static SSR で描くこのアプリでは動きません。動かせたとしても、今の HTML をそのまま保てるものがありません。
+このため上の結論のとおり、`wwwroot/js/editor.js` に contenteditable のエディタを書き、フォームの隠し欄に HTML を入れて送ります。
+
 #### QR をカメラで読む (ブラウザ)
 
-| 候補                                                       | ★     | 最新 (公開日)      | 最後のコミット | 開いている issue | ライセンス | 配る量 (raw / gzip)                 | npm の週の DL |
-| ---------------------------------------------------------- | ----- | ------------------ | -------------- | ---------------- | ---------- | ----------------------------------- | ------------- |
-| BarcodeDetector API (ブラウザに組み込み)                   | -     | -                  | -              | -                | -          | 0                                   | -             |
-| barcode-detector (BarcodeDetector の polyfill、zxing-wasm) | 247   | 3.2.5 (2026-11-24) | 2026-11-24     | 1                | MIT        | 45 KB / 15 KB + wasm 946 KB         | 5,451,765     |
-| qr-scanner                                                 | 2,904 | 1.4.2 (2022-11-23) | 2024-03-30     | 118              | MIT        | 16 KB / 6 KB + worker 44 KB / 10 KB | 673,789       |
-| jsQR                                                       | 4,052 | 1.4.0 (2021-04-24) | 2026-05-15     | 98               | Apache-2.0 | 257 KB / 57 KB                      | 8,043,704     |
-| html5-qrcode (今使っている)                                | 6,256 | 2.3.8 (2023-04-15) | 2026-11-28     | 459              | Apache-2.0 | 375 KB / 108 KB                     | 2,043,243     |
-| @zxing/browser                                             | 320   | 0.2.1 (2026-07-06) | 2026-07-06     | 56               | MIT        | 441 KB / 111 KB + 362 KB            | 2,270,039     |
+| 候補                                                       | ★     | 最新 (公開日)      | 最後のコミット | 開いている issue | ライセンス | 配る量 (raw / gzip)                  | npm の週の DL |
+| ---------------------------------------------------------- | ----- | ------------------ | -------------- | ---------------- | ---------- | ------------------------------------ | ------------- |
+| BarcodeDetector API (ブラウザに組み込み)                   | -     | -                  | -              | -                | -          | 0                                    | -             |
+| zxing-wasm (読み取りだけの IIFE)                           | 304   | 3.1.8 (2026-11-24) | 2026-11-30     | 3                | MIT        | 39 KB / 13 KB + wasm 946 KB / 411 KB | 6,781,729     |
+| barcode-detector (BarcodeDetector の polyfill、zxing-wasm) | 247   | 3.2.5 (2026-11-24) | 2026-11-24     | 1                | MIT        | 45 KB / 15 KB + wasm 946 KB          | 5,451,765     |
+| qr-scanner                                                 | 2,904 | 1.4.2 (2022-11-23) | 2024-03-30     | 118              | MIT        | 16 KB / 6 KB + worker 44 KB / 10 KB  | 673,789       |
+| jsQR                                                       | 4,052 | 1.4.0 (2021-04-24) | 2026-05-15     | 98               | Apache-2.0 | 257 KB / 57 KB                       | 8,043,704     |
+| html5-qrcode (今使っている)                                | 6,256 | 2.3.8 (2023-04-15) | 2026-11-28     | 459              | Apache-2.0 | 375 KB / 108 KB                      | 2,043,243     |
+| @zxing/browser                                             | 320   | 0.2.1 (2026-07-06) | 2026-07-06     | 56               | MIT        | 441 KB / 111 KB + 362 KB             | 2,270,039     |
 
-**BarcodeDetector を使い、無い端末では barcode-detector の polyfill を読み込みます。** polyfill は標準と同じ API なので、読み取りのコードは 1 つで済みます。
-BarcodeDetector は Android の Chrome では使えますが、iOS の Safari では既定で無効、Firefox には無く、Windows と Linux の Chrome にもありません (MDN の browser-compat-data、2026-12-04)。受付のスマホは iOS のことが多いので、polyfill は外せません。
+**BarcodeDetector を使い、無い端末では zxing-wasm を Web Worker で動かします。** 同じ作りを todoroku (Forgejo の doa/todoroku、`src/lib/qr-worker.ts`) で使っていて、そちらに合わせます。
+BarcodeDetector は Android の Chrome では使えますが、iOS の Safari では既定で無効、Firefox には無く、Windows と Linux の Chrome にもありません (MDN の browser-compat-data、2026-12-04)。受付のスマホは iOS のことが多いので、代わりの読み取りは外せません。
+`BarcodeDetector.detect` が 1 回でも例外を出したら、その画面ではずっと zxing-wasm に切り替えます。読み取りは Worker の中で動かすので、カメラの映像の表示が止まりません。
+barcode-detector の polyfill は中身が同じ zxing-wasm で、標準の API の形に包む層のぶんだけ大きくなるので使いません (持ち主の判断、2026-12-04)。
 qr-scanner は小さいものの 2022 年からリリースが無く、jsQR は 2021 年で止まっています。html5-qrcode と @zxing/browser は大きく、html5-qrcode は 2023 年からリリースがありません。
-polyfill と wasm は自分のサーバから配ります (外の CDN に頼らない)。スタッフの画面でだけ、BarcodeDetector が無いときに読み込みます。
+zxing-wasm の JS (`dist/iife/reader/index.js`) と wasm (`dist/reader/zxing_reader.wasm`) は自分のサーバから配ります (外の CDN に頼らない)。`prepareZXingModule` の `locateFile` で wasm の URL を自分のサーバに向けます。スタッフの画面でだけ、BarcodeDetector が無いときに読み込みます。
+
+#### 減らした依存と残した依存
+
+**標準のライブラリか短い自前のコードで足りるものは使いません。** 残したのは、標準に無く、自前にすると長くなるものだけです。
+
+| 依存                                              | 扱い     | 理由                                                                                         |
+| ------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------- |
+| Microsoft.Data.Sqlite                             | 残した   | SQLite は .NET に入っていない                                                                |
+| Dapper                                            | 外した   | 使うのは引数・`IN`・行を型に詰める 3 つだけ。`Data/Sql.cs` (100 行ほど) で足りる             |
+| Stripe.net                                        | 使わない | 呼ぶ API は 3 つ。HttpClient と HMAC で足りる                                                |
+| MailKit                                           | 使わない | 1 つのリレーへの送信だけ。今の smtp.ts を移した                                              |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect | 使わない | DB に持つセッションの今の形に合わない。今の oidc.ts を移す                                   |
+| HtmlSanitizer                                     | 使わない | 出力を今と 1 文字も変えないため、今の sanitizer を移した                                     |
+| QRCoder                                           | 残した   | QR の符号化 (誤り訂正・マスクの選び方) は自前にすると長い                                    |
+| Blazor のエディタの部品                           | 使わない | Static SSR で動かず、今の HTML を保たない (上の表)                                           |
+| Tiptap (JS)                                       | 外す     | contenteditable の自前のエディタにする                                                       |
+| html5-qrcode (JS)                                 | 外す     | BarcodeDetector と zxing-wasm にする                                                         |
+| zxing-wasm (JS)                                   | 足す     | BarcodeDetector の無い端末 (iOS の Safari など) で QR を読むため。自前にできる大きさではない |
+| Blades (Pico の CSS)                              | 外す     | 使う部品だけを `wwwroot/app.css` に書く                                                      |
+| qrcode・stripe・その他の npm の実行時の依存       | 外す     | .NET の側に移した                                                                            |
+| TUnit・Playwright・@axe-core/playwright           | 残した   | テストだけで使う。配るイメージには入らない                                                   |
 
 ## 画面の組み直し
 
@@ -202,6 +246,9 @@ polyfill と wasm は自分のサーバから配ります (外の CDN に頼ら�
 | 商品カード                                         | 種類ごとの色のグラデーションとアイコン、「詳しく見る →」                 | 画像が無ければ地の色の面にアイコンだけ。カード全体がリンク                                             | 色の面で種類を分ける必要は無く、種類はラベルで示している。押せる所を 1 つにする              |
 | 商品ページ (`/items/<slug>`)                       | 画像・説明・数量・ボタンの並び                                           | 同じ並び。数量の欄と「購入」ボタンを件の面にまとめ、当日払いの予約は「当日払いで予約」を開いた所に出す | 操作をまとめて、どこで決めるかを 1 か所にする                                                |
 | 注文ページ・購入のあと・特定商取引法・お店について | 今の中身                                                                 | 中身は同じ。色と余白を design.md の値に                                                                | -                                                                                            |
+
+トップの紺のバナーの絵と特長のカードを外すことは、持ち主が了承しています (2026-12-04)。
+色はテーマの切り替えを持たず、端末の設定 (`prefers-color-scheme`) で明るい・暗いを選びます。今の SvelteKit のアプリと同じです。
 
 ### スタッフの画面
 
@@ -227,6 +274,7 @@ polyfill と wasm は自分のサーバから配ります (外の CDN に頼ら�
 
 - 単体のテストは `tests/Noren.Tests` (TUnit)。今の `tests/*.test.ts` を同じ名前と同じ値で移す
 - e2e は今の `e2e/*.spec.ts` (Playwright) をそのまま受け入れのテストに使う。`e2e/serve.ts` の偽の IdP・Stripe・SMTP も同じものを使い、起動するアプリだけを .NET に替える
+  - `NOREN_APP=dotnet` を付けると、`e2e/serve.ts` が `dotnet run --project src/Noren` を起動する。移し終えるまでは `bun run test:e2e:dotnet` が、移した画面のテスト (公開ページと、公開ページの axe) だけを .NET に向けて流す。CI の `test:e2e` は SvelteKit のアプリと .NET のアプリの両方を流す
 - 画面を組み直した所だけ、e2e の見つけ方を直す。確かめる中身 (メールの件名と本文、状態の移り方、返す状態コード) は変えない
 - `e2e/screens.spec.ts` が画面ごとに広い画面 (明るい・暗い) とスマホの幅で写しを撮る。書き換えの前後で見比べる
 - ビルドとテストは wslc のコンテナか CI で流す (手元に .NET の SDK を入れない)

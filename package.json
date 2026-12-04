@@ -9,7 +9,8 @@
     "start": "bun ./build",
     "test": "bun test tests && dotnet build Noren.slnx && dotnet run --project tests/Noren.Tests --no-build",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --tsgo",
-    "test:e2e": "playwright test",
+    "test:e2e": "playwright test && bun run test:e2e:dotnet",
+    "test:e2e:dotnet": "NOREN_APP=dotnet playwright test e2e/public.spec.ts e2e/a11y.spec.ts --grep-invert \"ログイン|管理とスタッフ\"",
     "lint": "oxlint && bun fmt --check",
     "format": "oxlint --fix && bun fmt"
   },

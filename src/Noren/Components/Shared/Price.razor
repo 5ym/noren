@@ -1,0 +1,18 @@
+@* 通常価格は Price より高いときだけ。同額や安い「通常価格」は事実と違う表示になる *@
+<span class="price @(Large ? "large" : "")">
+    @if (Product.ListPrice is { } list && list > Product.Price)
+    {
+        <s class="was">@Catalog.Yen(list)</s>
+    }
+    <span class="now">@Catalog.Yen(Product.Price)</span>
+    <span class="tax">@(Product.Price == 0 ? "無料" : "税込")</span>
+    @if (Large && Catalog.OffPercent(Product.Price, Product.ListPrice) is > 0 and var off)
+    {
+        <span class="badge">@(off)%OFF</span>
+    }
+</span>
+
+@code {
+    [Parameter, EditorRequired] public Product Product { get; set; } = default!;
+    [Parameter] public bool Large { get; set; }
+}

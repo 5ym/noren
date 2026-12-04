@@ -1,0 +1,50 @@
+@* 一覧の 1 件。カード全体が商品ページへのリンク *@
+<a href="/items/@P.Slug" class="card">
+    <figure class="card-pic">
+        @if (P.ImageUrl is { } src)
+        {
+            <img src="@src" alt="" loading="lazy" />
+        }
+        else
+        {
+            <span class="card-blank"><Icon Name="@KindIcon(P)" Size="3rem" /></span>
+        }
+    </figure>
+    <div class="card-body">
+        <h3 class="card-title">@P.Name</h3>
+        <div class="cluster">
+            @if (P.Kind != Kind.Download)
+            {
+                <span class="badge">@Kind.Label(P.Kind)</span>
+            }
+            @if (P.Product.WindowsOnly)
+            {
+                <span class="badge info">Windows 専用</span>
+            }
+            @if (P.Off > 0)
+            {
+                <span class="badge">@(P.Off)%OFF</span>
+            }
+            @if (!P.Available)
+            {
+                <span class="badge warn">準備中</span>
+            }
+        </div>
+        @if (P.Lead != "")
+        {
+            <p class="card-lead">@P.Lead</p>
+        }
+        <Price Product="P.Product" />
+    </div>
+</a>
+
+@code {
+    [Parameter, EditorRequired] public ProductView P { get; set; } = default!;
+
+    public static string KindIcon(ProductView p) => p.Kind switch
+    {
+        Kind.Ticket => "ticket",
+        Kind.Goods => "package",
+        _ => p.Product.WindowsOnly ? "monitor" : "file",
+    };
+}

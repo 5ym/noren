@@ -1,4 +1,3 @@
-using Dapper;
 using Microsoft.Data.Sqlite;
 using Noren.Domain;
 
@@ -107,7 +106,7 @@ public sealed class Orders(Db db)
         Run("UPDATE purchase SET sessionId = @sessionId WHERE id = @id", new { id, sessionId });
 
     /// <summary>決済画面を作れなかった注文を消す。</summary>
-    public void Delete(long id) => Run("DELETE FROM purchase WHERE id = @id", new { id });
+    public void DeleteOpen(long id) => Run("DELETE FROM purchase WHERE id = @id AND status = 'open'", new { id });
 
     /// <summary>
     /// Checkout が終わった (completed)。払った人の連絡先と方法を写し、状態を進める。
