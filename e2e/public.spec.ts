@@ -81,7 +81,14 @@ test.describe("公開ページ", () => {
     expect((await request.get("/orders/nope")).status()).toBe(404);
     expect((await request.get("/dl/nope/x/y")).status()).toBe(404);
     // fetch(HTML を要求しない)は 401。画面の読み込みだけログインへ送る
-    for (const path of ["/admin", "/staff", "/staff/o/ABCDEFGHJKLM"]) {
+    // 大文字で書いても同じ (ルーティングは大文字小文字を区別しない)
+    for (const path of [
+      "/admin",
+      "/staff",
+      "/staff/o/ABCDEFGHJKLM",
+      "/ADMIN",
+      "/Staff/List",
+    ]) {
       expect(
         (
           await request.get(path, {
@@ -89,6 +96,13 @@ test.describe("公開ページ", () => {
           })
         ).status(),
       ).toBe(401);
+    }
+    // ファイルの書き込みも、ログインが無ければ 401 (大文字で書いても)
+    for (const path of [
+      "/admin/sample-guide/files/x.txt",
+      "/ADMIN/sample-guide/files/x.txt",
+    ]) {
+      expect((await request.put(path, { data: "x" })).status()).toBe(401);
     }
     const res = await request.get("/staff/scan", {
       headers: { accept: "text/html" },

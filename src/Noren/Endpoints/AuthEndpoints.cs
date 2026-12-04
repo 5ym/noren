@@ -15,8 +15,8 @@ public static class AuthEndpoints
 
     public static Session? User(this HttpContext http) => http.Items[UserKey] as Session;
 
-    static bool Under(PathString path, string root) =>
-        path.Value is { } p && (p == root || p.StartsWith(root + "/", StringComparison.Ordinal));
+    // ルーティングは大文字小文字を区別しないので、ここも区別しない (/ADMIN で門番を抜けられないように)
+    static bool Under(PathString path, string root) => path.StartsWithSegments(root, StringComparison.OrdinalIgnoreCase);
 
     static IResult Text(int status, string body) => Results.Text(body, "text/plain; charset=utf-8", statusCode: status);
 
