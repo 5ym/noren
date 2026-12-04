@@ -1,15 +1,13 @@
 {
-  "extends": "$app/tsconfig",
+  // TypeScript は e2e (Playwright) と、偽の IdP・Stripe・SMTP (e2e/serve.ts) だけ。アプリは .NET (src/Noren)
   "compilerOptions": {
-    "rewriteRelativeImportExtensions": true,
-    "sourceMap": true,
+    "target": "esnext",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "noEmit": true,
     "strict": true,
-    "types": ["bun", "$app/types"],
-    // #lib は package.json の imports で解決されるが、svelte-check --tsgo はそれ経由の
-    // .svelte の型を拾えず、コンポーネントの props が検査されなくなる。同じ対応を paths にも置く
-    "paths": { "#lib/*": ["./src/lib/*"] }
+    "skipLibCheck": true,
+    "types": ["bun"]
   },
-  "include": ["src", "tests", "vite.config.ts"],
-  // .NET のアプリ (src/Noren・tests/Noren.Tests) は見ない。bin・obj の中まで読むと svelte-check が止まる
-  "exclude": ["node_modules", "src/Noren", "tests/Noren.Tests"]
+  "include": ["e2e", "playwright.config.ts"]
 }

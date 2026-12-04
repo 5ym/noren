@@ -18,17 +18,12 @@ export default defineConfig({
     baseURL: "http://127.0.0.1:4173",
     locale: "ja-JP",
     trace: "retain-on-failure",
-    // 本番の前段の代わり。アプリは PROTOCOL_HEADER でこれを見て自分の origin を
-    // http://127.0.0.1:4173 だと知る(e2e/serve.ts)。page も request も載る
+    // 本番の前段 (X-Forwarded-Proto を付ける) の代わり。page も request も載る
     extraHTTPHeaders: { "x-forwarded-proto": "http" },
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    // NOREN_APP=dotnet は .NET のアプリ (package.json の test:e2e)。無ければ SvelteKit のアプリ
-    command:
-      process.env.NOREN_APP === "dotnet"
-        ? "dotnet build src/Noren -nologo -v q && bun e2e/serve.ts"
-        : "bun run build && bun e2e/serve.ts",
+    command: "dotnet build src/Noren -nologo -v q && bun e2e/serve.ts",
     url: "http://127.0.0.1:4173/api/health",
     reuseExistingServer: !process.env.CI,
     timeout: 180_000,

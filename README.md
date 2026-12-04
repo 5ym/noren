@@ -9,22 +9,22 @@ Stripe Checkout で払うとファイルがメールで届くダウンロード�
 - 客はアカウントを作らない。Stripe Checkout で払う(メールアドレスは Stripe が聞く)と、
   **注文ページのリンク**(`/orders/<token>`)がメールで届く。ページには受け取り・入場用の QR と、ダウンロードのリンクが出る
 - 管理者とスタッフは OIDC でログインする。パスワードは持たない
-- 実行時の依存は無い(`dependencies` は空)。Bun と `build/` だけで動く
+- ASP.NET Core (.NET 11) の Blazor の静的 SSR。画面はサーバで組み、JS は QR の読み取りと管理画面の編集などの小さなものだけ
 
 ## 技術スタック
 
-| 領域           | 使用技術                                                                                |
-| -------------- | --------------------------------------------------------------------------------------- |
-| ランタイム     | [Bun](https://bun.sh) 1.4.4                                                             |
-| フレームワーク | [SvelteKit 3](https://svelte.dev/docs/kit)(Svelte 5 / runes)+ adapter-bun               |
-| データベース   | SQLite(`bun:sqlite`、素の SQL の薄い層)                                                 |
-| UI             | [Blades](https://blades.dev/) の Pico(素の CSS、使う部品だけ読む)。明暗は OS に合わせる |
-| 商品説明       | [Tiptap](https://tiptap.dev/)(保存時にサーバで許可したタグだけに落とす)                 |
-| 決済           | Stripe Checkout(オンライン)、現金・Square POS(会場)                                     |
-| メール         | SMTP(自前のクライアント `src/lib/server/smtp.ts`)                                       |
-| ログイン       | OIDC(認可コード + PKCE、自前のクライアント `src/lib/server/oidc.ts`)                    |
-| QR             | 生成はサーバで SVG(`qrcode`)、読み取りは `html5-qrcode`                                 |
-| Lint/Format    | [oxlint](https://oxc.rs/docs/guide/usage/linter) + `bun fmt`                            |
+| 領域         | 使用技術                                                                          |
+| ------------ | --------------------------------------------------------------------------------- |
+| ランタイム   | .NET 11 (ASP.NET Core)。イメージは chiseled の `aspnet`(シェル無し)               |
+| 画面         | Blazor の静的 SSR(Razor コンポーネント)と素の CSS。明暗は OS に合わせる           |
+| データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)          |
+| 商品説明     | contenteditable の小さなエディタ(保存時にサーバで許可したタグだけに落とす)        |
+| 決済         | Stripe Checkout(オンライン。Webhook の署名は Stripe.net)、現金・Square POS(会場)  |
+| メール       | SMTP(自前のクライアント `src/Noren/Services/Smtp.cs`)                             |
+| ログイン     | OIDC(認可コード + PKCE。Microsoft.AspNetCore.Authentication.OpenIdConnect)        |
+| QR           | 生成はサーバで SVG(QRCoder)、読み取りは BarcodeDetector と zxing-wasm             |
+| テスト       | TUnit(単体)、Playwright(e2e)                                                      |
+| Lint/Format  | e2e の TypeScript に [oxlint](https://oxc.rs/docs/guide/usage/linter) + `bun fmt` |
 
 ## 商品の種類
 
@@ -36,7 +36,7 @@ Stripe Checkout で払うとファイルがメールで届くダウンロード�
 | 会場で受け取り   | 注文ページの QR を会場でスタッフが読み、受け渡しを記録する                                      | 種類(サイズ・色など)、当日払いの予約を受けるか |
 | 入場チケット     | 注文ページの QR を受付でスタッフが読み、入場を記録する                                          | 種類(一般・学生など)、当日払いの予約を受けるか |
 
-- 共通: 名前・価格・通常価格(高いときだけ取り消し線と %OFF)・説明(Tiptap)・画像(12 枚まで、1 枚目が代表、並べ替え)・公開/非公開・並び順
+- 共通: 名前・価格・通常価格(高いときだけ取り消し線と %OFF)・説明(見出し・太字・リンクなどの書式つき)・画像(12 枚まで、1 枚目が代表、並べ替え)・公開/非公開・並び順
 - 種類(variant)がある商品は、種類ごとに数量を選ぶ。価格は商品で 1 つ(値段の違うものは別の商品にする)
 - 価格が 0 の商品は Checkout を通さず、メールアドレスとお名前で「申し込む」
 - 「当日払いの予約を受ける」を付けた物販・チケットは、Checkout の代わりに「当日払いで予約する」も選べる。
@@ -104,67 +104,67 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 
 ## 環境変数
 
-[`.env.example`](.env.example) に全部ある。どれも空で起動でき、その機能だけが止まる(起動時のログに出る)。
+[`.env.example`](.env.example) に全部ある。`PUBLIC_URL` のほかはどれも空で起動でき、その機能だけが止まる(起動時のログに出る)。
 
-| 変数                                                           | 中身                                                                                                                                                                                                                                                                                          |
-| -------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `PUBLIC_URL`                                                   | メールのリンク・Stripe の戻り先・QR と OIDC の戻り先に書く origin (パスは付けない。サブパスの下では動かせない)。**本番では必ず入れる**(.NET のアプリは Development 以外で空なら起動しない。空ならリクエストの Host から作るので、Host を偽られると他人宛のメールに別のドメインのリンクが載る) |
-| `DB_PATH`                                                      | SQLite のファイル(既定 `data/noren.db`)                                                                                                                                                                                                                                                       |
-| `PRODUCTS_DIR`                                                 | 商品の画像と送るファイルの置き場(既定 `data/products`)                                                                                                                                                                                                                                        |
-| `SAMPLE_PRODUCTS`                                              | `false` なら最初の起動で見本の商品を入れない                                                                                                                                                                                                                                                  |
-| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET`                  | Stripe のシークレットキーと Webhook の署名の鍵                                                                                                                                                                                                                                                |
-| `STRIPE_API_URL`                                               | Stripe の API の向き先を変える(stripe-mock や e2e の偽 Stripe。本番では入れない)                                                                                                                                                                                                              |
-| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD`      | 送信用の SMTP。587 は STARTTLS、465 は最初から TLS。`SMTP_HOST` が空なら送らずログに出す                                                                                                                                                                                                      |
-| `SMTP_STARTTLS`                                                | `false` で STARTTLS をしない(手元の捕まえ用サーバ向け)                                                                                                                                                                                                                                        |
-| `MAIL_FROM` / `SHOP_MAIL_TO`                                   | 差出人と、注文の控えの宛先。空なら「お店の設定」の問い合わせ先                                                                                                                                                                                                                                |
-| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`        | 管理者・スタッフのログイン                                                                                                                                                                                                                                                                    |
-| `OIDC_ADMIN_ROLE` / `OIDC_STAFF_ROLE` / `OIDC_ROLE_CLAIM`      | ロールの値と、ロールを読む claim                                                                                                                                                                                                                                                              |
-| `OIDC_SCOPE`                                                   | 既定 `openid profile`                                                                                                                                                                                                                                                                         |
-| `SQUARE_APPLICATION_ID` / `SQUARE_CALLBACK_URL`                | 当日販売の Square POS。戻り先の既定は `<origin>/staff/square`                                                                                                                                                                                                                                 |
-| `NOTIFY_WEBHOOK_URL`                                           | Mattermost / Slack の incoming webhook                                                                                                                                                                                                                                                        |
-| `PORT` / `PROTOCOL_HEADER` / `HOST_HEADER` / `BODY_SIZE_LIMIT` | adapter-bun のもの。下の「本番」を参照                                                                                                                                                                                                                                                        |
+| 変数                                                      | 中身                                                                                                                                                                                                                                                                                          |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PUBLIC_URL`                                              | メールのリンク・Stripe の戻り先・QR と OIDC の戻り先に書く origin (パスは付けない。サブパスの下では動かせない)。**本番では必ず入れる**(.NET のアプリは Development 以外で空なら起動しない。空ならリクエストの Host から作るので、Host を偽られると他人宛のメールに別のドメインのリンクが載る) |
+| `DB_PATH`                                                 | SQLite のファイル(既定 `data/noren.db`)                                                                                                                                                                                                                                                       |
+| `PRODUCTS_DIR`                                            | 商品の画像と送るファイルの置き場(既定 `data/products`)                                                                                                                                                                                                                                        |
+| `SAMPLE_PRODUCTS`                                         | `false` なら最初の起動で見本の商品を入れない                                                                                                                                                                                                                                                  |
+| `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET`             | Stripe のシークレットキーと Webhook の署名の鍵                                                                                                                                                                                                                                                |
+| `STRIPE_API_URL`                                          | Stripe の API の向き先を変える(stripe-mock や e2e の偽 Stripe。本番では入れない)                                                                                                                                                                                                              |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | 送信用の SMTP。587 は STARTTLS、465 は最初から TLS。`SMTP_HOST` が空なら送らずログに出す                                                                                                                                                                                                      |
+| `SMTP_STARTTLS`                                           | `false` で STARTTLS をしない(手元の捕まえ用サーバ向け)                                                                                                                                                                                                                                        |
+| `MAIL_FROM` / `SHOP_MAIL_TO`                              | 差出人と、注文の控えの宛先。空なら「お店の設定」の問い合わせ先                                                                                                                                                                                                                                |
+| `OIDC_ISSUER` / `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET`   | 管理者・スタッフのログイン                                                                                                                                                                                                                                                                    |
+| `OIDC_ADMIN_ROLE` / `OIDC_STAFF_ROLE` / `OIDC_ROLE_CLAIM` | ロールの値と、ロールを読む claim                                                                                                                                                                                                                                                              |
+| `OIDC_SCOPE`                                              | 既定 `openid profile`                                                                                                                                                                                                                                                                         |
+| `SQUARE_APPLICATION_ID` / `SQUARE_CALLBACK_URL`           | 当日販売の Square POS。戻り先の既定は `<origin>/staff/square`                                                                                                                                                                                                                                 |
+| `NOTIFY_WEBHOOK_URL`                                      | Mattermost / Slack の incoming webhook                                                                                                                                                                                                                                                        |
+| `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                                                                                                                                                                   |
+| `ASPNETCORE_ENVIRONMENT`                                  | `Development` のときだけ `PUBLIC_URL` が空でも起動する(手元用)                                                                                                                                                                                                                                |
 
 店の名前・問い合わせ先・運営者・リンク・お店についての本文・特定商取引法の表記は、環境変数ではなく
 管理画面の「お店の設定」で書く(DB の `setting` に入る)。何も書かないうちは見本の文が出る。
 
 ## 開発
 
+.NET 11 の SDK と Bun(e2e と整形)を使う。
+
 ```shell
-bun install
-cp .env.example .env   # 使うものだけ埋める
-bun run dev            # http://localhost:5173
+bun install                     # e2e の道具と、QR の読み取りに配る zxing-wasm
+cp .env.example .env            # 使うものだけ埋める (dotnet run は .env を読まないので、シェルで export する)
+ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Noren   # http://localhost:3000
 ```
 
-- Stripe の Webhook を手元に届けるには `stripe listen --forward-to localhost:5173/api/stripe/webhook`
+- Stripe の Webhook を手元に届けるには `stripe listen --forward-to localhost:3000/api/stripe/webhook`
   (表示される `whsec_…` を `STRIPE_WEBHOOK_SECRET` に)
 - `SMTP_HOST` が空ならメールは送らず、内容を標準出力に出す
-- データベースのテーブルは起動時に作る([`db.ts`](src/lib/server/db.ts))。マイグレーションの手順は無い
+- データベースのテーブルは起動時に作る([`Db.cs`](src/Noren/Data/Db.cs))。マイグレーションの手順は無い
 
 | コマンド           | 内容                                                     |
 | ------------------ | -------------------------------------------------------- |
-| `bun run dev`      | 開発サーバー                                             |
-| `bun run build`    | 本番ビルド(`build/`)                                     |
-| `bun run start`    | ビルド済みサーバーを起動                                 |
-| `bun run check`    | 型チェック(svelte-check + TypeScript 7 / tsgo)           |
+| `bun run test`     | 単体テスト(`dotnet build` と TUnit)                      |
+| `bun run test:e2e` | e2e(Playwright。先に `bunx playwright install chromium`) |
+| `bun run check`    | e2e の TypeScript の型チェック(TypeScript 7)             |
 | `bun run lint`     | oxlint と書式の確認(`bun fmt --check`)                   |
 | `bun run format`   | oxlint の自動修正と整形(`bun fmt`)                       |
-| `bun run test`     | 単体テスト                                               |
-| `bun run test:e2e` | e2e(Playwright。先に `bunx playwright install chromium`) |
 
 ## 本番
 
+イメージは main に入るたびに `ghcr.io/5ym/noren` に置かれる(タグは `latest` とコミットの sha)。
+
 ```shell
-bun run build
-DB_PATH=./data/noren.db PRODUCTS_DIR=./data/products bun ./build
+docker run -p 3000:3000 -e PUBLIC_URL=https://shop.example.com 
+  -v noren-data:/usr/src/app/data -v noren-files:/usr/src/app/files ghcr.io/5ym/noren:latest
 ```
 
-- `PUBLIC_URL` に公開の URL を入れる。メールのリンク・Stripe の戻り先・QR・OIDC の戻り先はこれで作る
-- SvelteKit の CSRF 判定は、自分の origin とフォーム送信の `Origin` を突き合わせる。自分の origin は既定で
-  リクエストの `Host` と `https` から求めるので、TLS を終端するリバースプロキシが `Host` をそのまま渡すなら設定は要らない。
-  それ以外(平文 http で直に開く、`Host` を書き換える)は、**ビルド時**に `ORIGIN` を渡して `paths.origin` に埋め込むか、
-  実行時に `PROTOCOL_HEADER` / `HOST_HEADER` を設定する(adapter-bun に実行時の `ORIGIN` は無い)
-- 大きなファイルを管理画面から送るなら `BODY_SIZE_LIMIT` を上げる(Docker イメージは 4G)
-- バックアップするのは `DB_PATH` の SQLite と `PRODUCTS_DIR` の中身
+- `PUBLIC_URL` に公開の URL を入れる(必須)。メールのリンク・Stripe の戻り先・QR・OIDC の戻り先と、フォームの `Origin` の確認はこれで行い、`Host` ヘッダには頼らない
+- TLS は前段(リバースプロキシ・Cloudflare Tunnel など)で終え、`X-Forwarded-Proto` を付けて渡す
+- 本文の大きさは縛らない(管理画面から大きなファイルを送れる。Webhook だけ 1 MB)
+- フォームの改ざん防止の鍵は `DB_PATH` と同じフォルダの `keys/` に置く。入れ替えても開いていた画面のフォームが通る
+- バックアップするのは `DB_PATH` の SQLite(と `keys/`)と `PRODUCTS_DIR` の中身
 
 ### Docker
 
@@ -172,9 +172,8 @@ DB_PATH=./data/noren.db PRODUCTS_DIR=./data/products bun ./build
 docker compose up --build   # http://localhost:3000(.env があれば読む)
 ```
 
-実行イメージは distroless の Bun(シェル無し)で、uid 1000:1000 で動く。
-データは `/usr/src/app/data`(SQLite)と `/usr/src/app/files`(商品の画像とファイル)のボリューム。
-公開ドメインで動かすときは `docker build --build-arg ORIGIN=https://shop.example.com .` か、前段で `Host` をそのまま渡す。
+実行イメージは chiseled の ASP.NET Core(シェル無し)で、uid 1000:1000 で動く。
+データは `/usr/src/app/data`(SQLite と鍵)と `/usr/src/app/files`(商品の画像とファイル)のボリューム。
 
 外まわり(Stripe のダッシュボード、IdP、SMTP、Square、リバースプロキシ)の設定は [docs/deploy.md](docs/deploy.md)。
 
@@ -182,13 +181,13 @@ docker compose up --build   # http://localhost:3000(.env があれば読む)
 
 2 層。どちらも外への通信は無い。
 
-|                    | 何を                                                                                                                                                                                                                                | どう                                                                                                                                           |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `bun run test`     | richtext の sanitize、SMTP の会話、OIDC の token 検証とロール、商品と種類、注文の状態(Webhook・予約・受け渡し・Square)、ダウンロードの期限、お店の設定                                                                              | bun:test。偽 SMTP と偽 IdP はテスト内、Webhook は正しい署名で叩く                                                                              |
-| `bun run test:e2e` | 管理者のログインとロール、種類ごとの商品の作成、Checkout からの購入(ダウンロード・物販・チケット)、メールの注文ページと QR、スタッフの受け取り・入場、当日払いの予約、当日販売(現金・Square)、入金待ち・入金・失効、axe(明暗の両方) | Playwright(Chromium)。[`e2e/serve.ts`](e2e/serve.ts) が偽 IdP・偽 Stripe の API・偽 SMTP・通知の受け口を立ててから `build/` のアプリを起動する |
+|                    | 何を                                                                                                                                                                                                                                | どう                                                                                                                                       |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `bun run test`     | richtext の sanitize、SMTP の会話、OIDC のログインの通しとロール、商品と種類、注文の状態(Webhook の署名・予約・受け渡し・Square)、ダウンロードの期限、お店の設定                                                                    | TUnit([`tests/Noren.Tests`](tests/Noren.Tests))。偽 SMTP と偽 IdP はテスト内、Webhook は正しい署名で叩く                                   |
+| `bun run test:e2e` | 管理者のログインとロール、種類ごとの商品の作成、Checkout からの購入(ダウンロード・物販・チケット)、メールの注文ページと QR、スタッフの受け取り・入場、当日払いの予約、当日販売(現金・Square)、入金待ち・入金・失効、axe(明暗の両方) | Playwright(Chromium)。[`e2e/serve.ts`](e2e/serve.ts) が偽 IdP・偽 Stripe の API・偽 SMTP・通知の受け口を立ててから .NET のアプリを起動する |
 
-e2e は `bun run build` してから。手元で何度も回すときは `bun e2e/serve.ts` を別に上げておけばビルドを待たない
-(`reuseExistingServer`)。CI(`check.yml`)は lint → svelte-check → 単体 → e2e の順。
+手元で何度も回すときは `bun e2e/serve.ts` を別に上げておけば起動を待たない
+(`reuseExistingServer`)。CI(`check.yml`)は lint → 型チェック → 単体 → e2e の順。
 
 ## ライセンス
 

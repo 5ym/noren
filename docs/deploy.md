@@ -53,29 +53,24 @@ Square の開発者ダッシュボードでアプリを作り、アプリケー�
 
 ## 前段のプロキシ
 
-- `PUBLIC_URL=https://shop.example.com` を必ず入れる。メールの注文ページ・ダウンロードのリンク、Stripe の戻り先、
-  QR、OIDC の戻り先はこの origin で作る(入れないとリクエストの `Host` から作るので、`Host` を偽ったリクエストで
-  他人宛のメールに別のドメインのリンクを載せられる)
-- `Host` をそのまま渡し、`X-Forwarded-Proto` を付けるなら `PROTOCOL_HEADER=x-forwarded-proto`
-  (付けないなら https として扱う)。`Host` を書き換えるなら `HOST_HEADER` も。どちらも合わないと、
-  フォームの送信が SvelteKit の CSRF 判定で 403 になる。固定したいときはビルド時の `ORIGIN`
+- `PUBLIC_URL=https://shop.example.com` を必ず入れる(空だと起動しない)。メールの注文ページ・ダウンロードのリンク、Stripe の戻り先、
+  QR、OIDC の戻り先と、フォームの `Origin` の確認はこの origin で行う(`Host` ヘッダには頼らない)
+- TLS は前段で終え、`X-Forwarded-Proto: https` を付けて渡す(付けないと http として扱い、ログインのクッキーに Secure が付かない)
 - 管理画面から大きなファイルを送るなら、プロキシ側の本文の上限とタイムアウトも上げる
   (アプリの進み具合はブラウザ → サーバの送信までで、100% のあとの「サーバで保存しています」はディスクへの書き込み)
 - 予約・申し込みはログイン無しの口で、アプリは同じメールアドレスから 1 時間に 5 件までしか止めない。
   アドレスを変えた連投は止まらないので、前段で IP ごとの回数の制限を付ける(`POST /items/*` に)
-- `CONNECTION_IDLE_TIMEOUT`(Docker イメージは 255 秒)は、何も流れない接続を切るまでの秒数。
-  Webhook でメールを送る間や、大きなファイルを書き切る間に切れないように長めにしてある
 
 ## データとバックアップ
 
 | 何を                     | どこ(Docker イメージ)        |
 | ------------------------ | ---------------------------- |
 | SQLite(商品・注文・設定) | `/usr/src/app/data/noren.db` |
+| フォームの改ざん防止の鍵 | `/usr/src/app/data/keys`     |
 | 商品の画像と送るファイル | `/usr/src/app/files`         |
 
-SQLite は WAL で動いている。動かしたまま写すなら `sqlite3 noren.db ".backup out.db"` か、
-`bun -e 'new (require("bun:sqlite").Database)("noren.db").exec("VACUUM INTO \"out.db\"")'`
-(distroless のイメージにシェルは無いが `bun` は呼べる)。
+SQLite は WAL で動いている。動かしたまま写すなら、ボリュームを別のコンテナにつないで `sqlite3 noren.db ".backup out.db"`
+(アプリのイメージは chiseled でシェルも sqlite3 も無い)。VolSync などのスナップショットで写すのでもよい。
 
 複数のプロセスで同じ DB を開くのは、入れ替えの数秒間だけを想定している(`busy_timeout` で待つ)。
 台数を増やして同時に動かす作りではない。

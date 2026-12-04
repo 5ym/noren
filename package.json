@@ -4,12 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "bun --bun vite dev",
-    "build": "bun --bun vite build",
-    "start": "bun ./build",
-    "test": "bun test tests && dotnet build Noren.slnx && dotnet run --project tests/Noren.Tests --no-build",
-    "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --tsgo",
-    "test:e2e": "NOREN_APP=dotnet playwright test",
+    "test": "dotnet build Noren.slnx && dotnet run --project tests/Noren.Tests --no-build",
+    "check": "tsc --noEmit -p tsconfig.json",
+    "test:e2e": "playwright test",
     "lint": "oxlint && bun fmt --check",
     "format": "oxlint --fix && bun fmt"
   },
@@ -17,28 +14,10 @@
   "devDependencies": {
     "@axe-core/playwright": "^4.14.1",
     "@playwright/test": "^1.65.2",
-    "@sveltejs/adapter-bun": "^1.0.3",
-    "@sveltejs/kit": "^3.5.0",
-    "@sveltejs/vite-plugin-svelte": "^7.3.3",
-    "@sveti/blades": "^3.1.4",
-    "@tiptap/core": "^3.35.1",
-    "@tiptap/pm": "^3.35.1",
-    "@tiptap/starter-kit": "^3.35.1",
     "@types/bun": "^1.4.5",
-    "@types/node": "^26.6.11",
-    "@types/qrcode": "^1.5.6",
     "@typescript/native": "npm:typescript@7",
-    "html5-qrcode": "^2.3.8",
     "oxlint": "^1.96.0",
-    "qrcode": "^1.5.4",
     "stripe": "^23.2.0",
-    "svelte": "^5.60.2",
-    "svelte-check": "^4.7.9",
-    "typescript": "~6.0.3",
-    "vite": "^8.4.1",
     "zxing-wasm": "3.1.8"
-  },
-  "imports": {
-    "#lib/*": "./src/lib/*"
   }
 }

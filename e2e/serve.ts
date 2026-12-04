@@ -2,7 +2,7 @@
  * e2e のときにアプリを起動する側。Playwright の webServer から `bun e2e/serve.ts` で呼ばれる。
  *
  * 本物の IdP・Stripe・SMTP・chat の通知先の代わりを同じプロセスに立ててから、ビルド済みの
- * アプリ(build/index.js)を読み込む。アプリは環境変数しか見ないので、ここで向き先を
+ * .NET のアプリ (src/Noren) を子のプロセスで起動する。アプリは環境変数しか見ないので、ここで向き先を
  * 全部ローカルにすれば、コードに e2e 用の分岐は要らない。
  *
  *   4173  アプリ本体
@@ -21,20 +21,15 @@ const SMTP = 4175;
 const ISSUER = `http://127.0.0.1:${SIDE}/idp`;
 const CLIENT_ID = "noren-e2e";
 
-// ---- 環境。アプリを import する前に決める ------------------------------------------
+// ---- 環境。アプリを起動する前に決める --------------------------------------------
 const TMP = join(import.meta.dir, ".tmp");
 rmSync(TMP, { recursive: true, force: true });
 mkdirSync(TMP, { recursive: true });
 Object.assign(process.env, {
   PORT: String(APP),
   HOST: "127.0.0.1",
-  // .NET のアプリは Development でなければ PUBLIC_URL が無いと起動しない。本番と同じく入れる
+  // アプリは Development でなければ PUBLIC_URL が無いと起動しない。本番と同じく入れる
   PUBLIC_URL: `http://127.0.0.1:${APP}`,
-  // adapter-bun に ORIGIN は無い。前段が付けるはずのヘッダから origin を
-  // 組ませる(無いと https 扱いで、平文の 127.0.0.1 からのフォーム送信が CSRF で 403)。
-  // ヘッダはテスト側が付ける(playwright.config.ts の extraHTTPHeaders)
-  PROTOCOL_HEADER: "x-forwarded-proto",
-  BODY_SIZE_LIMIT: "Infinity",
   DB_PATH: join(TMP, "noren.db"),
   PRODUCTS_DIR: join(TMP, "products"),
   STRIPE_SECRET_KEY: "sk_test_dummy",
@@ -375,33 +370,25 @@ createServer((socket: Socket) => {
   });
 }).listen(SMTP, "127.0.0.1");
 
-// ---- アプリ。NOREN_APP=dotnet なら .NET のアプリ (src/Noren) を子のプロセスで起動する。
-// それ以外は SvelteKit のアプリ。adapter-bun の index.js は import した時点で listen する ----
-if (process.env.NOREN_APP === "dotnet") {
-  console.log(
-    `[e2e] 偽 IdP/SMTP を上げた。.NET のアプリを http://127.0.0.1:${APP} で起動する`,
-  );
-  const app = Bun.spawn(
-    [
-      "dotnet",
-      "run",
-      "--project",
-      "src/Noren",
-      "--no-build",
-      "--no-launch-profile",
-    ],
-    { stdout: "inherit", stderr: "inherit", env: process.env },
-  );
-  // Playwright が webServer を止めると、このプロセスだけが終わる。子も一緒に止める
-  for (const signal of ["SIGINT", "SIGTERM"] as const) {
-    process.on(signal, () => {
-      app.kill();
-      process.exit(0);
-    });
-  }
-} else {
-  console.log(
-    `[e2e] 偽 IdP/SMTP を上げた。アプリを http://127.0.0.1:${APP} で起動する`,
-  );
-  await import("../build/index.js");
+// ---- アプリ。.NET のアプリ (src/Noren) を子のプロセスで起動する (ビルドは playwright.config.ts の webServer) ----
+console.log(
+  `[e2e] 偽 IdP/SMTP を上げた。.NET のアプリを http://127.0.0.1:${APP} で起動する`,
+);
+const app = Bun.spawn(
+  [
+    "dotnet",
+    "run",
+    "--project",
+    "src/Noren",
+    "--no-build",
+    "--no-launch-profile",
+  ],
+  { stdout: "inherit", stderr: "inherit", env: process.env },
+);
+// Playwright が webServer を止めると、このプロセスだけが終わる。子も一緒に止める
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.on(signal, () => {
+    app.kill();
+    process.exit(0);
+  });
 }
