@@ -1,7 +1,4 @@
-using System.Globalization;
 using System.Net.Http.Headers;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Noren.Data;
@@ -16,7 +13,8 @@ public sealed class StripeException(string message, int status) : Exception(mess
 
 /// <summary>
 /// Stripe の API のうち、使う 3 つ (Checkout Session の作成と取得、PaymentIntent の取得) だけを
-/// HttpClient で呼ぶ。Stripe.net (nupkg 14.6 MB) は使わない。
+/// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこの 3 つだけ真似ればよい)。
+/// Webhook の署名の確認だけは公式の Stripe.net (EventUtility.ValidateSignature) に任せる (Checkout.cs の Webhook)。
 /// STRIPE_API_URL を入れると、そこ (stripe-mock や e2e の偽の Stripe) に向く。本番では入れない。
 /// </summary>
 public sealed class StripeApi(IHttpClientFactory http)
@@ -75,46 +73,6 @@ public sealed class StripeApi(IHttpClientFactory http)
         using var client = Client();
         using var res = await client.GetAsync($"v1/payment_intents/{Uri.EscapeDataString(id)}", ct);
         return await Read(res, ct);
-    }
-}
-
-/// <summary>Stripe の Webhook の署名 (Stripe-Signature ヘッダ) を確かめる。</summary>
-public static class StripeSignature
-{
-    /// <summary>Stripe の SDK と同じ、署名の時刻の許容幅 (秒)</summary>
-    public const long ToleranceSeconds = 300;
-
-    static string Hmac(string secret, long timestamp, string payload) =>
-        Convert.ToHexStringLower(HMACSHA256.HashData(Encoding.UTF8.GetBytes(secret),
-            Encoding.UTF8.GetBytes($"{timestamp.ToString(CultureInfo.InvariantCulture)}.{payload}")));
-
-    /// <summary>
-    /// ヘッダは "t=&lt;秒&gt;,v1=&lt;HMAC-SHA256 の 16 進&gt;,…"。v1 のどれかが合い、時刻が許容幅の中なら通す。
-    /// 比べるのは時間が一定の比較 (FixedTimeEquals) で。
-    /// </summary>
-    public static bool Verify(string payload, string header, string secret, long? nowSeconds = null)
-    {
-        long? t = null;
-        var signatures = new List<string>();
-        foreach (var part in header.Split(','))
-        {
-            var kv = part.Split('=', 2);
-            if (kv.Length != 2) continue;
-            if (kv[0] == "t" && long.TryParse(kv[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out var ts)) t = ts;
-            else if (kv[0] == "v1") signatures.Add(kv[1]);
-        }
-        if (t is null || signatures.Count == 0) return false;
-        var now = nowSeconds ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        if (Math.Abs(now - t.Value) > ToleranceSeconds) return false;
-        var expected = Encoding.ASCII.GetBytes(Hmac(secret, t.Value, payload));
-        return signatures.Any(s => CryptographicOperations.FixedTimeEquals(expected, Encoding.ASCII.GetBytes(s)));
-    }
-
-    /// <summary>テストと e2e が使う、署名つきのヘッダを作る。</summary>
-    public static string Header(string payload, string secret, long? timestamp = null)
-    {
-        var t = timestamp ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-        return $"t={t.ToString(CultureInfo.InvariantCulture)},v1={Hmac(secret, t, payload)}";
     }
 }
 

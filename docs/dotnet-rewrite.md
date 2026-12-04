@@ -30,9 +30,9 @@ noren を SvelteKit + Bun から .NET (ASP.NET Core と Blazor) に書き換え�
 | `src/lib/server/selection.ts`                             | `Domain/Selection.cs`                                                            |
 | `src/lib/richtext.ts`                                     | `Domain/RichText.cs` (同じ許可リスト・同じ出力)                                  |
 | `src/lib/product.ts`、`src/lib/order.ts`                  | `Domain/Product.cs`、`Domain/Order.cs`                                           |
-| `src/lib/server/stripe.ts`・`checkout.ts`・`webhook.ts`   | `Services/Stripe.cs`・`Checkout.cs` (HttpClient で自前。署名の検証も自前)        |
+| `src/lib/server/stripe.ts`・`checkout.ts`・`webhook.ts`   | `Services/Stripe.cs`・`Checkout.cs` (HttpClient で自前。署名の検証は Stripe.net) |
 | `src/lib/server/smtp.ts`・`mail.ts`・`deliver.ts`         | `Services/Smtp.cs`・`Mailer.cs` (smtp.ts を移した自前。件名と本文は今の文のまま) |
-| `src/lib/server/oidc.ts`・`session.ts`、`hooks.server.ts` | `Services/` (oidc.ts を移した自前と、DB に持つセッション)                        |
+| `src/lib/server/oidc.ts`・`session.ts`、`hooks.server.ts` | `Services/Oidc.cs` (公式の OpenIdConnect と、DB に持つセッション)                |
 | `src/lib/server/qr.ts` (qrcode)                           | `Services/` (QRCoder で SVG)                                                     |
 | `src/lib/server/notify.ts`・`square.ts`・`download.ts`    | `Services/`                                                                      |
 | `src/routes/**/+page.svelte`                              | `Components/Pages/*.razor` (Static SSR)                                          |
@@ -99,10 +99,15 @@ Dapper で使うのは、引数を `@名前` に渡すこと・`IN @list` を広
 | HttpClient で自前                      | -     | -                   | -              | -                | -          | 0             | -           |
 | ServiceStack.Stripe                    | 5,499 | 10.5.0 (2026-11-11) | 2026-12-01     | 35               | 商用の規約 | 248 KB + 依存 | 564,334     |
 | Soenneker.Stripe.* (Stripe.net を包む) | 不明  | 11.0.x              | 不明           | 不明             | 不明       | 不明          | 545,207     |
+| ToolUp.Stripe.Webhook                  | 1     | 0.2.8 (2026-12-03)  | 2026-12-04     | 0                | Apache-2.0 | 50 KB         | 752         |
+| PaymentWebhooks.Net                    | 0     | 0.3.0 (2026-11-29)  | 2026-11-29     | 0                | MIT        | 36 KB         | 416         |
 
 **HttpClient で自前に書きます。** 呼ぶのは Checkout Session の作成と取得、PaymentIntent の取得の 3 つの API だけで、Stripe.net (14.6 MB) は大きすぎます。
 送るのはフォームの形 (`line_items[0][price_data][currency]` のような括弧の名前)、受けるのは JSON で、どちらも標準の HttpClient と System.Text.Json で扱えます。e2e の偽の Stripe には `STRIPE_API_URL` で向けます。
-Webhook の署名 (`t=<秒>,v1=<HMAC-SHA256>`) も自前で確かめます。時刻の許容幅は Stripe の SDK と同じ 300 秒、比べるのは時間が一定の比較 (`CryptographicOperations.FixedTimeEquals`) で、どちらもテストで確かめています (`WebhookTests`)。
+**Webhook の署名 (`t=<秒>,v1=<HMAC-SHA256>`) の確認だけは公式の Stripe.net (`EventUtility.ValidateSignature`) に任せます** (持ち主の判断、2026-12-05。最初は自前でした)。
+お金の出入りを決める唯一の門なので、自前の 30 行より、Stripe が自分で保守して多くの人が使っているコードを信じます。時刻の許容幅は 300 秒、比べるのは時間が一定の比較で、テスト (`WebhookTests`) は正しい署名・本文の書き換え・署名の書き換え・古い時刻・秘密の入れ替え中の 2 つの v1 を、SDK を使わずに仕様どおりに作った署名で確かめます。
+ToolUp と PaymentWebhooks.Net は小さいものの、使う人がほとんどいない出たばかりのもので、公式より安全とは言えません。
+API の呼び出しは自前のままです (イメージに載る Stripe.net の DLL は使いますが、e2e の偽の Stripe が今の形のまま使えるため)。
 
 #### メールの送信 (SMTP)
 
@@ -114,7 +119,7 @@ Webhook の署名 (`t=<秒>,v1=<HMAC-SHA256>`) も自前で確かめます。時
 | jcamp.FluentEmail (フォーク)          | 80    | 5.0.0 (2026-12-02)   | 2026-12-02     | 0                | MIT        | 不明   | 584,709               |
 | Rebex.Smtp / Mail.dll                 | 不明  | 8.0.9820 / 3.0.26318 | 不明           | 不明             | 商用       | 不明   | 1,412,752 / 6,898,179 |
 
-**今の smtp.ts を C# に移します (MailKit は使いません)。** 送るのは 1 つのリレーへの 1 通ずつで、使う手順は EHLO・STARTTLS・AUTH LOGIN・MAIL・RCPT・DATA だけです。TcpClient と SslStream で 270 行ほどに収まり、MailKit (6.6 MB) は大きすぎます。
+**今の smtp.ts を C# に移します (MailKit は使いません)。** TLS の扱いは 2026-12-05 に見直し、自前のまま残しました: 465 番は最初から TLS、それ以外は既定で STARTTLS を必ず通し (サーバが断れば送らない。平文に落とさない)、証明書は SslStream の既定 (OS の信頼する CA と、ホスト名の一致) で確かめます。STARTTLS の前に読み込んだ平文は捨てます。平文で送るのは `SMTP_STARTTLS=false` を明示したときだけです (クラスタの中の smtp-relay 向け)。宛先・差出人・件名に改行があれば送りません。 送るのは 1 つのリレーへの 1 通ずつで、使う手順は EHLO・STARTTLS・AUTH LOGIN・MAIL・RCPT・DATA だけです。TcpClient と SslStream で 270 行ほどに収まり、MailKit (6.6 MB) は大きすぎます。
 組み立てるメールの形 (境界の文字列・件名の encoded-word の割り方・添付の `filename*`) も今と同じなので、e2e の偽の SMTP が今のまま読めます。465 番の TLS と 587 番の STARTTLS の両方を扱います。
 組み込みの SmtpClient は、Microsoft の docs が新しいコードでは使わないよう書いています。FluentEmail はテンプレートの層で、このアプリには要りません。
 
@@ -128,8 +133,10 @@ Webhook の署名 (`t=<秒>,v1=<HMAC-SHA256>`) も自前で確かめます。時
 | Duende.IdentityModel.OidcClient                          | 177    | 7.1.1 (2026-10-16)  | 2026-12-01     | 2                       | Apache-2.0 | 425 KB          | 5,122,742   |
 | 自前 (今の oidc.ts を移す)                               | -      | -                   | -              | -                       | -          | 0               | -           |
 
-**今の oidc.ts を C# に移します (公式の OpenIdConnect も使いません)。** 認可コードと PKCE、discovery、ID トークンの RS256 の署名の検証は、標準の HttpClient・RSA・System.Text.Json で書けて、今のコードもコメントを入れて 400 行ほどです。
-公式のものは認証の仕組み (クッキー認証・チャレンジ) とまとめて使う作りで、ログインのあとに DB の `session` に控えを書き、クッキー `noren_session` で読む今の形に合わせるには、イベントを差し替えて回り道をすることになります。
+**公式の Microsoft.AspNetCore.Authentication.OpenIdConnect を使います** (持ち主の判断、2026-12-05。最初は oidc.ts を移した自前でした)。
+discovery・state・nonce・PKCE・コードの引き換え・ID トークンの署名と発行元・宛先・期限の確認は、ログインの安全を決める部分なので、自前の 300 行より多くの人が使って直され続けているコードに任せます。
+DB の `session` に控えを書き、クッキー `noren_session` で読む今の形は変えません。ハンドラのサインインの先を、DB の控えを作る小さなスキーム (`SessionAuthHandler`) にしました。
+ハンドラは、コードの引き換えで受けた ID トークンの署名の確認を仕様どおり省けるようにしています (TLS を頼る)。noren は署名を必ず求め、`alg` が RS256 でなければ断ります (`OidcLoginTests`)。
 ロールの読み方 (`roles`・`groups`・`OIDC_ROLE_CLAIM` のパス) と、断るときの文は今のものを移し、今の `tests/oidc.test.ts` を同じ値で移して確かめます。
 Duende の 2 つは、外の API を呼ぶためのトークンの更新と、デスクトップ・モバイルのアプリ向けです。OpenIddict は IdP も作れる大きな仕組みで、ログインするだけには大きすぎます。
 
@@ -219,9 +226,9 @@ zxing-wasm の JS (`dist/iife/reader/index.js`) と wasm (`dist/reader/zxing_rea
 | ------------------------------------------------- | -------- | -------------------------------------------------------------------------------------------- |
 | Microsoft.Data.Sqlite                             | 残した   | SQLite は .NET に入っていない                                                                |
 | Dapper                                            | 外した   | 使うのは引数・`IN`・行を型に詰める 3 つだけ。`Data/Sql.cs` (100 行ほど) で足りる             |
-| Stripe.net                                        | 使わない | 呼ぶ API は 3 つ。HttpClient と HMAC で足りる                                                |
-| MailKit                                           | 使わない | 1 つのリレーへの送信だけ。今の smtp.ts を移した                                              |
-| Microsoft.AspNetCore.Authentication.OpenIdConnect | 使わない | DB に持つセッションの今の形に合わない。今の oidc.ts を移す                                   |
+| Stripe.net                                        | 足した   | Webhook の署名の確認だけ。API の呼び出しは HttpClient で自前                                 |
+| MailKit                                           | 使わない | 1 つのリレーへの送信だけ。今の smtp.ts を移した (TLS の扱いは見直した)                       |
+| Microsoft.AspNetCore.Authentication.OpenIdConnect | 足した   | ログインのプロトコルは公式に任せる。控えは今の DB の形のまま                                 |
 | HtmlSanitizer                                     | 使わない | 出力を今と 1 文字も変えないため、今の sanitizer を移した                                     |
 | QRCoder                                           | 残した   | QR の符号化 (誤り訂正・マスクの選び方) は自前にすると長い                                    |
 | Blazor のエディタの部品                           | 使わない | Static SSR で動かず、今の HTML を保たない (上の表)                                           |
@@ -294,6 +301,7 @@ wslc run --rm -v "$PWD:/w" -w /w mcr.microsoft.com/dotnet/sdk:11.0 \
 - zxing-wasm の JS と wasm は bun のステージで node_modules から取り、`ZXING_DIR=/usr/src/app/zxing` に置いて `/vendor/zxing/` で配る
 - フォームの改ざん防止 (antiforgery) の鍵は、DB と同じフォルダの `keys/` に置く (`/usr/src/app/data/keys`)。メモリだけだと、入れ替えのたびに開いていた画面のフォームが 400 になる
 - SvelteKit のアプリのイメージで使っていた `BODY_SIZE_LIMIT`・`CONNECTION_IDLE_TIMEOUT`・`PROTOCOL_HEADER`・`ORIGIN` は、.NET のアプリでは読まない。本文の大きさは縛らず (Webhook だけ 1 MB)、https は前段の `X-Forwarded-Proto` で知る
+- `PUBLIC_URL` は必須。空なら起動しない (空で動かせるのは `ASPNETCORE_ENVIRONMENT=Development` だけ)。メールのリンク・OIDC の戻り先・フォームの Origin の確認はこの値で組み、Host ヘッダには頼らない (AllowedHosts も使わない)
 
 ## 進め方
 

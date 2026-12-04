@@ -22,6 +22,23 @@ sealed class Outbox : IMailSender
     }
 }
 
+/// <summary>
+/// Stripe が付けるのと同じ Stripe-Signature ヘッダ (t=<秒>,v1=<HMAC-SHA256 の 16 進>)。
+/// アプリは確かめる側を Stripe.net に任せているので、作る側はここで仕様どおりに自前で組む
+/// </summary>
+static class StripeHeader
+{
+    public static string V1(string payload, string secret, long t) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.HMACSHA256.HashData(System.Text.Encoding.UTF8.GetBytes(secret),
+            System.Text.Encoding.UTF8.GetBytes($"{t.ToString(System.Globalization.CultureInfo.InvariantCulture)}.{payload}")));
+
+    public static string Sign(string payload, string secret, long? t = null)
+    {
+        var ts = t ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return $"t={ts.ToString(System.Globalization.CultureInfo.InvariantCulture)},v1={V1(payload, secret, ts)}";
+    }
+}
+
 /// <summary>呼ばれない前提の HttpClient の作り手 (通知先も Stripe も向けていない)。</summary>
 sealed class NoHttp : IHttpClientFactory
 {
@@ -90,7 +107,7 @@ public class WebhookTests
                 ["type"] = type,
                 ["data"] = new Dictionary<string, object?> { ["object"] = session },
             });
-            return Webhook.Handle(payload, StripeSignature.Header(payload, Secret), Origin);
+            return Webhook.Handle(payload, StripeHeader.Sign(payload, Secret), Origin);
         }
 
         public void Dispose() => F.Dispose();
@@ -121,10 +138,41 @@ public class WebhookTests
         using var s = await Ready();
         await Assert.That((await s.Webhook.Handle("{}", null, Origin)).Status).IsEqualTo(400);
         await Assert.That((await s.Webhook.Handle("{}", "t=1,v1=x", Origin)).Status).IsEqualTo(400);
-        // 別の秘密で付けた署名・古すぎる署名
-        await Assert.That((await s.Webhook.Handle("{}", StripeSignature.Header("{}", "whsec_other"), Origin)).Status).IsEqualTo(400);
-        await Assert.That(StripeSignature.Verify("{}", StripeSignature.Header("{}", Secret, 1000), Secret, 1000 + 301)).IsFalse();
-        await Assert.That(StripeSignature.Verify("{}", StripeSignature.Header("{}", Secret, 1000), Secret, 1000 + 299)).IsTrue();
+        await Assert.That((await s.Webhook.Handle("{}", "garbage", Origin)).Status).IsEqualTo(400);
+        // 別の秘密で付けた署名
+        await Assert.That((await s.Webhook.Handle("{}", StripeHeader.Sign("{}", "whsec_other"), Origin)).Status).IsEqualTo(400);
+    }
+
+    [Test]
+    public async Task 正しい署名は通り_本文を書き換えると通らない()
+    {
+        using var s = await Ready();
+        const string payload = """{"id":"evt_1","object":"event","type":"customer.created","data":{"object":{}}}""";
+        var t = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var header = StripeHeader.Sign(payload, Secret, t);
+        // 署名が合えば中身を読む (扱わない種類なので ignored)
+        await Assert.That(await s.Webhook.Handle(payload, header, Origin)).IsEqualTo((200, "ignored"));
+        // 同じ署名で本文の 1 文字を変えたもの
+        var tampered = payload.Replace("customer.created", "checkout.session.completed", StringComparison.Ordinal);
+        await Assert.That(await s.Webhook.Handle(tampered, header, Origin)).IsEqualTo((400, "invalid signature"));
+        // 署名の 16 進の 1 文字を変えたもの
+        var flipped = header[..^1] + (header[^1] == '0' ? '1' : '0');
+        await Assert.That(await s.Webhook.Handle(payload, flipped, Origin)).IsEqualTo((400, "invalid signature"));
+        // 秘密を入れ替えている途中は v1 が 2 つ並ぶ。どちらかが合えば通す
+        var rotated = $"t={t},v1={StripeHeader.V1(payload, "whsec_old", t)},v1={StripeHeader.V1(payload, Secret, t)}";
+        await Assert.That(await s.Webhook.Handle(payload, rotated, Origin)).IsEqualTo((200, "ignored"));
+    }
+
+    [Test]
+    public async Task 古い署名は通らない_許容幅は300秒()
+    {
+        using var s = await Ready();
+        const string payload = """{"id":"evt_2","object":"event","type":"customer.created","data":{"object":{}}}""";
+        var header = StripeHeader.Sign(payload, Secret, 1_000_000);
+        await Assert.That(await s.Webhook.Handle(payload, header, Origin, utcNow: 1_000_000 + Webhook.ToleranceSeconds + 1)).IsEqualTo((400, "invalid signature"));
+        await Assert.That(await s.Webhook.Handle(payload, header, Origin, utcNow: 1_000_000 + Webhook.ToleranceSeconds - 1)).IsEqualTo((200, "ignored"));
+        // 時計を渡さなければ今の時刻で比べる (1970 年の署名は古い)
+        await Assert.That(await s.Webhook.Handle(payload, header, Origin)).IsEqualTo((400, "invalid signature"));
     }
 
     [Test]

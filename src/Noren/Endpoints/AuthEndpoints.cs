@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authentication;
 using Noren.Data;
 using Noren.Services;
 
@@ -5,7 +6,7 @@ namespace Noren.Endpoints;
 
 /// <summary>
 /// ログイン (OIDC) と、管理画面・スタッフ画面の門番。SvelteKit のアプリの hooks.server.ts と
-/// login・logout の +server.ts を移したもの。
+/// login・logout の +server.ts を移したもの。IdP とのやり取りは OpenIdConnect ハンドラ (Services/Oidc.cs)。
 /// 管理画面 /admin は admin のロール、スタッフ画面 /staff は staff か admin のロールでログインした人だけ。
 /// </summary>
 public static class AuthEndpoints
@@ -22,19 +23,11 @@ public static class AuthEndpoints
 
     /// <summary>
     /// フォームの送信が自分のところからかを、Origin で確かめる (SvelteKit の CSRF の確認と同じ)。
-    /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からは付かない
+    /// 比べる相手は PUBLIC_URL の origin (無ければリクエストの origin)。Host ヘッダは信じない。
+    /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からの POST には付かない
     /// </summary>
     public static bool SameOrigin(HttpContext http) =>
-        http.Request.Headers.Origin.FirstOrDefault() is not { } origin || origin == $"{http.Request.Scheme}://{http.Request.Host}";
-
-    static CookieOptions CookieOptions(HttpContext http, TimeSpan maxAge) => new()
-    {
-        Path = "/",
-        HttpOnly = true,
-        SameSite = SameSiteMode.Lax,
-        Secure = http.Request.IsHttps,
-        MaxAge = maxAge,
-    };
+        http.Request.Headers.Origin.FirstOrDefault() is not { } origin || string.Equals(origin, Site.Origin(http.Request), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>クッキーからログイン中の人を読み、/admin と /staff を守る</summary>
     public static void UseAuthGate(this WebApplication app)
@@ -48,8 +41,7 @@ public static class AuthEndpoints
             var admin = Under(path, "/admin");
             if (admin || Under(path, "/staff"))
             {
-                var oidc = http.RequestServices.GetRequiredService<Oidc>();
-                if (!oidc.Config.Enabled)
+                if (!http.RequestServices.GetRequiredService<OidcConfig>().Enabled)
                 {
                     await Text(404, "管理画面とスタッフ画面は OIDC を設定すると開きます").ExecuteAsync(http);
                     return;
@@ -79,47 +71,12 @@ public static class AuthEndpoints
 
     public static void MapAuth(this WebApplication app)
     {
-        // ログインを始める。IdP へ送るだけで、こちらでは何も決めない
-        app.MapGet("/login", async (HttpContext http, Oidc oidc) =>
-        {
-            if (!oidc.Config.Enabled) return Text(404, "OIDC が設定されていません");
-            var (url, pending) = await oidc.Start(Oidc.RedirectUri(Site.Origin(http.Request)), Oidc.SafeReturn(http.Request.Query["to"].FirstOrDefault()));
-            http.Response.Cookies.Append(Sessions.PendingCookie, Oidc.PendingToCookie(pending), CookieOptions(http, Sessions.PendingTtl));
-            return Results.Redirect(url);
-        });
-
-        // IdP から戻ってくるところ。state が合うことが「自分が始めたログイン」の証拠
-        app.MapGet("/login/callback", async (HttpContext http, Oidc oidc, Sessions sessions, ILogger<Oidc> log) =>
-        {
-            // 人が見る画面。何が起きたか読めないと、設定のどこが悪いのか追えない
-            static IResult Failed(string message) => Text(403, $"ログインできませんでした: {message}");
-
-            if (!oidc.Config.Enabled) return Text(404, "OIDC が設定されていません");
-            var pending = Oidc.ReadPending(http.Request.Cookies[Sessions.PendingCookie]);
-            http.Response.Cookies.Delete(Sessions.PendingCookie, new CookieOptions { Path = "/" });
-            var q = http.Request.Query;
-            if (q["error"].FirstOrDefault() is { } error) return Failed($"{error} {q["error_description"].FirstOrDefault() ?? ""}".Trim());
-            if (pending is null) return Failed("ログインの途中の控えがありません。もう一度お試しください");
-            if (q["state"].FirstOrDefault() != pending.State) return Failed("state が合いません");
-            if (q["code"].FirstOrDefault() is not { Length: > 0 } code) return Failed("code がありません");
-
-            (string Subject, string Name, string Role) who;
-            try
-            {
-                who = await oidc.Complete(code, Oidc.RedirectUri(Site.Origin(http.Request)), pending);
-            }
-            catch (Exception e) when (e is OidcException or HttpRequestException or TaskCanceledException)
-            {
-                log.LogWarning("ログインを断りました: {Reason}", e.Message);
-                return Failed(e.Message);
-            }
-            var session = sessions.Create(who.Subject, who.Name, who.Role);
-            log.LogInformation("ログイン: {Name} ({Role})", who.Name == "" ? who.Subject : who.Name, who.Role);
-            http.Response.Cookies.Append(Sessions.Cookie, session.Id, CookieOptions(http, Sessions.Ttl));
-            // 戻る先が決まっていなければ、ロールに合った画面へ
-            var to = pending.To == "/" ? (who.Role == "admin" ? "/admin" : "/staff") : pending.To;
-            return Results.Redirect(to, permanent: false, preserveMethod: false);
-        });
+        // ログインを始める。IdP へ送るのはハンドラ (state・nonce・PKCE もハンドラが作って確かめる)。
+        // 戻り (/login/callback) もハンドラが受け、ロールを見て DB の控えを作る (Services/Oidc.cs)
+        app.MapGet("/login", (HttpContext http, OidcConfig config) =>
+            !config.Enabled
+                ? Text(404, "OIDC が設定されていません")
+                : Results.Challenge(new AuthenticationProperties { RedirectUri = Oidc.SafeReturn(http.Request.Query["to"].FirstOrDefault()) }, [Oidc.Scheme]));
 
         // POST だけ。リンクを踏ませてログアウトさせられないように
         app.MapPost("/logout", (HttpContext http, Sessions sessions) =>

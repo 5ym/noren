@@ -36,8 +36,7 @@ builder.Services.AddSingleton<Deliverer>();
 builder.Services.AddSingleton<Checkout>();
 builder.Services.AddSingleton<Webhook>();
 builder.Services.AddSingleton<Sessions>();
-builder.Services.AddSingleton(OidcConfig.FromEnvironment());
-builder.Services.AddSingleton<Oidc>();
+builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
 // フォームの改ざん防止の鍵を DB と同じボリュームに置く。メモリだけだと、入れ替えのたびに開いていた画面のフォームが通らなくなる
 builder.Services.AddDataProtection()
     .SetApplicationName("noren")
@@ -58,18 +57,26 @@ var app = builder.Build();
 
 foreach (var name in new[] { "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET" })
     if (Env.Get(name) is null) app.Logger.LogWarning("{Name} が空です。カードなどのオンライン決済は動きません", name);
-// PUBLIC_URL が空だと、メールのリンクを Host ヘッダから作る。Host を偽られると他人宛のメールに別のドメインが載るので、本番では必ず入れる
+// PUBLIC_URL が空だと、メールのリンク・OIDC の戻り先・Origin の確認を Host ヘッダから作る。
+// Host を偽られると他人宛のメールに別のドメインが載るので、本番では必ず入れる。AllowedHosts (Host の絞り込み) には頼らない。
+// 空で動いてよいのは手元 (ASPNETCORE_ENVIRONMENT=Development) だけで、それ以外は起動しない
 if (Env.Get("PUBLIC_URL") is not { } publicUrl)
-    app.Logger.LogWarning("PUBLIC_URL が空です。メールのリンクはリクエストの Host から作ります (本番では入れてください)");
+{
+    if (!app.Environment.IsDevelopment())
+        throw new InvalidOperationException("PUBLIC_URL が空です。このサイトの URL (https://shop.example など) を入れてください (空で動かせるのは ASPNETCORE_ENVIRONMENT=Development だけです)");
+    app.Logger.LogWarning("PUBLIC_URL が空です。メールのリンクはリクエストの Host から作ります (Development だけ)");
+}
 // 間違ったまま動くと、最初の注文や Webhook で 500 になる。起動のときに止める
-else if (!Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out _))
-    throw new InvalidOperationException($"PUBLIC_URL が URL ではありません: {publicUrl}");
+else if (!Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https"))
+    throw new InvalidOperationException($"PUBLIC_URL が http(s) の URL ではありません: {publicUrl}");
 if (Env.Get("SMTP_HOST") is null)
     app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します");
 if (!app.Services.GetRequiredService<OidcConfig>().Enabled)
     app.Logger.LogWarning("OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET が揃っていません。管理画面とスタッフ画面は開けません");
 
 app.UseForwardedHeaders();
+// OIDC の戻り (/login/callback) をハンドラが受ける
+app.UseAuthentication();
 app.UseAuthGate();
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseAntiforgery();
