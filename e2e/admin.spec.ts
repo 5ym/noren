@@ -23,9 +23,9 @@ test.describe("管理画面", () => {
     await page.locator('input[name="listPrice"]').fill("1500");
     await expect(page.getByText("20%OFF と出ます")).toBeVisible();
 
-    // 説明は Tiptap。文字は先に全部打ち、行を選んでからツールバーで見出し・太字にする。
+    // 説明は contenteditable のエディタ。文字は先に全部打ち、行を選んでからツールバーで見出し・太字にする。
     // (ツールバーを押した直後にキーを送ると、焦点がボタンか編集域か走った回で変わる)
-    const editor = page.locator(".ProseMirror");
+    const editor = page.locator('[contenteditable="true"]');
     await editor.click();
     await editor.pressSequentially("収録内容");
     await editor.press("Enter");
@@ -81,7 +81,7 @@ test.describe("管理画面", () => {
       .locator("li", { hasText: "manual.iso" })
       .getByRole("button", { name: "削除" })
       .click();
-    await expect(page.getByText("準備中(ファイル無し)")).toBeVisible();
+    await expect(page.getByText("準備中 (ファイル無し)")).toBeVisible();
   });
 
   test("物販: 種類(サイズ)を足して並べ替え、当日払いの予約を受ける。公開側に数量の欄が出る", async ({
@@ -93,7 +93,7 @@ test.describe("管理画面", () => {
     expect(await variantNames(page)).toEqual(["S", "M", "L"]);
     await page.getByRole("button", { name: "L を前へ" }).click();
     await expect.poll(() => variantNames(page)).toEqual(["S", "L", "M"]);
-    await page.getByRole("button", { name: "S を消す" }).click();
+    await page.getByRole("button", { name: "S を削除" }).click();
     await expect.poll(() => variantNames(page)).toEqual(["L", "M"]);
 
     await page.getByText("当日払いの予約を受ける").click();
@@ -152,10 +152,8 @@ test.describe("管理画面", () => {
       "src",
       /images\/01\.png/,
     );
-    await expect(page.getByRole("button", { name: /枚目を見る/ })).toHaveCount(
-      2,
-    );
-    await page.getByRole("button", { name: "画像を拡大する" }).click();
+    await expect(page.getByRole("link", { name: /枚目を見る/ })).toHaveCount(2);
+    await page.locator("figure [data-zoom]").click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toBeVisible();
     await page.keyboard.press("Escape");
@@ -188,8 +186,7 @@ test.describe("管理画面", () => {
     await page.getByPlaceholder("e2e-hide").fill("wrong");
     await page.getByRole("button", { name: "この商品を削除" }).click();
     await expect(page.getByText("slug をそのまま入力")).toBeVisible();
-    // 送信で画面が作り直され details は閉じている。開き直してから正しい slug
-    await danger.locator("summary").click();
+    // 打ち間違えたときは、削除の欄を開いたまま返す。そのまま正しい slug
     await expect(danger).toHaveAttribute("open", "");
     await page.getByPlaceholder("e2e-hide").fill("e2e-hide");
     await page.getByRole("button", { name: "この商品を削除" }).click();
@@ -208,7 +205,7 @@ test.describe("管理画面", () => {
     await page.getByLabel(/^リンク/).fill("サイト https://example.com");
     await page.getByLabel("販売業者").fill("E2E の店");
     await page.getByLabel("電話番号").fill("");
-    const editor = page.locator(".ProseMirror");
+    const editor = page.locator('[contenteditable="true"]');
     await editor.click();
     await editor.press("ControlOrMeta+a");
     await editor.pressSequentially("E2E のお店の紹介です。");

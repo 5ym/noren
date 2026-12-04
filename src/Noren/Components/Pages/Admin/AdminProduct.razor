@@ -1,0 +1,338 @@
+@page "/admin/{Slug}"
+@inject Products Products
+@inject NavigationManager Nav
+
+@*
+    商品の編集。公開ページ (/items/<slug>) と同じ並び (左に画像、右に名前・価格・説明) で、
+    保存前にどう見えるかがだいたい分かる。
+    form の中に form は置けないので、画像・種類の操作のボタンは外の form に form="…" で結ぶ。
+*@
+
+@if (product is null)
+{
+    return;
+}
+@{
+    var p = product;
+    var isDownload = p.Kind == Kind.Download;
+}
+
+<WorkHead Area="admin" Title="@p.Name" Current="/admin">
+    <ProductState Product="p" />
+    <a class="btn sm" href="/items/@p.Slug" target="_blank" rel="noopener">公開ページ<Icon Name="chevron-right" Size="1rem" /></a>
+</WorkHead>
+<p class="crumbs small"><a href="/admin">商品一覧</a> / <span class="mono">@p.Slug</span></p>
+
+@if (error is not null)
+{
+    <Notice Tone="err">@error</Notice>
+}
+else if (saved)
+{
+    <Notice Tone="ok">保存しました</Notice>
+}
+
+<form method="post" @formname="update" @onsubmit="Update" class="edit" id="update">
+    <AntiforgeryToken />
+    <div class="edit-left stack">
+        @* 画像。1 枚目が代表 (一覧のカードと商品ページのメイン)。並べ替えは前へ・後ろへ *@
+        @if (p.ImageUrl is { } rep)
+        {
+            <img src="@rep" alt="" class="edit-rep" />
+        }
+        else
+        {
+            <div class="edit-rep noshot">画像なし</div>
+        }
+        @if (p.Images.Count > 0)
+        {
+            <ul class="pics">
+                @for (var i = 0; i < p.Images.Count; i++)
+                {
+                    var name = p.Images[i];
+                    <li class="pic">
+                        <img src="@Catalog.ImageUrlOf(p.Product, name)" alt="" />
+                        @if (i == 0)
+                        {
+                            <span class="badge info pic-mark">代表</span>
+                        }
+                        <span class="pic-ops">
+                            <button type="submit" form="images" name="op" value="prev:@name" class="btn sm" disabled="@(i == 0)" title="前へ" aria-label="@(i + 1) 枚目を前へ"><Icon Name="chevron-left" Size="1rem" /></button>
+                            <button type="submit" form="images" name="op" value="remove:@name" class="btn sm danger" title="外す" aria-label="@(i + 1) 枚目を外す"><Icon Name="x" Size="1rem" /></button>
+                            <button type="submit" form="images" name="op" value="next:@name" class="btn sm" disabled="@(i == p.Images.Count - 1)" title="後ろへ" aria-label="@(i + 1) 枚目を後ろへ"><Icon Name="chevron-right" Size="1rem" /></button>
+                        </span>
+                    </li>
+                }
+            </ul>
+        }
+        <label class="pick">
+            <Icon Name="upload" Size="1.125rem" />画像の追加 (複数可)
+            <input type="file" accept="image/*" multiple form="image-add" name="image" data-autosubmit />
+        </label>
+        <p class="tiny muted">JPEG / PNG / WebP / GIF / AVIF、1 枚 5MB まで、12 枚まで。1 枚目が代表になります。</p>
+    </div>
+
+    <div class="edit-right stack">
+        <label class="field">
+            <span class="label">商品名</span>
+            <input name="name" class="edit-title" required placeholder="商品名" value="@Value("name", p.Name)" />
+        </label>
+        <div class="cluster prices" data-prices>
+            <label class="field">
+                <span class="label">価格 (税込・円)</span>
+                <input name="price" type="number" min="0" step="1" required value="@Value("price", p.Price.ToString(System.Globalization.CultureInfo.InvariantCulture))" />
+            </label>
+            <label class="field">
+                <span class="label">通常価格 (取り消し線で出す。空なら無し)</span>
+                <input name="listPrice" type="number" min="0" step="1" value="@Value("listPrice", p.Product.ListPrice?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "")" />
+            </label>
+            <span class="badge info" data-off hidden></span>
+        </div>
+        <div class="cluster">
+            <span class="badge">@Kind.Label(p.Kind)</span>
+            @if (isDownload)
+            {
+                <label class="check"><input type="checkbox" name="windowsOnly" checked="@Checked("windowsOnly", p.Product.WindowsOnly)" />Windows パソコン専用</label>
+            }
+            else
+            {
+                <label class="check"><input type="checkbox" name="payOnSite" checked="@Checked("payOnSite", p.Product.PayOnSite)" />当日払いの予約を受ける</label>
+            }
+            <label class="check"><input type="checkbox" name="active" checked="@Checked("active", p.Active)" />公開中</label>
+        </div>
+        <div class="field">
+            <span class="label">説明</span>
+            <RichEditor Value="@p.DescriptionHtml" />
+        </div>
+        <label class="field narrow">
+            <span class="label">並び順 (小さいほど先)</span>
+            <input name="sortOrder" type="number" min="0" step="1" value="@Value("sortOrder", p.Product.SortOrder.ToString(System.Globalization.CultureInfo.InvariantCulture))" />
+        </label>
+    </div>
+
+    @* 保存は下に固定。スクロールしても手が届く *@
+    <div class="savebar">
+        <button type="submit" class="primary btn">保存</button>
+        <span class="grow"></span>
+        <span class="small muted nums">@Catalog.Yen(p.Price)</span>
+    </div>
+</form>
+
+@* 画像の送信と操作は別の form。上の入力 (name など) を巻き込まない *@
+<form method="post" @formname="image-add" @onsubmit="AddImages" id="image-add" enctype="multipart/form-data" hidden>
+    <AntiforgeryToken />
+    <noscript><button type="submit">画像の送信</button></noscript>
+</form>
+<form method="post" @formname="images" @onsubmit="ImageOp" id="images" hidden>
+    <AntiforgeryToken />
+</form>
+
+<div class="edit-bottom">
+    @if (isDownload)
+    {
+        <section class="stack">
+            <h2>送るファイル</h2>
+            <p class="small muted">決済のあと、ここにあるファイルを全部、購入者にメールで送ります (合計 20MB までは添付、それ以上はリンクだけ)。1 つも無い間は「準備中」で買えません。</p>
+            <form method="post" @formname="files" @onsubmit="RemoveFile">
+                <AntiforgeryToken />
+                <ul class="files">
+                    @foreach (var file in p.Files)
+                    {
+                        <li><Icon Name="file" Size="1.125rem" /><span class="grow">@file</span><button type="submit" name="file" value="@file" class="btn sm danger">削除</button></li>
+                    }
+                    @if (p.Files.Count == 0)
+                    {
+                        <li class="small muted">まだありません</li>
+                    }
+                </ul>
+            </form>
+            @* PUT で 1 つずつ流す (admin.js)。進み具合と中止のボタンを出す *@
+            <div class="upload" data-upload="/admin/@Uri.EscapeDataString(p.Slug)/files/">
+                <input type="file" multiple aria-label="送るファイルを選ぶ" />
+                <div class="upload-progress" hidden>
+                    <div class="cluster"><span class="grow upload-name"></span><span class="nums upload-pct"></span></div>
+                    <progress max="100" value="0"></progress>
+                    <div class="cluster small muted"><span class="grow upload-bytes"></span><button type="button" class="btn sm upload-abort">中止</button></div>
+                </div>
+                <p class="notice err upload-error" role="alert" hidden></p>
+            </div>
+        </section>
+    }
+    else
+    {
+        <section class="stack">
+            <h2>種類</h2>
+            <p class="small muted">サイズ・色、大人・子どもなど。種類があると、注文のときに種類ごとに数量を選びます。価格は商品で 1 つです (値段の違うものは別の商品に)。消しても、これまでの注文には名前が残ります。</p>
+            <form method="post" @formname="variants" @onsubmit="VariantOp" id="variants">
+                <AntiforgeryToken />
+                <ul class="variants">
+                    @for (var i = 0; i < p.Variants.Count; i++)
+                    {
+                        var v = p.Variants[i];
+                        <li class="cluster">
+                            <input name="name-@v.Id" value="@v.Name" aria-label="種類の名前" required maxlength="40" class="grow" />
+                            <button type="submit" name="op" value="rename:@v.Id" class="btn sm">名前の保存</button>
+                            <button type="submit" name="op" value="up:@v.Id" class="btn sm" disabled="@(i == 0)" aria-label="@v.Name を前へ" title="前へ">↑</button>
+                            <button type="submit" name="op" value="down:@v.Id" class="btn sm" disabled="@(i == p.Variants.Count - 1)" aria-label="@v.Name を後ろへ" title="後ろへ">↓</button>
+                            <button type="submit" name="op" value="remove:@v.Id" class="btn sm danger" aria-label="@v.Name を削除" formnovalidate>削除</button>
+                        </li>
+                    }
+                    @if (p.Variants.Count == 0)
+                    {
+                        <li class="small muted">種類はありません (数量だけを選びます)</li>
+                    }
+                </ul>
+            </form>
+            <form method="post" @formname="add-variants" @onsubmit="AddVariants" class="stack">
+                <AntiforgeryToken />
+                <label class="field">
+                    <span class="label">種類を足す (1 行に 1 つ。例: S、M、L)</span>
+                    <textarea name="names" rows="3"></textarea>
+                </label>
+                <div><button type="submit" class="btn">種類の追加</button></div>
+            </form>
+        </section>
+    }
+
+    <section class="stack">
+        <h2>この商品について</h2>
+        <dl class="info">
+            <dt>URL</dt>
+            <dd><a href="/items/@p.Slug" target="_blank" rel="noopener">/items/@p.Slug</a></dd>
+            <dt>作成</dt>
+            <dd>@Site.JstDateTime(p.Product.CreatedAt)</dd>
+            <dt>更新</dt>
+            <dd>@Site.JstDateTime(p.Product.UpdatedAt)</dd>
+        </dl>
+        <details class="fold danger-zone" open="@(removeError ? true : null)">
+            <summary>削除</summary>
+            <div class="fold-in stack">
+                <p class="small muted">行もファイルも消えます。売った履歴は残ります。確認のため slug (<code>@p.Slug</code>) を入力してください。</p>
+                <form method="post" @formname="remove" @onsubmit="Remove" class="cluster">
+                    <AntiforgeryToken />
+                    <input name="confirm" placeholder="@p.Slug" autocomplete="off" aria-label="確認の slug" class="grow" />
+                    <button type="submit" class="btn danger">この商品を削除</button>
+                </form>
+            </div>
+        </details>
+    </section>
+</div>
+
+<script src="/@Assets["js/editor.js"]" type="module"></script>
+<script src="/@Assets["js/admin.js"]" type="module"></script>
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
+
+    ProductView? product;
+    string? error;
+    bool saved;
+    bool removeError;
+    // 保存に失敗したときだけ、打った値を戻す (通ったときは保存した値を出す)
+    bool keepInput;
+
+    protected override void OnInitialized()
+    {
+        product = Products.Get(Slug);
+        if (product is null) Nav.NotFound();
+    }
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    string Value(string name, string fallback) => keepInput ? Form(name) ?? fallback : fallback;
+
+    bool Checked(string name, bool fallback) => keepInput ? Form(name) is not null : fallback;
+
+    /// <summary>ProductException は画面に出し、商品を読み直す。それ以外は 500 のまま</summary>
+    async Task Guarded(Func<Task> run)
+    {
+        try
+        {
+            await run();
+        }
+        catch (ProductException e)
+        {
+            Http.Response.StatusCode = 400;
+            error = e.Message;
+        }
+        product = Products.Get(Slug);
+    }
+
+    Task Guarded(Action run) => Guarded(() =>
+    {
+        run();
+        return Task.CompletedTask;
+    });
+
+    Task Update() => Guarded(() =>
+    {
+        keepInput = true;
+        Products.Save(Slug, new Products.Update(
+            Form("name"), Form("price"), Form("listPrice"), Form("description"),
+            Form("windowsOnly") is not null, Form("payOnSite") is not null, Form("active") is not null, Form("sortOrder")));
+        keepInput = false;
+        saved = true;
+    });
+
+    // 複数まとめて。選んだ順に末尾へ足す
+    Task AddImages() => Guarded(async () =>
+    {
+        var files = Http.Request.Form.Files.GetFiles("image").Where(f => f.Length > 0).ToList();
+        if (files.Count == 0) throw new ProductException("画像を選んでください");
+        foreach (var f in files)
+        {
+            await using var s = f.OpenReadStream();
+            await Products.SaveImage(Slug, f.ContentType, f.Length, s, Http.RequestAborted);
+        }
+    });
+
+    Task ImageOp() => Guarded(() =>
+    {
+        var (op, name) = Split(Form("op"));
+        switch (op)
+        {
+            case "prev": Products.MoveImage(Slug, name, -1); break;
+            case "next": Products.MoveImage(Slug, name, 1); break;
+            case "remove": Products.RemoveImage(Slug, name); break;
+        }
+    });
+
+    // 種類 (サイズなど)。名前の保存・並べ替え・削除
+    Task VariantOp() => Guarded(() =>
+    {
+        var (op, id) = Split(Form("op"));
+        switch (op)
+        {
+            case "rename": Products.RenameVariant(Slug, id, Form($"name-{id}")); break;
+            case "up": Products.MoveVariant(Slug, id, -1); break;
+            case "down": Products.MoveVariant(Slug, id, 1); break;
+            case "remove": Products.RemoveVariant(Slug, id); break;
+        }
+    });
+
+    // 1 行に 1 つ、まとめて足せる
+    Task AddVariants() => Guarded(() => Products.AddVariants(Slug, Form("names")));
+
+    Task RemoveFile() => Guarded(() => Products.RemoveFile(Slug, Form("file") ?? ""));
+
+    void Remove()
+    {
+        if (Form("confirm") != Slug)
+        {
+            Http.Response.StatusCode = 400;
+            error = "削除するには slug をそのまま入力してください";
+            removeError = true;
+            return;
+        }
+        Products.Delete(Slug);
+        Nav.NavigateTo("/admin");
+    }
+
+    static (string Op, string Arg) Split(string? value)
+    {
+        var v = value ?? "";
+        var i = v.IndexOf(':', StringComparison.Ordinal);
+        return i < 0 ? (v, "") : (v[..i], v[(i + 1)..]);
+    }
+}

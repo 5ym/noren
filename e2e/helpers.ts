@@ -54,6 +54,8 @@ export async function createProduct(
     await page.goto(`/admin/${slug}`);
     return;
   }
+  // 商品の追加は畳んである
+  await page.locator("summary", { hasText: "商品の追加" }).click();
   await page.getByLabel(KIND_LABEL[kind]).check();
   await page.getByLabel(/^slug/).fill(slug);
   await page.getByLabel("商品名").fill(name);
@@ -75,7 +77,7 @@ export async function uploadFile(page: Page, name: string, body = "dummy") {
 /** 種類(サイズなど)を足す */
 export async function addVariants(page: Page, names: string[]) {
   await page.getByLabel(/^種類を足す/).fill(names.join("\n"));
-  await page.getByRole("button", { name: "足す", exact: true }).click();
+  await page.getByRole("button", { name: "種類の追加", exact: true }).click();
   await expect
     .poll(() => variantNames(page))
     .toEqual(expect.arrayContaining(names));

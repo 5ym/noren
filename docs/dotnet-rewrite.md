@@ -274,7 +274,8 @@ zxing-wasm の JS (`dist/iife/reader/index.js`) と wasm (`dist/reader/zxing_rea
 
 - 単体のテストは `tests/Noren.Tests` (TUnit)。今の `tests/*.test.ts` を同じ名前と同じ値で移す
 - e2e は今の `e2e/*.spec.ts` (Playwright) をそのまま受け入れのテストに使う。`e2e/serve.ts` の偽の IdP・Stripe・SMTP も同じものを使い、起動するアプリだけを .NET に替える
-  - `NOREN_APP=dotnet` を付けると、`e2e/serve.ts` が `dotnet run --project src/Noren` を起動する。移し終えるまでは `bun run test:e2e:dotnet` が、移した画面のテスト (公開ページと、公開ページの axe) だけを .NET に向けて流す。CI の `test:e2e` は SvelteKit のアプリと .NET のアプリの両方を流す
+  - `NOREN_APP=dotnet` を付けると、`e2e/serve.ts` が `dotnet run --project src/Noren` を起動する。3 本目から `bun run test:e2e` は全部のテストを .NET のアプリに向けて流す (SvelteKit のアプリには向けない。ボタンの名前などを書き方の決まりに合わせて変えたため)
+  - e2e の Chromium には BarcodeDetector もカメラも無いので、`e2e/scan.spec.ts` は注文ページの QR を絵にして、scan.js が使う Worker (zxing-wasm と、自分のサーバから配る wasm) に直接読ませる
 - 画面を組み直した所だけ、e2e の見つけ方を直す。確かめる中身 (メールの件名と本文、状態の移り方、返す状態コード) は変えない
 - `e2e/screens.spec.ts` が画面ごとに広い画面 (明るい・暗い) とスマホの幅で写しを撮る。書き換えの前後で見比べる
 - ビルドとテストは wslc のコンテナか CI で流す (手元に .NET の SDK を入れない)
@@ -283,6 +284,16 @@ zxing-wasm の JS (`dist/iife/reader/index.js`) と wasm (`dist/reader/zxing_rea
 wslc run --rm -v "$PWD:/w" -w /w mcr.microsoft.com/dotnet/sdk:11.0 \
   sh -c "dotnet build Noren.slnx && dotnet run --project tests/Noren.Tests"
 ```
+
+## イメージ
+
+`Dockerfile.dotnet` が .NET のアプリのイメージです。本番を切り替えるまでは、今の `Dockerfile` (SvelteKit のアプリ) と並べて置きます。切り替えたら `Dockerfile.dotnet` を `Dockerfile` にします (4 本目)。
+
+- ビルドは `mcr.microsoft.com/dotnet/sdk:11.0.100-resolute`、配信は `mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled` (シェルもパッケージマネージャも無い)
+- uid 1000:1000 で動かす。ポート 3000、`DB_PATH=/usr/src/app/data/noren.db`、`PRODUCTS_DIR=/usr/src/app/files`、ボリューム `/usr/src/app/data` と `/usr/src/app/files` は今のイメージと同じ。DB とファイルはそのまま引き継げる
+- zxing-wasm の JS と wasm は bun のステージで node_modules から取り、`ZXING_DIR=/usr/src/app/zxing` に置いて `/vendor/zxing/` で配る
+- フォームの改ざん防止 (antiforgery) の鍵は、DB と同じフォルダの `keys/` に置く (`/usr/src/app/data/keys`)。メモリだけだと、入れ替えのたびに開いていた画面のフォームが 400 になる
+- SvelteKit のアプリのイメージで使っていた `BODY_SIZE_LIMIT`・`CONNECTION_IDLE_TIMEOUT`・`PROTOCOL_HEADER`・`ORIGIN` は、.NET のアプリでは読まない。本文の大きさは縛らず (Webhook だけ 1 MB)、https は前段の `X-Forwarded-Proto` で知る
 
 ## 進め方
 

@@ -922,3 +922,465 @@ dialog.zoom button {
   width: var(--dp-btn-h);
   padding: 0;
 }
+
+/* ---- 通知の印を CSS で描く (Notice.razor)。本文の文字と読み上げに混ぜない ---- */
+.notice-icon[data-mark]::before {
+  content: attr(data-mark);
+}
+.notice.big {
+  font-size: var(--dp-text-lg);
+  font-weight: 700;
+}
+
+/* ---- スタッフ画面と管理画面 ---- */
+.scroll-x {
+  overflow-x: auto;
+}
+.nw {
+  white-space: nowrap;
+}
+/* 画面の切り替え。いまいる場所は下線と主の色の太字 (ヘッダーのナビと同じ) */
+.work-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dp-space-1) var(--dp-space-2);
+  margin-bottom: calc(var(--dp-space-6) * -1 + var(--dp-space-3));
+}
+.work-tabs a {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dp-space-1);
+  min-height: var(--dp-btn-h);
+  padding-inline: var(--dp-space-2);
+  border-radius: var(--dp-radius);
+  color: var(--dp-secondary);
+  text-decoration: none;
+}
+.work-tabs a:hover {
+  background: var(--dp-hover-soft);
+  color: var(--dp-secondary-hover);
+}
+.work-tabs a[aria-current="page"] {
+  color: var(--dp-primary-text);
+  font-weight: 700;
+  box-shadow: inset 0 -2px 0 var(--dp-primary);
+}
+.work-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dp-space-2) var(--dp-space-3);
+}
+.work-head h1 {
+  margin-right: auto;
+}
+.tiles {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: var(--dp-list-gap);
+}
+.tile {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-space-1);
+  min-height: 8rem;
+  color: var(--dp-fg);
+  text-decoration: none;
+  transition: background-color var(--dp-duration) var(--dp-ease);
+}
+.tile:hover {
+  background: var(--dp-item-hover);
+  color: var(--dp-fg);
+}
+.tile .icon {
+  color: var(--dp-primary-text);
+}
+.tile-title {
+  font-size: var(--dp-text-lg);
+  font-weight: 700;
+}
+.badge.big {
+  min-height: 2rem;
+  padding-inline: var(--dp-space-3);
+  font-size: var(--dp-text-sm);
+}
+.due h2 {
+  font-size: var(--dp-text-base);
+}
+.due-amount {
+  font-size: 2rem;
+  font-weight: 700;
+}
+.acts {
+  gap: var(--dp-space-3);
+}
+.scanner {
+  position: relative;
+  width: min(28rem, 100%);
+  aspect-ratio: 4 / 3;
+  border-radius: var(--dp-radius-lg);
+  background: var(--dp-subtle);
+  overflow: hidden;
+}
+.scanner video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.scan-msg {
+  position: absolute;
+  inset: auto 0 0;
+  padding: var(--dp-space-2) var(--dp-space-3);
+  background: var(--dp-float);
+}
+.scan-msg:empty {
+  display: none;
+}
+.code-form {
+  align-items: flex-end;
+}
+.lineup {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr));
+  gap: var(--dp-list-gap);
+}
+.lineup fieldset {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-space-2);
+}
+.lineup legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--dp-space-2);
+  font-weight: 700;
+}
+/* 合計と会計のボタン、保存のボタンは下に固定。スクロールしても手が届く */
+.paybar,
+.savebar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--dp-z-header);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dp-space-3);
+  margin-top: var(--dp-space-4);
+  padding: var(--dp-space-3) var(--dp-space-4);
+  border-radius: var(--dp-radius-lg);
+  background: var(--dp-float);
+  box-shadow: var(--dp-shadow-tight);
+}
+.total {
+  margin-right: auto;
+  font-size: var(--dp-text-lg);
+}
+.kinds {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-space-2);
+}
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dp-space-2);
+  min-height: var(--dp-btn-h);
+  cursor: pointer;
+}
+.check input {
+  width: 1.125rem;
+  height: 1.125rem;
+  accent-color: var(--dp-primary);
+}
+.make {
+  max-width: 36rem;
+}
+.narrow {
+  max-width: 12rem;
+}
+.work-head + .crumbs {
+  margin-top: calc(var(--dp-space-5) * -1);
+}
+
+/* 商品の編集。公開ページと同じ、左に画像・右に名前と価格 */
+.edit {
+  display: grid;
+  gap: var(--dp-space-5);
+}
+@media (min-width: 48rem) {
+  .edit {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+  .edit .savebar {
+    grid-column: 1 / -1;
+  }
+}
+.edit-rep {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--dp-radius-lg);
+  background: var(--dp-subtle);
+}
+.edit-rep.noshot {
+  display: grid;
+  place-items: center;
+  color: var(--dp-muted);
+}
+.edit-title {
+  font-size: var(--dp-text-xl);
+  font-weight: 700;
+}
+.pics {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(6.5rem, 1fr));
+  gap: var(--dp-space-2);
+}
+.pic {
+  position: relative;
+}
+.pic img {
+  width: 100%;
+  aspect-ratio: 1;
+  object-fit: cover;
+  border-radius: var(--dp-radius);
+}
+.pic-mark {
+  position: absolute;
+  top: var(--dp-space-1);
+  left: var(--dp-space-1);
+}
+.pic-ops {
+  display: flex;
+  justify-content: space-between;
+  margin-top: var(--dp-space-1);
+}
+.pic-ops .btn {
+  padding-inline: var(--dp-space-2);
+}
+.pick {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--dp-space-2);
+  align-self: flex-start;
+  min-height: var(--dp-btn-h);
+  padding-inline: var(--dp-space-4);
+  border-radius: var(--dp-radius-full);
+  background: var(--dp-subtle);
+  color: var(--dp-secondary);
+  cursor: pointer;
+}
+.pick:hover {
+  background: var(--dp-hover-soft);
+}
+.pick:focus-within {
+  outline: 2px solid var(--dp-primary);
+  outline-offset: 2px;
+}
+.pick input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+.prices {
+  align-items: flex-end;
+}
+.prices .field {
+  flex: 1 1 10rem;
+}
+.edit-bottom {
+  display: grid;
+  gap: var(--dp-space-6);
+}
+@media (min-width: 48rem) {
+  .edit-bottom {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+.variants {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-space-2);
+}
+.variants input {
+  flex: 1 1 8rem;
+  width: auto;
+}
+.upload {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-space-2);
+}
+.upload progress {
+  width: 100%;
+  accent-color: var(--dp-primary);
+}
+.danger-zone summary {
+  color: var(--dp-rec-text);
+}
+
+/* 説明のエディタ (RichEditor.razor・editor.js)。公開ページと同じ prose の見た目で書く */
+.editor {
+  border-radius: var(--dp-radius-lg);
+  background: var(--dp-field);
+}
+.editor-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dp-space-1) var(--dp-space-3);
+  padding: var(--dp-space-1) var(--dp-space-2);
+  border-bottom: 1px solid var(--dp-line);
+}
+.editor-set {
+  display: inline-flex;
+  flex-wrap: wrap;
+}
+.editor-area {
+  min-height: 12rem;
+  padding: var(--dp-space-3) var(--dp-space-4);
+}
+.editor-area:focus-visible {
+  outline: 2px solid var(--dp-primary);
+  outline-offset: 0;
+  border-radius: 0 0 var(--dp-radius-lg) var(--dp-radius-lg);
+}
+.settings {
+  max-width: 44rem;
+}
+
+/* スタッフのトップ。QR と番号の入力を先頭に並べる */
+.open-order {
+  display: grid;
+  gap: var(--dp-list-gap);
+}
+@media (min-width: 40rem) {
+  .open-order {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+.tile-main {
+  justify-content: center;
+}
+/* 記録するボタンは画面の下に固定 (スタッフの注文の画面) */
+.actbar {
+  position: sticky;
+  bottom: 0;
+  z-index: var(--dp-z-header);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dp-space-3);
+  padding: var(--dp-space-3) var(--dp-space-4);
+  border-radius: var(--dp-radius-lg);
+  background: var(--dp-float);
+  box-shadow: var(--dp-shadow-tight);
+}
+
+/* 注文を 1 件ずつ面にした並び (管理の注文・スタッフの一覧) */
+.orders,
+.admin-products {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-list-gap);
+}
+.order {
+  display: flex;
+  flex-direction: column;
+  gap: var(--dp-space-2);
+}
+.order-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--dp-space-1) var(--dp-space-3);
+}
+.order-name {
+  font-weight: 700;
+}
+.order-amount {
+  margin-left: auto;
+}
+.order-items {
+  margin: 0;
+  padding-left: 1.25em;
+}
+.order-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--dp-space-1) var(--dp-space-2);
+  margin: 0;
+}
+.order-meta dt::after {
+  content: " ";
+}
+.order-meta dd {
+  margin: 0 var(--dp-space-2) 0 0;
+}
+
+/* 管理の商品の一覧。左に画像、真ん中に名前と状態、右に価格 */
+.admin-product {
+  display: grid;
+  grid-template-columns: 4rem minmax(0, 1fr) auto;
+  gap: var(--dp-space-3);
+  align-items: center;
+}
+.admin-product img,
+.admin-blank {
+  width: 4rem;
+  height: 4rem;
+  border-radius: var(--dp-radius);
+  object-fit: cover;
+  background: var(--dp-subtle);
+}
+.admin-blank {
+  display: grid;
+  place-items: center;
+  color: var(--dp-muted);
+}
+.admin-product-body {
+  gap: var(--dp-space-1);
+}
+.admin-product-name {
+  font-weight: 700;
+}
+.admin-product-side {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: var(--dp-space-1);
+}
+
+/* hidden を付けたものは、display を決めた部品 (badge・notice など) でも出さない */
+[hidden] {
+  display: none !important;
+}
+/* 下に固定した帯は、下の文字が透けないように地を塗る */
+.paybar,
+.savebar,
+.actbar {
+  background: var(--dp-pop);
+}
+/* スマホの幅では、画面の切り替えを折り返さずに横へ流す */
+@media (max-width: 40rem) {
+  .work-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    white-space: nowrap;
+    scrollbar-width: none;
+  }
+}

@@ -1,0 +1,58 @@
+@inject Settings Settings
+
+@*
+    スタッフ画面と管理画面の頭。上に画面の切り替え (タブ)、その下に見出し。
+    どの画面も検索に載せない (noindex)。
+*@
+
+<PageTitle>@Title | @(Area == "admin" ? "管理" : "スタッフ") | @Settings.Shop().Name</PageTitle>
+<HeadContent>
+    <meta name="robots" content="noindex" />
+</HeadContent>
+
+<nav class="work-tabs" aria-label="@(Area == "admin" ? "管理画面" : "スタッフ画面")">
+    @* スタッフのトップは大きなタイルで選ぶので、タブは出さない *@
+    @if (Current != "/staff")
+    {
+        @foreach (var (href, label, icon) in Area == "admin" ? AdminTabs : StaffTabs)
+        {
+            <a href="@href" aria-current="@(Current == href ? "page" : null)"><Icon Name="@icon" Size="1.125rem" />@label</a>
+        }
+    }
+    <span class="grow"></span>
+    <span class="small muted">@Http?.User()?.Name</span>
+    <form method="post" action="/logout">
+        <button type="submit" class="btn sm">ログアウト</button>
+    </form>
+</nav>
+
+<div class="work-head">
+    <h1>@Title</h1>
+    @ChildContent
+</div>
+
+@code {
+    static readonly (string, string, string)[] StaffTabs =
+    [
+        ("/staff", "メニュー", "home"),
+        ("/staff/scan", "QR を読む", "scan"),
+        ("/staff/sell", "当日販売", "banknote"),
+        ("/staff/list?kind=goods", "受け取り待ち", "package"),
+        ("/staff/list?kind=ticket", "入場前", "ticket"),
+    ];
+
+    static readonly (string, string, string)[] AdminTabs =
+    [
+        ("/admin", "商品", "store"),
+        ("/admin/orders", "注文", "list"),
+        ("/admin/settings", "お店の設定", "settings"),
+    ];
+
+    /// <summary>staff か admin</summary>
+    [Parameter, EditorRequired] public string Area { get; set; } = "staff";
+    [Parameter, EditorRequired] public string Title { get; set; } = "";
+    /// <summary>今の画面のタブの href</summary>
+    [Parameter] public string? Current { get; set; }
+    [Parameter] public RenderFragment? ChildContent { get; set; }
+    [CascadingParameter] HttpContext? Http { get; set; }
+}

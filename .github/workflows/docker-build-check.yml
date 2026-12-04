@@ -9,6 +9,7 @@ permissions:
   contents: read
 
 jobs:
+  # SvelteKit のアプリのイメージ (本番を .NET に切り替えるまで)
   build:
     runs-on: ubuntu-latest
     steps:
@@ -22,3 +23,19 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # .NET のアプリのイメージ (docs/dotnet-rewrite.md の「イメージ」)
+  build-dotnet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile.dotnet
+          push: false
+          cache-from: type=gha,scope=dotnet
+          cache-to: type=gha,mode=max,scope=dotnet

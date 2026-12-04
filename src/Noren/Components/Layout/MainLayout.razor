@@ -4,7 +4,7 @@
 @{
     var shop = Settings.Shop();
     var path = "/" + Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0];
-    var role = Http?.Items["role"] as string;
+    var role = Http?.User()?.Role;
 }
 
 <PageTitle>@shop.Name</PageTitle>
@@ -50,7 +50,7 @@
                     <a href="@link.Href" rel="noopener me" target="_blank">@link.Label</a>
                 }
             </nav>
-            <p class="tiny muted">© @shop.Name@(shop.Owner != "" ? $" {shop.Owner}" : "")</p>
+            <p class="tiny muted">© @shop.Name@(shop.Owner != "" ? $" · 運営 {shop.Owner}" : "")</p>
         </div>
     </footer>
 </div>
