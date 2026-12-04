@@ -1,0 +1,16 @@
+@* 全部の画面を Static SSR で返す (docs/dotnet-rewrite.md)。blazor.web.js は読まない *@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/@Assets["app.css"]" />
+    <HeadOutlet />
+</head>
+<body>
+    <Routes />
+</body>
+</html>

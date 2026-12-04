@@ -1,0 +1,273 @@
+@page "/items/{Slug}"
+@inject Settings Settings
+@inject Products Products
+@inject Checkout Checkout
+@inject NavigationManager Nav
+
+@if (product is null)
+{
+    return;
+}
+@{
+    var shop = Settings.Shop();
+    var p = product.Product;
+    var free = p.Price == 0;
+    var onSite = p.Kind != Kind.Download;
+    var images = product.Images.Select(n => Catalog.ImageUrlOf(p, n)).ToList();
+}
+
+<PageTitle>@p.Name | @shop.Name</PageTitle>
+<HeadContent>
+    <meta name="description" content="@product.Lead" />
+</HeadContent>
+
+<nav class="crumbs" aria-label="パンくず">
+    <a href="/">商品一覧</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">@p.Name</span>
+</nav>
+
+<div class="two">
+    <figure class="shots" data-gallery>
+        @if (images.Count > 0)
+        {
+            @* JS が無ければ画像そのものへのリンク。gallery.js が切り替えと拡大を足す *@
+            <a class="shot" href="@images[0]" data-zoom>
+                <img src="@images[0]" alt="@p.Name" />
+            </a>
+            @if (images.Count > 1)
+            {
+                <div class="thumbs">
+                    @for (var i = 0; i < images.Count; i++)
+                    {
+                        <a class="thumb" href="@images[i]" data-thumb aria-label="@(i + 1) 枚目を見る" aria-current="@(i == 0 ? "true" : null)">
+                            <img src="@images[i]" alt="" loading="lazy" />
+                        </a>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            <span class="noshot"><Icon Name="@ProductCard.KindIcon(product)" Size="5rem" /></span>
+        }
+    </figure>
+
+    <div class="buyside stack">
+        <div class="cluster">
+            <span class="badge">@Kind.Label(p.Kind)</span>
+            @if (p.WindowsOnly)
+            {
+                <span class="badge info">Windows パソコン専用</span>
+            }
+        </div>
+        <h1>@p.Name</h1>
+        <Price Product="p" Large="true" />
+
+        <div class="item-panel stack">
+            @if (error is not null)
+            {
+                <div role="alert" class="notice err"><span class="notice-icon" aria-hidden="true">✕</span><span>@error</span></div>
+            }
+            @if (product.Available)
+            {
+                @* 素の form。JS が無くても動き、送ったあとは Stripe か注文ページへ移る *@
+                <form method="post" @formname="buy" @onsubmit="Submit" class="stack">
+                    <AntiforgeryToken />
+                    @if (onSite)
+                    {
+                        <fieldset class="qty">
+                            <legend class="label">数量</legend>
+                            @if (product.Variants.Count == 0)
+                            {
+                                <label class="qty-row">
+                                    <span>@p.Name</span>
+                                    <input type="number" name="@Catalog.QtyField(null)" min="1" max="@Catalog.MaxCount" inputmode="numeric" value="@Value(Catalog.QtyField(null), "1")" />
+                                </label>
+                            }
+                            else
+                            {
+                                @foreach (var v in product.Variants)
+                                {
+                                    <label class="qty-row">
+                                        <span>@v.Name</span>
+                                        <input type="number" name="@Catalog.QtyField(v.Id)" min="0" max="@Catalog.MaxCount" inputmode="numeric" value="@Value(Catalog.QtyField(v.Id), "0")" />
+                                    </label>
+                                }
+                            }
+                        </fieldset>
+                    }
+                    @if (free)
+                    {
+                        @Contact
+                        <button type="submit" name="act" value="reserve" class="btn primary big full">申し込む</button>
+                    }
+                    else
+                    {
+                        @* 予約の欄 (メール・お名前) は Checkout では要らないので、確かめずに送る *@
+                        <button type="submit" name="act" value="checkout" class="btn primary big full" formnovalidate disabled="@(!StripeApi.Configured)">購入する</button>
+                        @if (!StripeApi.Configured)
+                        {
+                            <p class="small muted">オンラインでのお支払いは準備中です。</p>
+                        }
+                        @if (p.PayOnSite)
+                        {
+                            <details class="fold" open="@reserving">
+                                <summary>当日払いで予約する(会場で現金)</summary>
+                                <div class="stack fold-in">
+                                    <p class="small">メールアドレスとお名前だけで予約できます。@(p.Kind == Kind.Ticket ? "入場" : "受け取り")のときに現金でお支払いください。</p>
+                                    @Contact
+                                    <button type="submit" name="act" value="reserve" class="btn full">当日払いで予約する</button>
+                                </div>
+                            </details>
+                        }
+                    }
+                </form>
+                <ul class="perks small">
+                    @if (p.Kind == Kind.Download)
+                    {
+                        <li><Icon Name="zap" Size="1rem" />お支払いが済むと、すぐメールでファイルをお届けします</li>
+                    }
+                    else
+                    {
+                        <li><Icon Name="scan" Size="1rem" />@(p.Kind == Kind.Ticket ? "受付で、メールの注文ページの QR を見せて入場" : "会場で、メールの注文ページの QR を見せて受け取り")</li>
+                    }
+                    @if (!free)
+                    {
+                        <li><Icon Name="shield" Size="1rem" />Stripe の決済ページへ移動します</li>
+                        <li><Icon Name="credit-card" Size="1rem" />カード・Apple Pay・Google Pay など(コンビニ払い・銀行振込は入金確認後)</li>
+                    }
+                    @if (p.WindowsOnly)
+                    {
+                        <li class="warn-text"><Icon Name="monitor" Size="1rem" />Windows パソコンでのみ使えます。スマートフォンや Mac では開けません</li>
+                    }
+                </ul>
+            }
+            else
+            {
+                <button type="button" class="btn big full" disabled>準備中</button>
+                <p class="small muted">この商品はまだ販売を始めていません。</p>
+            }
+        </div>
+
+        @if (product.Files.Count > 0)
+        {
+            <div>
+                <h2 class="cap">お届けするファイル</h2>
+                <ul class="files">
+                    @foreach (var file in product.Files)
+                    {
+                        <li><Icon Name="file" Size="1rem" /><span class="brk">@file</span></li>
+                    }
+                </ul>
+            </div>
+        }
+        @if (shop.Email != "")
+        {
+            <p class="small muted">ご不明な点は、ご購入前に <a href="mailto:@shop.Email">@shop.Email</a> までお気軽に。</p>
+        }
+    </div>
+</div>
+
+<section class="about">
+    <h2>商品について</h2>
+    @* サーバで sanitize 済み (RichText.cs)。平文で入っている説明も段落になって来る *@
+    <div class="prose">@((MarkupString)product.DescriptionHtml)</div>
+</section>
+
+@if (others.Count > 0)
+{
+    <section class="others">
+        <h2>他の商品</h2>
+        <div class="grid">
+            @foreach (var o in others)
+            {
+                <ProductCard P="o" />
+            }
+        </div>
+    </section>
+}
+
+@if (images.Count > 0)
+{
+    <script src="/@Assets["js/gallery.js"]" type="module"></script>
+}
+
+@code {
+    [Parameter] public string Slug { get; set; } = "";
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
+
+    ProductView? product;
+    List<ProductView> others = [];
+    string? error;
+    bool reserving;
+
+    protected override void OnInitialized()
+    {
+        product = Products.Get(Slug);
+        if (product is not { Active: true })
+        {
+            product = null;
+            Nav.NotFound();
+            return;
+        }
+        // 他の商品。一覧に戻らずに次を見られるように、最大 4 つ
+        others = Products.List().Where(x => x.Slug != Slug).Take(4).ToList();
+    }
+
+    /// <summary>送り直したときに入力を戻す (数量と連絡先を打ち直させない)</summary>
+    string Value(string name, string fallback) =>
+        HttpMethods.IsPost(Http.Request.Method) && Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(name, out var v)
+            ? v.ToString()
+            : fallback;
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    async Task Submit()
+    {
+        if (product is null) return;
+        if (!product.Available)
+        {
+            Http.Response.StatusCode = 409;
+            error = "この商品は準備中です";
+            return;
+        }
+        var act = Form("act");
+        // 値段が 0 の商品はいつも申し込み。購入のボタンは出していない
+        if (product.Price == 0) act = "reserve";
+        reserving = act == "reserve";
+        string target;
+        try
+        {
+            var items = Selection.FromProductForm(Form, product);
+            var origin = Site.Origin(Http.Request);
+            if (act == "reserve")
+            {
+                var order = await Checkout.Reserve(product, items, Selection.Contact(Form), origin);
+                target = $"/orders/{order.Token}?new=1";
+            }
+            else
+            {
+                target = await Checkout.Start(product, items, origin);
+            }
+        }
+        catch (SelectionException e)
+        {
+            Http.Response.StatusCode = 400;
+            error = e.Message;
+            return;
+        }
+        Nav.NavigateTo(target);
+    }
+
+    RenderFragment Contact => @<div class="contact stack">
+        <label class="field">
+            <span class="label">メールアドレス(注文ページのリンクを送ります)</span>
+            <input name="email" type="email" autocomplete="email" required maxlength="200" value="@Value("email", "")" />
+        </label>
+        <label class="field">
+            <span class="label">お名前</span>
+            <input name="name" autocomplete="name" required maxlength="100" value="@Value("name", "")" />
+        </label>
+    </div>;
+}

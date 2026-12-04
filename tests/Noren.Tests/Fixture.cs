@@ -48,3 +48,20 @@ public static class Join
     /// <summary>並びも含めて比べるために 1 つの文字列にする。</summary>
     public static string Of<T>(IEnumerable<T> items) => string.Join(",", items);
 }
+
+/// <summary>環境変数はプロセスで 1 つなので、テストの前に 1 回だけ決める (テストの中では変えない)。</summary>
+public static class TestEnvironment
+{
+    [Before(HookType.TestSession)]
+    public static void Set()
+    {
+        System.Environment.SetEnvironmentVariable("STRIPE_WEBHOOK_SECRET", "whsec_test_secret");
+        // Stripe の API は偽の HttpMessageHandler で受ける (StripeApiTests)。本物には向けない
+        System.Environment.SetEnvironmentVariable("STRIPE_SECRET_KEY", "sk_test_dummy");
+        System.Environment.SetEnvironmentVariable("STRIPE_API_URL", "http://stripe.test");
+        System.Environment.SetEnvironmentVariable("SHOP_MAIL_TO", "shop@example.test");
+        System.Environment.SetEnvironmentVariable("NOTIFY_WEBHOOK_URL", null);
+        System.Environment.SetEnvironmentVariable("PUBLIC_URL", null);
+        System.Environment.SetEnvironmentVariable("SMTP_HOST", null);
+    }
+}

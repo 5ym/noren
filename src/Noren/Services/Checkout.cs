@@ -1,0 +1,264 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Noren.Data;
+using Noren.Domain;
+
+namespace Noren.Services;
+
+/// <summary>客の注文の入口。Stripe Checkout へ進めるか、Stripe を通さない予約・申し込みにする。</summary>
+public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log)
+{
+    /// <summary>同じメールアドレスで、この時間 (ms) のあいだに受ける予約・申し込みの数</summary>
+    const long ReserveWindow = 60 * 60 * 1000;
+    const int ReserveLimit = 5;
+
+    /// <summary>
+    /// Stripe を通さない注文。値段が 0 の商品は「申し込み」(そのまま支払い済み)、
+    /// 当日払いを受ける商品は「予約」(当日払い・未払い。会場で現金を受けたら支払い済み)。
+    /// 連絡先はこちらのフォームで聞き、注文ページのリンクをメールで送る。
+    /// メールが送れなくても注文は残す (画面はそのまま注文ページへ進むので、客は QR を持てる)。
+    /// </summary>
+    public async Task<Order> Reserve(ProductView product, List<Orders.NewItem> items, (string Email, string Name) contact, string origin)
+    {
+        var free = product.Price == 0;
+        if (!free && (!product.Product.PayOnSite || product.Kind == Kind.Download))
+            throw new SelectionException("この商品は当日払いの予約を受けていません");
+        // 認証の無い入口なので、同じアドレス宛の連投 (他人のアドレスへの大量のメール) を止める
+        if (orders.RecentReservations(contact.Email, ReserveWindow) >= ReserveLimit)
+            throw new SelectionException("このメールアドレスでの予約が続いています。しばらくしてからお試しください");
+        var order = orders.Create(new()
+        {
+            Channel = Channel.Online,
+            Method = free ? "free" : "cash",
+            Status = free ? Status.Paid : Status.Unpaid,
+            Email = contact.Email,
+            Name = contact.Name,
+            Items = items,
+        });
+        var summary = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {contact.Email}";
+        try
+        {
+            await deliverer.Deliver(order, origin);
+            orders.MarkMailed(order.Id);
+            notifier.Send($"{(free ? "📝 申し込み" : "🎫 予約(当日払い)")} {summary}");
+        }
+        catch (Exception e)
+        {
+            log.LogError(e, "予約のメールが送れませんでした: {Id}", order.Id);
+            notifier.Send($"⚠️ 予約のメール失敗 {summary}\n{e.Message}");
+        }
+        return order;
+    }
+
+    /// <summary>
+    /// 「購入」。注文を「決済前」(open) で先に記録してから Stripe Checkout の Session を作り、
+    /// その URL を返す。明細と値段はこちらの DB が持ち、Webhook は metadata の注文番号だけを頼りに
+    /// 状態を進める (Webhook.cs)。カートは無く、1 つの商品を種類ごとの数量で買う。
+    /// </summary>
+    public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin)
+    {
+        var order = orders.Create(new()
+        {
+            Channel = Channel.Online,
+            Method = "stripe",
+            Status = Status.Open,
+            Items = items,
+        });
+        var image = product.ImageUrl;
+        try
+        {
+            var form = new List<KeyValuePair<string, string>>
+            {
+                new("mode", "payment"),
+                new("locale", "ja"),
+            };
+            for (var i = 0; i < order.Items.Count; i++)
+            {
+                var item = order.Items[i];
+                var p = $"line_items[{i}]";
+                form.Add(new($"{p}[quantity]", item.Count.ToString(CultureInfo.InvariantCulture)));
+                form.Add(new($"{p}[price_data][currency]", "jpy"));
+                form.Add(new($"{p}[price_data][unit_amount]", item.Price.ToString(CultureInfo.InvariantCulture)));
+                form.Add(new($"{p}[price_data][product_data][name]", item.Label));
+                // Stripe が取りに来るので、外から届く https の URL のときだけ渡す
+                if (image is not null && origin.StartsWith("https://", StringComparison.Ordinal))
+                    form.Add(new($"{p}[price_data][product_data][images][0]", origin + image));
+            }
+            var id = order.Id.ToString(CultureInfo.InvariantCulture);
+            form.Add(new("client_reference_id", id));
+            // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
+            // そのリクエストからはこのサイトのホスト名が分からない
+            form.Add(new("metadata[order]", id));
+            form.Add(new("metadata[origin]", origin));
+            form.Add(new("success_url", $"{origin}/thanks?session_id={{CHECKOUT_SESSION_ID}}"));
+            form.Add(new("cancel_url", $"{origin}/items/{product.Slug}"));
+            var session = await stripe.CreateCheckoutSession(form);
+            var url = session.Str("url") ?? throw new StripeException("Checkout の URL がありません", 200);
+            orders.AttachSession(order.Id, session.Str("id")!);
+            return url;
+        }
+        catch
+        {
+            // 決済画面を作れなかった注文は残しても意味が無い
+            orders.DeleteOpen(order.Id);
+            throw;
+        }
+    }
+}
+
+/// <summary>Stripe からの Webhook。</summary>
+public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer, Notifier notifier, ILogger<Webhook> log)
+{
+    /// <summary>
+    /// 扱う Checkout のイベント。
+    ///   completed               … 注文が入った。カードならこの時点で paid、
+    ///                             コンビニ払い・銀行振込は pending (入金待ちとして記録)
+    ///   async_payment_succeeded … 入金待ちだった注文が支払われた
+    ///   async_payment_failed    … 入金されずに終わった (コンビニの払込期限切れなど)
+    ///   expired                 … 決済画面のまま失効した (24 時間)
+    /// Stripe のダッシュボードで Webhook にこの 4 つを登録しておく。
+    /// </summary>
+    static readonly HashSet<string> Handled =
+    [
+        "checkout.session.completed",
+        "checkout.session.async_payment_succeeded",
+        "checkout.session.async_payment_failed",
+        "checkout.session.expired",
+    ];
+
+    /// <summary>
+    /// コンビニ払いの払込期限。PaymentIntent の next_action にしか無いので 1 回取得する。
+    /// 銀行振込には Stripe 側の期限が無い (セッションの失効まで)。取れなければ null。
+    /// </summary>
+    async Task<long?> PaymentDeadline(JsonNode session)
+    {
+        if (session.Str("payment_intent") is not { } pi) return null;
+        try
+        {
+            var intent = await stripe.GetPaymentIntent(pi);
+            return intent["next_action"]?["konbini_display_details"].Long("expires_at") is { } sec ? sec * 1000 : null;
+        }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "払込期限が取れませんでした: {Session}", session.Str("id"));
+            return null;
+        }
+    }
+
+    /// <summary>metadata の注文番号で引く。無ければ Session ID で</summary>
+    Order? FindOrder(JsonNode session)
+    {
+        var byId = long.TryParse(session["metadata"].Str("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0
+            ? orders.ById(id)
+            : null;
+        return byId ?? (session.Str("id") is { } sid ? orders.BySession(sid) : null);
+    }
+
+    /// <summary>
+    /// 署名を検証し、支払い済みなら記録して納品する。
+    /// 200 以外を返すと Stripe が再送する (最長 3 日) ので、メールが送れなかったときだけ
+    /// 500 にして次の配信で送り直す。それ以外の「何もしない」は全部 200。再送されても結果は変わらない。
+    /// </summary>
+    public async Task<(int Status, string Body)> Handle(string rawBody, string? signature, string fallbackOrigin)
+    {
+        var secret = Env.Get("STRIPE_WEBHOOK_SECRET");
+        if (secret is null)
+        {
+            log.LogError("STRIPE_WEBHOOK_SECRET が設定されていません");
+            return (500, "webhook secret not configured");
+        }
+        if (string.IsNullOrEmpty(signature)) return (400, "missing signature");
+        if (!StripeSignature.Verify(rawBody, signature, secret))
+        {
+            log.LogWarning("Webhook の署名が合いません");
+            return (400, "invalid signature");
+        }
+        JsonNode? ev;
+        try
+        {
+            ev = JsonNode.Parse(rawBody);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return (400, "invalid payload");
+        }
+        var type = ev.Str("type");
+        if (type is null || !Handled.Contains(type)) return (200, "ignored");
+        var session = ev?["data"]?["object"];
+        if (session is null) return (200, "ignored");
+        var order = FindOrder(session);
+        var email = session["customer_details"].Str("email");
+        var what = order is null ? "(注文不明)" : string.Join("・", order.Items.Select(i => i.Label));
+        var amountTotal = session.Long("amount_total");
+        var summary = $"**{what}** {Catalog.Yen(amountTotal ?? 0)} / {email ?? "(メール不明)"}";
+        var method = session["payment_method_types"] is JsonArray { Count: > 0 } types ? types[0]?.GetValue<string>() : null;
+
+        if (order is null)
+        {
+            // 設定の食い違い (別の店の Webhook が届いた、DB を作り直した など)。
+            // 再送されても直らないので 200 で止め、ログと通知で気づく
+            log.LogError("注文の無い Session: {Session}", session.Str("id"));
+            notifier.Send($"🚨 注文の見つからない決済 {summary}\nSession: `{session.Str("id")}`");
+            return (200, "unresolvable session");
+        }
+
+        // 入金されずに終わった。状態だけ変える
+        if (type is "checkout.session.async_payment_failed" or "checkout.session.expired")
+        {
+            var status = type == "checkout.session.expired" ? Status.Expired : Status.Failed;
+            // 決済画面を開いただけで閉じた注文 (open) の失効はよくあることなので、知らせない
+            if (orders.MarkUnpaid(order.Id, status) && order.Status == Status.Pending)
+                notifier.Send($"❌ {(status == Status.Expired ? "失効" : "未入金で終了")} {summary}");
+            return (200, status);
+        }
+
+        if (email is null)
+        {
+            log.LogError("メールアドレスの無い Session: {Session}", session.Str("id"));
+            notifier.Send($"🚨 送り先の無い決済 {summary}\nSession: `{session.Str("id")}`");
+            return (200, "unresolvable session");
+        }
+
+        var name = session["customer_details"].Str("name");
+        var paymentStatus = session.Str("payment_status");
+        if (paymentStatus is not ("paid" or "no_payment_required"))
+        {
+            // コンビニ払い・銀行振込の注文。入金したら async_payment_succeeded でもう一度来る。
+            // 管理画面で「入金待ち」として見えるように、ここで記録しておく
+            if (type == "checkout.session.completed")
+            {
+                orders.CompleteCheckout(order.Id, email, name, method, Status.Pending, await PaymentDeadline(session));
+                notifier.Send($"🕒 注文(入金待ち) {summary}");
+            }
+            return (200, "not paid yet");
+        }
+
+        if (amountTotal is not null && amountTotal != order.Amount)
+        {
+            // こちらで作った明細どおりに決済画面を作るので、普通は合う (クーポンなどで変わりうる)
+            log.LogWarning("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
+        }
+        orders.CompleteCheckout(order.Id, email, name, method, Status.Paid);
+        var current = orders.ById(order.Id)!;
+        // 先に送る権利を取る。同時に届いた 2 通目はここで止まる
+        if (!orders.ClaimMail(current.Id)) return (200, "already delivered");
+
+        // PUBLIC_URL があればそれ、無ければ Checkout を作ったときの origin (metadata)
+        var origin = Env.Get("PUBLIC_URL") is { } pub && pub.Trim() != ""
+            ? fallbackOrigin
+            : session["metadata"].Str("origin") is { Length: > 0 } o ? o : fallbackOrigin;
+        try
+        {
+            await deliverer.Deliver(current, origin);
+        }
+        catch (Exception e)
+        {
+            orders.ReleaseMail(current.Id);
+            log.LogError(e, "注文のメールが送れませんでした: {Session}", session.Str("id"));
+            notifier.Send($"⚠️ 決済完了、メール失敗 {summary}\n{e.Message}\nStripe が再送するので次の配信で送り直します");
+            return (500, "delivery failed");
+        }
+        notifier.Send($"💴 決済完了 {summary}");
+        return (200, "delivered");
+    }
+}

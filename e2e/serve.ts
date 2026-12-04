@@ -353,8 +353,33 @@ createServer((socket: Socket) => {
   });
 }).listen(SMTP, "127.0.0.1");
 
-// ---- アプリ。adapter-bun の index.js は import した時点で listen する -----------------
-console.log(
-  `[e2e] 偽 IdP/SMTP を上げた。アプリを http://127.0.0.1:${APP} で起動する`,
-);
-await import("../build/index.js");
+// ---- アプリ。NOREN_APP=dotnet なら .NET のアプリ (src/Noren) を子のプロセスで起動する。
+// それ以外は SvelteKit のアプリ。adapter-bun の index.js は import した時点で listen する ----
+if (process.env.NOREN_APP === "dotnet") {
+  console.log(
+    `[e2e] 偽 IdP/SMTP を上げた。.NET のアプリを http://127.0.0.1:${APP} で起動する`,
+  );
+  const app = Bun.spawn(
+    [
+      "dotnet",
+      "run",
+      "--project",
+      "src/Noren",
+      "--no-build",
+      "--no-launch-profile",
+    ],
+    { stdout: "inherit", stderr: "inherit", env: process.env },
+  );
+  // Playwright が webServer を止めると、このプロセスだけが終わる。子も一緒に止める
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.on(signal, () => {
+      app.kill();
+      process.exit(0);
+    });
+  }
+} else {
+  console.log(
+    `[e2e] 偽 IdP/SMTP を上げた。アプリを http://127.0.0.1:${APP} で起動する`,
+  );
+  await import("../build/index.js");
+}

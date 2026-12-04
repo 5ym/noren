@@ -37,7 +37,12 @@ public static class Kind
 }
 
 /// <summary>商品の種類 (サイズ・色・大人/子ども など)。価格は商品単位。</summary>
-public sealed record Variant(long Id, string Name, long SortOrder);
+public sealed record Variant
+{
+    public long Id { get; init; }
+    public string Name { get; init; } = "";
+    public long SortOrder { get; init; }
+}
 
 /// <summary>商品。DB の product の 1 行。</summary>
 public sealed record Product
