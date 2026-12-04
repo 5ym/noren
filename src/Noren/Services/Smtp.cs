@@ -218,6 +218,9 @@ public static partial class Smtp
 
     public static async Task Send(SmtpOptions options, MailMessage message, CancellationToken ct = default)
     {
+        // 宛先・差出人・件名に改行があると、SMTP のコマンドやメールのヘッダを差し込まれる。組む前に断る
+        foreach (var (name, value) in new[] { ("To", message.To), ("From", options.From), ("Subject", message.Subject) })
+            if (value.AsSpan().IndexOfAny('\r', '\n') >= 0) throw new ArgumentException($"SMTP: {name} に改行は入れられません");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(options.Timeout);
         var token = timeout.Token;

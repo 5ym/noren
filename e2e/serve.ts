@@ -28,6 +28,8 @@ mkdirSync(TMP, { recursive: true });
 Object.assign(process.env, {
   PORT: String(APP),
   HOST: "127.0.0.1",
+  // .NET のアプリは Development でなければ PUBLIC_URL が無いと起動しない。本番と同じく入れる
+  PUBLIC_URL: `http://127.0.0.1:${APP}`,
   // adapter-bun に ORIGIN は無い。前段が付けるはずのヘッダから origin を
   // 組ませる(無いと https 扱いで、平文の 127.0.0.1 からのフォーム送信が CSRF で 403)。
   // ヘッダはテスト側が付ける(playwright.config.ts の extraHTTPHeaders)
@@ -80,8 +82,11 @@ async function idToken(claims: object) {
   );
   return `${head}.${body}.${b64url(new Uint8Array(sig))}`;
 }
-/** 発行した code とそのログインの nonce・ロール。token で引き換える */
-const codes = new Map<string, { nonce: string; role: string }>();
+/** 発行した code とそのログインの nonce・ロール・PKCE の challenge。token で引き換える */
+const codes = new Map<
+  string,
+  { nonce: string; role: string; challenge: string }
+>();
 let nextRole = "admin";
 /** 偽 Stripe が作った Checkout の Session */
 const sessions = new Map<string, Record<string, unknown>>();
@@ -150,6 +155,7 @@ Bun.serve({
       codes.set(code, {
         nonce: url.searchParams.get("nonce") ?? "",
         role: nextRole,
+        challenge: url.searchParams.get("code_challenge") ?? "",
       });
       const back = new URL(url.searchParams.get("redirect_uri") ?? "");
       back.searchParams.set("code", code);
@@ -159,19 +165,35 @@ Bun.serve({
     if (p === "/idp/token" && req.method === "POST") {
       const form = new URLSearchParams(await req.text());
       const login = codes.get(form.get("code") ?? "");
-      if (login === undefined || form.get("client_secret") !== "shhh") {
+      // PKCE (S256): 送られてきた verifier の SHA-256 が、認可のときの challenge と合うこと
+      const verifier = new TextEncoder().encode(
+        form.get("code_verifier") ?? "",
+      );
+      const pkce = b64url(
+        new Uint8Array(await crypto.subtle.digest("SHA-256", verifier)),
+      );
+      if (
+        login === undefined ||
+        form.get("client_secret") !== "shhh" ||
+        login.challenge === "" ||
+        pkce !== login.challenge
+      ) {
         return Response.json(
           { error_description: "bad code" },
           { status: 400 },
         );
       }
+      // OIDC の仕様どおり access_token と token_type も返す (.NET の OpenIdConnect ハンドラは無いと断る)
       return Response.json({
+        access_token: crypto.randomUUID(),
+        token_type: "Bearer",
         id_token: await idToken({
           iss: ISSUER,
           aud: CLIENT_ID,
           sub: `e2e-${login.role}`,
           name: login.role === "staff" ? "E2E スタッフ" : "E2E 管理者",
           nonce: login.nonce,
+          iat: Math.floor(Date.now() / 1000),
           exp: Math.floor(Date.now() / 1000) + 3600,
           roles: login.role === "none" ? ["reader"] : [login.role],
         }),

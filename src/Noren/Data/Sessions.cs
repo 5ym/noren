@@ -16,11 +16,18 @@ public sealed class Sessions(Db db)
 {
     /// <summary>クッキーの名前。`__Host-` は http のときに付けられないので素の名前</summary>
     public const string Cookie = "noren_session";
-    /// <summary>ログインの途中 (state・nonce・verifier) を預ける先。callback で使って捨てる</summary>
-    public const string PendingCookie = "noren_login";
-    public static readonly TimeSpan PendingTtl = TimeSpan.FromMinutes(10);
     /// <summary>控えの寿命。7 日。スタッフの端末は共用されがちなので長くしすぎない</summary>
     public static readonly TimeSpan Ttl = TimeSpan.FromDays(7);
+
+    /// <summary>ログインの控えのクッキー。JS から読めず、他所からの POST や埋め込みには付かない (Lax)</summary>
+    public static CookieOptions CookieOptions(HttpRequest request, TimeSpan maxAge) => new()
+    {
+        Path = "/",
+        HttpOnly = true,
+        SameSite = SameSiteMode.Lax,
+        Secure = request.IsHttps,
+        MaxAge = maxAge,
+    };
 
     public Session Create(string subject, string name, string role)
     {

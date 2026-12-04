@@ -154,12 +154,16 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         return byId ?? (session.Str("id") is { } sid ? orders.BySession(sid) : null);
     }
 
+    /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>
+    public const long ToleranceSeconds = 300;
+
     /// <summary>
     /// 署名を検証し、支払い済みなら記録して納品する。
     /// 200 以外を返すと Stripe が再送する (最長 3 日) ので、メールが送れなかったときだけ
     /// 500 にして次の配信で送り直す。それ以外の「何もしない」は全部 200。再送されても結果は変わらない。
     /// </summary>
-    public async Task<(int Status, string Body)> Handle(string rawBody, string? signature, string fallbackOrigin)
+    /// <param name="utcNow">今の時刻 (UNIX 秒)。テストで古い署名を確かめるときだけ渡す</param>
+    public async Task<(int Status, string Body)> Handle(string rawBody, string? signature, string fallbackOrigin, long? utcNow = null)
     {
         var secret = Env.Get("STRIPE_WEBHOOK_SECRET");
         if (secret is null)
@@ -168,9 +172,14 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (500, "webhook secret not configured");
         }
         if (string.IsNullOrEmpty(signature)) return (400, "missing signature");
-        if (!StripeSignature.Verify(rawBody, signature, secret))
+        // 署名 (HMAC-SHA256) と時刻 (前後 300 秒) の確認は公式の SDK に任せる。比べるのは時間が一定の比較
+        try
         {
-            log.LogWarning("Webhook の署名が合いません");
+            global::Stripe.EventUtility.ValidateSignature(rawBody, signature, secret, ToleranceSeconds, utcNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+        catch (global::Stripe.StripeException e)
+        {
+            log.LogWarning("Webhook の署名が合いません: {Reason}", e.Message);
             return (400, "invalid signature");
         }
         JsonNode? ev;

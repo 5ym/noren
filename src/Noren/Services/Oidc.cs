@@ -1,8 +1,11 @@
-using System.Collections.Concurrent;
-using System.Security.Cryptography;
-using System.Text;
-using System.Text.Json;
+using System.Security.Claims;
+using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Authentication;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
 using Noren.Data;
 
 namespace Noren.Services;
@@ -39,20 +42,10 @@ public sealed record OidcConfig
     };
 }
 
-public sealed class OidcException(string message) : Exception(message);
-
-/// <summary>ログインの途中の控え。state・nonce・verifier と、ログインし終わったら戻る先</summary>
-public sealed record Pending(string State, string Nonce, string Verifier, string To);
-
-/// <summary>ID トークンから読んだもの</summary>
+/// <summary>確かめ終わった ID トークンから、誰を通すかを決めるのに読むもの</summary>
 public sealed record Claims
 {
     public required string Sub { get; init; }
-    public required string Iss { get; init; }
-    public required IReadOnlyList<string> Aud { get; init; }
-    public long Exp { get; init; }
-    public long? Nbf { get; init; }
-    public string? Nonce { get; init; }
     public string? Name { get; init; }
     public string? PreferredUsername { get; init; }
     public string? Email { get; init; }
@@ -67,54 +60,24 @@ public sealed record Claims
 }
 
 /// <summary>
-/// OIDC (認可コードフロー + PKCE) で管理者とスタッフを確かめる。SvelteKit のアプリの oidc.ts を移したもの。
+/// OIDC (認可コードフロー + PKCE) で管理者とスタッフを確かめる。
 ///
-/// ライブラリは使わない。使うエンドポイントは discovery・authorize・token・jwks の 4 つで、
-/// HttpClient と RSA で足りる。誰を通すかは id_token のロール (またはグループ) で決める。
+/// プロトコル (discovery・state と nonce・PKCE・コードの引き換え・ID トークンの署名と発行元・宛先・期限の確認) は
+/// ASP.NET Core の OpenIdConnect ハンドラ (Microsoft.AspNetCore.Authentication.OpenIdConnect) に任せる。
+/// ここで決めるのは「誰を通すか」だけ: ID トークンのロール (またはグループ) を読み、
 /// OIDC_ADMIN_ROLE (既定 admin) は管理画面とスタッフ画面、OIDC_STAFF_ROLE (既定 staff) はスタッフ画面だけ。
-/// どちらも持たない人は断る。ここは「誰か」を確かめるだけで、画面を守るのは Endpoints/AuthEndpoints.cs。
+/// どちらも持たない人は断る。通した人は DB のログインの控え (Sessions) に書き、画面を守るのは Endpoints/AuthEndpoints.cs。
 /// </summary>
-public sealed class Oidc(OidcConfig config, IHttpClientFactory http)
+public static class Oidc
 {
-    public OidcConfig Config => config;
+    /// <summary>認証のスキームの名前</summary>
+    public const string Scheme = "oidc";
 
-    sealed record Discovery(string Issuer, string AuthorizationEndpoint, string TokenEndpoint, string JwksUri);
+    /// <summary>IdP のクライアントに登録しておく戻り先のパス (SvelteKit のアプリと同じ)</summary>
+    public const string CallbackPath = "/login/callback";
 
-    Discovery? discovered;
-    readonly ConcurrentDictionary<string, RSA> keys = new();
-
-    /// <summary>時計の許容幅 (秒)</summary>
-    const long Skew = 60;
-
-    HttpClient Client(TimeSpan timeout)
-    {
-        var c = http.CreateClient("oidc");
-        c.Timeout = timeout;
-        return c;
-    }
-
-    async Task<Discovery> Discover()
-    {
-        if (discovered is { } d) return d;
-        var url = $"{config.Issuer}/.well-known/openid-configuration";
-        using var client = Client(TimeSpan.FromSeconds(10));
-        using var res = await client.GetAsync(url);
-        if (!res.IsSuccessStatusCode) throw new OidcException($"OIDC の設定を読めません ({(int)res.StatusCode}) {url}");
-        var doc = JsonNode.Parse(await res.Content.ReadAsStringAsync());
-        string Need(string key) => doc?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new OidcException($"OIDC の設定に {key} がありません");
-        discovered = new Discovery(Need("issuer"), Need("authorization_endpoint"), Need("token_endpoint"), Need("jwks_uri"));
-        return discovered;
-    }
-
-    static string Base64Url(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-
-    static byte[] FromBase64Url(string value)
-    {
-        var s = value.Replace('-', '+').Replace('_', '/');
-        return Convert.FromBase64String(s.PadRight(s.Length + ((4 - (s.Length % 4)) % 4), '='));
-    }
-
-    public static string ChallengeOf(string verifier) => Base64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+    /// <summary>断った理由のうち、画面に出してよいもの (HttpContext.Items のキー)</summary>
+    const string ShownReason = "noren.login.reason";
 
     /// <summary>
     /// 戻る先は自分のところの絶対パスだけ。//evil や /\evil で外へ飛ばす踏み台にしない。
@@ -123,107 +86,15 @@ public sealed class Oidc(OidcConfig config, IHttpClientFactory http)
     public static string SafeReturn(string? to) =>
         to is null || !to.StartsWith('/') || (to.Length > 1 && to[1] is '/' or '\\') ? "/" : to;
 
-    /// <summary>IdP のクライアントに登録しておく戻り先</summary>
-    public static string RedirectUri(string origin) => $"{origin}/login/callback";
-
-    public static string PendingToCookie(Pending p) => JsonSerializer.Serialize(new Dictionary<string, string>
-    {
-        ["state"] = p.State, ["nonce"] = p.Nonce, ["verifier"] = p.Verifier, ["to"] = p.To,
-    });
-
-    public static Pending? ReadPending(string? raw)
-    {
-        if (string.IsNullOrEmpty(raw)) return null;
-        try
-        {
-            var o = JsonNode.Parse(raw) as JsonObject;
-            string? Get(string k) => o?[k] is JsonValue v && v.TryGetValue<string>(out var s) && s != "" ? s : null;
-            return Get("state") is { } state && Get("nonce") is { } nonce && Get("verifier") is { } verifier && Get("to") is { } to
-                ? new Pending(state, nonce, verifier, to)
-                : null;
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-    }
-
-    /// <summary>ログインを始める。IdP の認可の URL と、預けておく途中の控えを返す</summary>
-    public async Task<(string Url, Pending Pending)> Start(string redirect, string to)
-    {
-        var doc = await Discover();
-        var pending = new Pending(Rand.Token(), Rand.Token(), Rand.Token(), to);
-        var query = new Dictionary<string, string>
-        {
-            ["client_id"] = config.ClientId,
-            ["response_type"] = "code",
-            ["redirect_uri"] = redirect,
-            // Entra ID の roles は openid だけで載る。profile は表示名のため。IdP によってはロールに別の scope が要る (OIDC_SCOPE)
-            ["scope"] = config.Scope,
-            ["state"] = pending.State,
-            ["nonce"] = pending.Nonce,
-            ["code_challenge"] = ChallengeOf(pending.Verifier),
-            ["code_challenge_method"] = "S256",
-        };
-        var qs = string.Join('&', query.Select(kv => $"{Uri.EscapeDataString(kv.Key)}={Uri.EscapeDataString(kv.Value)}"));
-        return ($"{doc.AuthorizationEndpoint}?{qs}", pending);
-    }
-
-    /// <summary>コードを id_token に換える。秘密を使うのはここだけ (client_secret_post)</summary>
-    async Task<string> Exchange(string code, string redirect, string verifier)
-    {
-        var doc = await Discover();
-        using var client = Client(TimeSpan.FromSeconds(15));
-        using var res = await client.PostAsync(doc.TokenEndpoint, new FormUrlEncodedContent(new Dictionary<string, string>
-        {
-            ["grant_type"] = "authorization_code",
-            ["code"] = code,
-            ["redirect_uri"] = redirect,
-            ["client_id"] = config.ClientId,
-            ["client_secret"] = config.ClientSecret,
-            ["code_verifier"] = verifier,
-        }));
-        JsonNode? body = null;
-        try
-        {
-            body = JsonNode.Parse(await res.Content.ReadAsStringAsync());
-        }
-        catch (JsonException)
-        {
-            // 本文が JSON でなければ、下の失敗の文だけを出す
-        }
-        if (!res.IsSuccessStatusCode || body.Str("id_token") is not { } token)
-            throw new OidcException($"引き換えに失敗しました ({(int)res.StatusCode}) {body.Str("error_description") ?? ""}".Trim());
-        return token;
-    }
-
-    /// <summary>kid ごとの公開鍵。見つからなければ取り直す (相手が鍵を入れ替えたとき)</summary>
-    async Task<RSA> PublicKey(string kid)
-    {
-        if (keys.TryGetValue(kid, out var cached)) return cached;
-        var doc = await Discover();
-        using var client = Client(TimeSpan.FromSeconds(10));
-        using var res = await client.GetAsync(doc.JwksUri);
-        if (!res.IsSuccessStatusCode) throw new OidcException($"鍵を読めません ({(int)res.StatusCode})");
-        var jwks = JsonNode.Parse(await res.Content.ReadAsStringAsync())?["keys"] as JsonArray ?? [];
-        foreach (var jwk in jwks)
-        {
-            if (jwk.Str("kid") is not { } id || jwk.Str("kty") != "RSA" || jwk.Str("n") is not { } n || jwk.Str("e") is not { } e) continue;
-            var rsa = RSA.Create();
-            rsa.ImportParameters(new RSAParameters { Modulus = FromBase64Url(n), Exponent = FromBase64Url(e) });
-            keys[id] = rsa;
-        }
-        return keys.TryGetValue(kid, out var found) ? found : throw new OidcException($"ID トークンの鍵 ({kid}) が見つかりません");
-    }
-
     static IReadOnlyList<string>? Strings(JsonNode? v) =>
         v is JsonArray a ? a.OfType<JsonValue>().Select(x => x.TryGetValue<string>(out var s) ? s : null).OfType<string>().ToList() : null;
 
-    Claims ReadClaims(JsonNode? o)
+    static string? Str(JsonNode? o, string key) => o?[key] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+
+    /// <summary>ID トークンの中身 (JSON) からロールまわりを読む。署名などはハンドラが確かめ終わっている</summary>
+    public static Claims ReadClaims(OidcConfig config, string payloadJson)
     {
-        if (o.Str("sub") is not { } sub || o.Str("iss") is not { } iss || o.Long("exp") is not { } exp)
-            throw new OidcException("ID トークンの形が違います");
-        var aud = o.Str("aud") is { } one ? [one] : Strings(o?["aud"]) ?? throw new OidcException("ID トークンに aud がありません");
+        var o = JsonNode.Parse(payloadJson);
         IReadOnlyList<string>? custom = null;
         if (config.RoleClaim != "")
         {
@@ -233,15 +104,10 @@ public sealed class Oidc(OidcConfig config, IHttpClientFactory http)
         }
         return new Claims
         {
-            Sub = sub,
-            Iss = iss,
-            Exp = exp,
-            Aud = aud,
-            Nbf = o.Long("nbf"),
-            Nonce = o.Str("nonce"),
-            Name = o.Str("name"),
-            PreferredUsername = o.Str("preferred_username"),
-            Email = o.Str("email"),
+            Sub = Str(o, "sub") ?? "",
+            Name = Str(o, "name"),
+            PreferredUsername = Str(o, "preferred_username"),
+            Email = Str(o, "email"),
             Groups = Strings(o?["groups"]),
             Roles = Strings(o?["roles"]),
             Custom = custom,
@@ -250,58 +116,10 @@ public sealed class Oidc(OidcConfig config, IHttpClientFactory http)
     }
 
     /// <summary>
-    /// ID トークンを開いて中身を確かめる。署名まで見る。認可コードフローでは TLS 越しに
-    /// 相手から直に受け取るので仕様上は省けるが、省くと「どこから受け取ったか」に安全が依存する。
-    /// </summary>
-    public async Task<Claims> Verify(string token, string nonce, long? atMs = null)
-    {
-        var parts = token.Split('.');
-        if (parts.Length != 3) throw new OidcException("ID トークンの形が違います");
-        JsonNode? header;
-        JsonNode? payload;
-        try
-        {
-            header = JsonNode.Parse(FromBase64Url(parts[0]));
-            payload = JsonNode.Parse(FromBase64Url(parts[1]));
-        }
-        catch (Exception e) when (e is JsonException or FormatException)
-        {
-            throw new OidcException("ID トークンの形が違います");
-        }
-        // none を受けると署名を見ない経路ができる。受けるのは RS256 だけ
-        if (header.Str("alg") is var alg && alg != "RS256") throw new OidcException($"受けられない署名方式です ({alg})");
-        if (header.Str("kid") is not { } kid) throw new OidcException("ID トークンに鍵の名前がありません");
-
-        var key = await PublicKey(kid);
-        byte[] signature;
-        try
-        {
-            signature = FromBase64Url(parts[2]);
-        }
-        catch (FormatException)
-        {
-            throw new OidcException("ID トークンの署名が合いません");
-        }
-        if (!key.VerifyData(Encoding.ASCII.GetBytes($"{parts[0]}.{parts[1]}"), signature, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1))
-            throw new OidcException("ID トークンの署名が合いません");
-
-        var claims = ReadClaims(payload);
-        var doc = await Discover();
-        if (claims.Iss != doc.Issuer) throw new OidcException("ID トークンの発行元が違います");
-        if (!claims.Aud.Contains(config.ClientId)) throw new OidcException("ID トークンの宛先が違います");
-        var seconds = (atMs ?? Clock.Now()) / 1000;
-        if (claims.Exp + Skew < seconds) throw new OidcException("ID トークンの期限が切れています");
-        if (claims.Nbf is { } nbf && nbf - Skew > seconds) throw new OidcException("ID トークンがまだ有効ではありません");
-        if (claims.Nonce != nonce) throw new OidcException("ID トークンの合言葉が合いません");
-        if (claims.Sub == "") throw new OidcException("ID トークンに sub がありません");
-        return claims;
-    }
-
-    /// <summary>
     /// 通していい人か。誰であるかではなく、ロール (またはグループ) で決める。
     /// 管理者のロールがあれば admin (スタッフ画面も開ける)、スタッフのロールだけなら staff。
     /// </summary>
-    public (string? Role, string? Reason) Allowed(Claims claims)
+    public static (string? Role, string? Reason) Allowed(OidcConfig config, Claims claims)
     {
         var held = claims.Custom ?? [.. claims.Groups ?? [], .. claims.Roles ?? []];
         if (held.Count == 0)
@@ -315,12 +133,146 @@ public sealed class Oidc(OidcConfig config, IHttpClientFactory http)
         return (null, $"ロール {config.AdminRole} も {config.StaffRole} も持っていません");
     }
 
-    /// <summary>コードを引き換えて確かめ、通していい人なら誰かとロールを返す</summary>
-    public async Task<(string Subject, string Name, string Role)> Complete(string code, string redirect, Pending pending)
+    /// <summary>
+    /// http の IdP を受けるのは、手元と e2e の偽の IdP (127.0.0.1 / localhost) だけ。
+    /// それ以外は https でなければハンドラが discovery の時点で断る
+    /// </summary>
+    static bool IsLoopback(string issuer) => Uri.TryCreate(issuer, UriKind.Absolute, out var u) && u.IsLoopback;
+
+    static async Task Text(HttpContext http, int status, string body)
     {
-        var claims = await Verify(await Exchange(code, redirect, pending.Verifier), pending.Nonce);
-        var (role, reason) = Allowed(claims);
-        if (role is null) throw new OidcException(reason!);
-        return (claims.Sub, claims.DisplayName, role);
+        http.Response.StatusCode = status;
+        http.Response.ContentType = "text/plain; charset=utf-8";
+        await http.Response.WriteAsync(body);
+    }
+
+    /// <summary>OpenIdConnect ハンドラを登録する。設定が揃っていなければ何もしない (管理画面ごと閉じる)</summary>
+    public static IServiceCollection AddNorenOidc(this IServiceCollection services, OidcConfig config)
+    {
+        services.AddSingleton(config);
+        // 既定の認証のスキームは決めない (UseAuthentication が毎回 DB を引かないように。誰かは門番が読む)。
+        // OIDC のハンドラが通した人は SessionAuthHandler がサインインする (DB の控えとクッキー)
+        var auth = services.AddAuthentication(o => o.DefaultSignInScheme = SessionAuthHandler.Name)
+            .AddScheme<AuthenticationSchemeOptions, SessionAuthHandler>(SessionAuthHandler.Name, null);
+        if (!config.Enabled) return services;
+        auth.AddOpenIdConnect(Scheme, o =>
+        {
+            o.SignInScheme = SessionAuthHandler.Name;
+            o.Authority = config.Issuer;
+            o.ClientId = config.ClientId;
+            o.ClientSecret = config.ClientSecret;
+            o.ResponseType = OpenIdConnectResponseType.Code;
+            // 戻りはクエリで受ける (form_post だと IdP からの POST は他所からの POST になり、SameSite=Lax の控えのクッキーが付かない)
+            o.ResponseMode = OpenIdConnectResponseMode.Query;
+            o.UsePkce = true;
+            o.CallbackPath = CallbackPath;
+            // Entra ID の roles は openid だけで載る。profile は表示名のため。IdP によってはロールに別の scope が要る (OIDC_SCOPE)
+            o.Scope.Clear();
+            foreach (var s in config.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)) o.Scope.Add(s);
+            o.RequireHttpsMetadata = !IsLoopback(config.Issuer);
+            // 使うのは ID トークンの中身だけ。アクセストークンは持たず、userinfo も呼ばない
+            o.SaveTokens = false;
+            o.GetClaimsFromUserInfoEndpoint = false;
+            o.MapInboundClaims = false;
+            o.DisableTelemetry = true;
+            // 署名は RS256 だけ受ける (none や、秘密を鍵にする HS256 で通る道を作らない)。時計の許容幅は 60 秒
+            o.TokenValidationParameters.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
+            o.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
+            // IdP から戻るのはトップレベルの GET なので Lax で足りる。http の手元 (e2e) でも付くように Secure は要求に合わせる
+            // (本番は前段の X-Forwarded-Proto で https になり Secure が付く)
+            foreach (var cookie in new[] { o.CorrelationCookie, o.NonceCookie })
+            {
+                cookie.SameSite = SameSiteMode.Lax;
+                cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+            }
+            o.Events = new OpenIdConnectEvents
+            {
+                // 戻り先は PUBLIC_URL から組む (Host ヘッダに頼らない)。コードの引き換えのときもこの値を使う
+                OnRedirectToIdentityProvider = ctx =>
+                {
+                    ctx.ProtocolMessage.RedirectUri = Site.Origin(ctx.Request) + CallbackPath;
+                    return Task.CompletedTask;
+                },
+                // ハンドラが署名・発行元・宛先・期限・nonce・state・PKCE を確かめ終えたあと。ロールで通すかを決める。
+                // 通した人は、このあとハンドラが SessionAuthHandler にサインインさせ (DB の控えを作る)、RedirectUri へ送る
+                OnTokenValidated = ctx =>
+                {
+                    // コードの引き換えで受けた ID トークンは、仕様上 TLS を頼りに署名の確認を省ける。ハンドラもそうしていて
+                    // (RequireSignedTokens = false)、alg が none の署名の無いトークンが通る。ここでは署名を必ず求める。
+                    // 署名が付いていれば、ハンドラが jwks の鍵と ValidAlgorithms (RS256) で確かめ終わっている
+                    if (string.IsNullOrEmpty(ctx.SecurityToken.RawSignature) || ctx.SecurityToken.Header.Alg != SecurityAlgorithms.RsaSha256)
+                    {
+                        ctx.Fail("署名の無い ID トークンは受けません");
+                        return Task.CompletedTask;
+                    }
+                    // 入れ子の claim (realm_access.roles など) も読めるよう、確かめ終わったトークンの中身を JSON のまま読む
+                    var claims = ReadClaims(config, Base64UrlEncoder.Decode(ctx.SecurityToken.RawPayload));
+                    var (role, reason) = Allowed(config, claims);
+                    if (role is null)
+                    {
+                        // ロールの断りの理由は画面にも出す (IdP の設定のどこを直せばよいかが分かる)
+                        ctx.HttpContext.Items[ShownReason] = reason;
+                        ctx.Fail(reason!);
+                        return Task.CompletedTask;
+                    }
+                    ctx.Principal = SessionAuthHandler.Principal(claims.Sub, claims.DisplayName, role);
+                    // 戻る先が決まっていなければ、ロールに合った画面へ
+                    var to = SafeReturn(ctx.Properties?.RedirectUri);
+                    ctx.Properties!.RedirectUri = to == "/" ? (role == "admin" ? "/admin" : "/staff") : to;
+                    return Task.CompletedTask;
+                },
+                // 人が見る画面。ロールで断ったときはその理由を出す。それ以外 (IdP のエラー・トークンの確認の失敗・
+                // 始めていない callback) は公開の画面に詳しく出さず、理由はサーバのログに残す
+                OnRemoteFailure = async ctx =>
+                {
+                    var log = ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Sessions>>();
+                    log.LogWarning("ログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
+                    ctx.HandleResponse();
+                    var shown = ctx.HttpContext.Items[ShownReason] as string ?? "IdP とのやり取りを確かめられませんでした。もう一度お試しください (理由はサーバのログにあります)";
+                    await Text(ctx.HttpContext, 403, $"ログインできませんでした: {shown}");
+                },
+            };
+        });
+        return services;
+    }
+}
+
+/// <summary>
+/// DB のログインの控え (Sessions) を ASP.NET Core の認証のスキームとして見せる。
+/// OIDC のハンドラはここへサインインする (控えを作ってクッキーを付ける)。
+/// 毎回の「誰か」は門番 (Endpoints/AuthEndpoints.cs の UseAuthGate) が同じ控えから読む。
+/// </summary>
+public sealed class SessionAuthHandler(IOptionsMonitor<AuthenticationSchemeOptions> options, ILoggerFactory logger, UrlEncoder encoder, Sessions sessions)
+    : SignInAuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
+{
+    public const string Name = "session";
+
+    public static ClaimsPrincipal Principal(string subject, string name, string role) =>
+        new(new ClaimsIdentity([new Claim("sub", subject), new Claim("name", name), new Claim("role", role)], Name, "name", "role"));
+
+    protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
+        Task.FromResult(sessions.Find(Request.Cookies[Sessions.Cookie]) is { } s
+            ? AuthenticateResult.Success(new AuthenticationTicket(Principal(s.Subject, s.Name, s.Role), Name))
+            : AuthenticateResult.NoResult());
+
+    protected override Task HandleSignInAsync(ClaimsPrincipal user, AuthenticationProperties? properties)
+    {
+        var subject = user.FindFirstValue("sub") ?? throw new InvalidOperationException("sub がありません");
+        var name = user.FindFirstValue("name") ?? "";
+        var role = user.FindFirstValue("role");
+        if (role is not ("admin" or "staff")) throw new InvalidOperationException("ロールがありません");
+        // 前のログインの控えが残っていれば消す (同じ端末で人を替えてログインし直したとき)
+        sessions.Destroy(Request.Cookies[Sessions.Cookie]);
+        var session = sessions.Create(subject, name, role);
+        Response.Cookies.Append(Sessions.Cookie, session.Id, Sessions.CookieOptions(Request, Sessions.Ttl));
+        Logger.LogInformation("ログイン: {Name} ({Role})", name == "" ? subject : name, role);
+        return Task.CompletedTask;
+    }
+
+    protected override Task HandleSignOutAsync(AuthenticationProperties? properties)
+    {
+        sessions.Destroy(Request.Cookies[Sessions.Cookie]);
+        Response.Cookies.Delete(Sessions.Cookie, new CookieOptions { Path = "/" });
+        return Task.CompletedTask;
     }
 }
