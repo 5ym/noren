@@ -24,7 +24,7 @@ export default defineConfig({
   },
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
   webServer: {
-    // NOREN_APP=dotnet は .NET のアプリ (移し終えるまでは公開ページだけ。package.json の test:e2e)
+    // NOREN_APP=dotnet は .NET のアプリ (package.json の test:e2e)。無ければ SvelteKit のアプリ
     command:
       process.env.NOREN_APP === "dotnet"
         ? "dotnet build src/Noren -nologo -v q && bun e2e/serve.ts"

@@ -1,0 +1,51 @@
+@page "/staff/square"
+@inject Orders Orders
+
+@*
+    Square POS が会計のあと戻ってくるところ。成功すると CLIENT_TRANSACTION_ID が付くので、
+    REQUEST_METADATA の番号の会計待ち (当日販売の square) を支払い済み・受け渡し済みにする。
+    ほかの注文の番号を渡されても、Square の会計と結び付かないので触らない。
+*@
+
+<WorkHead Area="staff" Title="Square の会計" Current="/staff/sell" />
+
+@if (settled is not null)
+{
+    <Notice Tone="ok">会計を記録しました。商品をお渡しください。</Notice>
+    <p class="cluster">
+        <a class="btn primary" href="/staff/sell">続けて販売</a>
+        <a class="btn" href="/staff/o/@settled">注文の表示</a>
+    </p>
+}
+else
+{
+    <Notice Tone="err">@message</Notice>
+    <p><a class="btn primary" href="/staff/sell">当日販売に戻る</a></p>
+}
+
+@code {
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
+
+    string? settled;
+    string message = "";
+
+    protected override void OnInitialized()
+    {
+        var q = Http.Request.Query;
+        if (q["com.squareup.pos.CLIENT_TRANSACTION_ID"].FirstOrDefault() is not { Length: > 0 })
+        {
+            message = q["com.squareup.pos.ERROR_DESCRIPTION"].FirstOrDefault() ?? "会計が取り消されました";
+            return;
+        }
+        var metadata = q["com.squareup.pos.REQUEST_METADATA"].FirstOrDefault();
+        var order = OrderCode.IsCode(metadata) ? Orders.ByCode(metadata!) : null;
+        if (order is null || order.Channel != Channel.Counter || order.Method != "square")
+        {
+            message = "この会計の注文が見つかりません";
+            return;
+        }
+        // 戻りが 2 度来ても (再読み込み)、済んでいれば何もしない
+        Orders.SettleSquare(order.Id, Http.User()?.Name ?? "");
+        settled = order.Code;
+    }
+}

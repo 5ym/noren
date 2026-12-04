@@ -150,7 +150,7 @@ test.describe("Checkout から注文ページまで", () => {
 
     // QR の中身(スタッフ画面の URL)でも同じ注文が開く。取り消すと戻る
     await page.goto(`/staff/o/${code}`);
-    await page.getByRole("button", { name: "受け取りを取り消す" }).click();
+    await page.getByRole("button", { name: "受け取りの取り消し" }).click();
     await expect(
       page.getByRole("button", { name: "受け取りを記録" }),
     ).toBeVisible();
@@ -185,7 +185,7 @@ test.describe("Checkout から注文ページまで", () => {
     await login(page);
     await expect(page.getByText(/入金待ち 1/)).toBeVisible();
     await page.goto("/admin/orders");
-    const row = page.locator("tr", { hasText: buyer.email }).first();
+    const row = page.locator("li.order", { hasText: buyer.email }).first();
     await expect(row).toContainText("入金待ち");
     await expect(row).toContainText("コンビニ");
     await expect(
@@ -235,7 +235,7 @@ test.describe("Checkout から注文ページまで", () => {
     await login(page);
     await page.goto("/admin/orders");
     await expect(
-      page.locator("tr", { hasText: "bank@example.test" }),
+      page.locator("li.order", { hasText: "bank@example.test" }),
     ).toContainText("未入金で終了");
     expect(await mails(request)).toHaveLength(0);
     await page.goto("/admin");
@@ -309,7 +309,7 @@ test.describe("当日販売(スタッフ)", () => {
     await expect(
       page.locator("fieldset", { hasText: "見本のダウンロード商品" }),
     ).toHaveCount(0);
-    await page.getByRole("button", { name: "現金で受け取った" }).click();
+    await page.getByRole("button", { name: "現金で会計" }).click();
     await expect(page).toHaveURL(/\/staff\/o\/\w+\?sold=1$/);
     await expect(page.getByRole("status")).toContainText("会計を記録しました");
     await expect(page.getByText("支払い済み")).toBeVisible();
@@ -318,7 +318,7 @@ test.describe("当日販売(スタッフ)", () => {
     await login(page);
     await page.goto("/admin/orders");
     await expect(
-      page.locator("tr", { hasText: "会場で販売" }).first(),
+      page.locator("li.order", { hasText: "会場で販売" }).first(),
     ).toContainText("¥4,500");
   });
 

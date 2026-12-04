@@ -1,0 +1,100 @@
+@page "/admin/orders"
+@inject Orders Orders
+
+@*
+    注文の一覧。横に長い表をやめ、1 件を 1 つの面にする (スマホで読める)。入金待ちは見落とすと困るので先頭の節に分ける。
+    入金待ちは Stripe が期限を管理している。コンビニは払込期限が来ると async_payment_failed、
+    決済画面のまま放置は 24 時間で expired が来て、ここの状態が変わる。こちらから取り消す操作は要らない。
+*@
+
+@{
+    var pending = orders.Where(o => o.Status == Status.Pending && o.Channel == Channel.Online).ToList();
+    var rest = orders.Where(o => !pending.Contains(o)).ToList();
+}
+
+<WorkHead Area="admin" Title="注文" Current="/admin/orders" />
+
+<p class="small muted">入金待ちの注文は、コンビニは払込期限、銀行振込は決済画面の失効 (24 時間) で Stripe 側が自動的に終わらせます。終わると「未入金で終了」か「失効」に変わり、購入者へのメールは送られません。こちらで取り消す操作はありません。「当日払い・未払い」は会場で現金を受けると支払い済みになります。</p>
+
+@if (pending.Count > 0)
+{
+    <section class="stack">
+        <h2>入金待ち @pending.Count 件</h2>
+        <ul class="orders">
+            @foreach (var o in pending)
+            {
+                @Card(o)
+            }
+        </ul>
+    </section>
+}
+
+<section class="stack">
+    <h2>@(pending.Count > 0 ? "ほかの注文" : "注文")</h2>
+    @if (rest.Count == 0)
+    {
+        <p class="muted">注文はまだありません</p>
+    }
+    else
+    {
+        <ul class="orders">
+            @foreach (var o in rest)
+            {
+                @Card(o)
+            }
+        </ul>
+    }
+</section>
+
+<p class="small muted">「支払い」は決済手段の種別。「期限」はコンビニの払込期限 (銀行振込は Stripe 側に期限が無いため出ません)。Session ID など詳しくは Stripe のダッシュボードで。</p>
+
+@code {
+    IReadOnlyList<Order> orders = [];
+
+    protected override void OnInitialized() => orders = Orders.List();
+
+    RenderFragment Card(Order o) => @<li class="panel order">
+        <div class="order-head">
+            <span class="badge @Status.Tone(o.Status)">@Status.Label(o.Status)</span>
+            <span class="small muted">@Method.Label(o.Method) · @(o.Channel == Channel.Counter ? "会場で販売" : "オンライン")</span>
+            <strong class="order-amount nums">@Catalog.Yen(o.Amount)</strong>
+        </div>
+        <ul class="order-items">
+            @foreach (var i in o.Items)
+            {
+                <li><a href="/admin/@i.ProductSlug">@i.Label</a> × @i.Count</li>
+            }
+        </ul>
+        <div class="cluster small">
+            @if (o.Email is { } email)
+            {
+                <a href="mailto:@email">@email</a>
+            }
+            @if (o.Name is { } name)
+            {
+                <span class="muted">@name</span>
+            }
+        </div>
+        <dl class="order-meta tiny muted">
+            <dt>注文</dt>
+            <dd>@Site.JstShort(o.CreatedAt)</dd>
+            @if (o.Status == Status.Pending && o.ExpiresAt is { } ex)
+            {
+                <dt>期限</dt>
+                <dd class="@(ex < Clock.Now() ? "warn-text" : null)">@Site.JstShort(ex)</dd>
+            }
+            @if (o.MailedAt is { } m)
+            {
+                <dt>メール</dt>
+                <dd>@Site.JstShort(m)</dd>
+            }
+            @if (o.NeedsHanding)
+            {
+                <dt>@o.HandWord</dt>
+                <dd>@(o.HandedAt is { } h ? $"{Site.JstShort(h)}{(o.HandedBy is { Length: > 0 } by ? $" ({by})" : "")}" : "まだ")</dd>
+            }
+            <dt>番号</dt>
+            <dd><a class="mono" href="/staff/o/@o.Code">@o.Code</a></dd>
+        </dl>
+    </li>;
+}
