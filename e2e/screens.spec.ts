@@ -30,7 +30,10 @@ test("画面の写し", async ({ page }) => {
   // 注文ページ (QR が出る) を作る
   await page.goto("/items/sample-ticket");
   await page.getByLabel("一般", { exact: true }).fill("1");
-  await page.getByText(/当日払いで予約する/).first().click();
+  await page
+    .getByText(/当日払いで予約する/)
+    .first()
+    .click();
   await page.getByLabel(/^メールアドレス/).fill("screens@example.test");
   await page.getByLabel("お名前").fill("見本 太郎");
   await page.getByRole("button", { name: "当日払いで予約する" }).click();
