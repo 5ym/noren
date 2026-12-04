@@ -184,5 +184,15 @@ public class ImagesTests
         await Assert.That(() => f.Products.ImagePath("Nope", "01.png")).Throws<ProductException>();
         // 名前のフォルダ部分は捨てて、商品のフォルダの中に収める
         await Assert.That(Path.GetFileName(Path.GetDirectoryName(f.Products.FilePath("ok", "../../a.txt")))).IsEqualTo("files");
+        // 名前が空ならフォルダを指すので使えない
+        await Assert.That(() => f.Products.FilePath("ok", "")).Throws<ProductException>();
+    }
+
+    [Test]
+    public async Task PRODUCTS_DIRの末尾に区切りがあっても使える()
+    {
+        using var f = new Fixture();
+        var products = new Products(f.Db, Path.Combine(f.Dir, "products") + Path.DirectorySeparatorChar);
+        await Assert.That(Path.GetFileName(products.ImagePath("ok", "01.png"))).IsEqualTo("01.png");
     }
 }

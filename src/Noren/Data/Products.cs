@@ -19,21 +19,25 @@ public sealed partial class Products(Db db, string dir)
     /// </summary>
     string Within(string path)
     {
-        var root = Path.GetFullPath(dir);
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
         var full = Path.GetFullPath(path);
         if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             throw new ProductException("そのパスは使えません");
         return full;
     }
 
+    /// <summary>名前のフォルダ部分を捨てたファイル名。空なら (フォルダそのものを指すので) 使えない</summary>
+    static string NameOnly(string name) =>
+        Path.GetFileName(name) is { Length: > 0 } b ? b : throw new ProductException("そのファイル名は使えません");
+
     string DirOf(string slug) =>
         Catalog.Slug().IsMatch(slug) ? Within(Path.Combine(dir, slug)) : throw new ProductException("商品が見つかりません");
     /// <summary>決済後に送るファイル。このフォルダにあるものを全部送る (download だけ)</summary>
     string FilesDirOf(string slug) => Path.Combine(DirOf(slug), "files");
-    public string FilePath(string slug, string file) => Within(Path.Combine(FilesDirOf(slug), Path.GetFileName(file)));
+    public string FilePath(string slug, string file) => Within(Path.Combine(FilesDirOf(slug), NameOnly(file)));
     /// <summary>画像の置き場。NN.ext の名前で、並びはファイル名。1 枚目が代表</summary>
     string ImagesDirOf(string slug) => Path.Combine(DirOf(slug), "images");
-    public string ImagePath(string slug, string name) => Within(Path.Combine(ImagesDirOf(slug), Path.GetFileName(name)));
+    public string ImagePath(string slug, string name) => Within(Path.Combine(ImagesDirOf(slug), NameOnly(name)));
 
     const string Cols = "slug, kind, name, price, listPrice, description, windowsOnly, payOnSite, active, sortOrder, createdAt, updatedAt";
 
