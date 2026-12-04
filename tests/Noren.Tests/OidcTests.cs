@@ -372,6 +372,50 @@ public class OidcLoginTests
     }
 
     [Test]
+    public async Task ログインし直すと前の控えは消える()
+    {
+        await using var s = await Shop.Start();
+        using var first = await s.Login();
+        await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+        s.Idp.Claims = c => c["roles"] = new[] { "staff" };
+        using var second = await s.Login();
+        await Assert.That(second.Headers.Location!.ToString()).IsEqualTo("/staff");
+        using var c = s.F.Db.Open();
+        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM session")).IsEqualTo(1);
+        await Assert.That(c.ExecuteScalar<string>("SELECT role FROM session")).IsEqualTo("staff");
+    }
+
+    [Test]
+    public async Task IdPのエラーの中身は画面に出さない()
+    {
+        await using var s = await Shop.Start();
+        s.Idp.Claims = c => c["aud"] = "someone-else";
+        var body = await Refused(s);
+        await Assert.That(body).DoesNotContain("IDX");
+        await Assert.That(body).DoesNotContain("someone-else");
+    }
+
+    [Test]
+    public async Task フォームのOriginはPUBLIC_URLと比べHostは見ない()
+    {
+        static DefaultHttpContext Request(string host, string? origin)
+        {
+            var http = new DefaultHttpContext();
+            http.Request.Scheme = "https";
+            http.Request.Host = new HostString(host);
+            if (origin is not null) http.Request.Headers.Origin = origin;
+            return http;
+        }
+        const string pub = "https://shop.example";
+        await Assert.That(AuthEndpoints.SameOrigin(Request("shop.example", "https://shop.example"), pub)).IsTrue();
+        // Host を偽っても、偽った Host の Origin は通らない
+        await Assert.That(AuthEndpoints.SameOrigin(Request("evil.example", "https://evil.example"), pub)).IsFalse();
+        await Assert.That(AuthEndpoints.SameOrigin(Request("shop.example", "http://shop.example"), pub)).IsFalse();
+        // Origin の無い送信 (古いブラウザ・curl) は通す
+        await Assert.That(AuthEndpoints.SameOrigin(Request("shop.example", null), pub)).IsTrue();
+    }
+
+    [Test]
     public async Task 管理画面は大文字小文字を変えてもログインへ送る()
     {
         await using var s = await Shop.Start();

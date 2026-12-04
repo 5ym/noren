@@ -76,6 +76,9 @@ public static class Oidc
     /// <summary>IdP のクライアントに登録しておく戻り先のパス (SvelteKit のアプリと同じ)</summary>
     public const string CallbackPath = "/login/callback";
 
+    /// <summary>断った理由のうち、画面に出してよいもの (HttpContext.Items のキー)</summary>
+    const string ShownReason = "noren.login.reason";
+
     /// <summary>
     /// 戻る先は自分のところの絶対パスだけ。//evil や /\evil で外へ飛ばす踏み台にしない。
     /// 決まっていなければ "/" (ログインのあとロールに合った画面へ送る)。
@@ -207,6 +210,8 @@ public static class Oidc
                     var (role, reason) = Allowed(config, claims);
                     if (role is null)
                     {
+                        // ロールの断りの理由は画面にも出す (IdP の設定のどこを直せばよいかが分かる)
+                        ctx.HttpContext.Items[ShownReason] = reason;
                         ctx.Fail(reason!);
                         return Task.CompletedTask;
                     }
@@ -216,14 +221,15 @@ public static class Oidc
                     ctx.Properties!.RedirectUri = to == "/" ? (role == "admin" ? "/admin" : "/staff") : to;
                     return Task.CompletedTask;
                 },
-                // 人が見る画面。何が起きたか読めないと、設定のどこが悪いのか追えない
+                // 人が見る画面。ロールで断ったときはその理由を出す。それ以外 (IdP のエラー・トークンの確認の失敗・
+                // 始めていない callback) は公開の画面に詳しく出さず、理由はサーバのログに残す
                 OnRemoteFailure = async ctx =>
                 {
                     var log = ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Sessions>>();
-                    var message = ctx.Failure?.Message ?? "不明な理由";
-                    log.LogWarning("ログインを断りました: {Reason}", message);
+                    log.LogWarning("ログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
                     ctx.HandleResponse();
-                    await Text(ctx.HttpContext, 403, $"ログインできませんでした: {message}");
+                    var shown = ctx.HttpContext.Items[ShownReason] as string ?? "IdP とのやり取りを確かめられませんでした。もう一度お試しください (理由はサーバのログにあります)";
+                    await Text(ctx.HttpContext, 403, $"ログインできませんでした: {shown}");
                 },
             };
         });
@@ -253,7 +259,10 @@ public sealed class SessionAuthHandler(IOptionsMonitor<AuthenticationSchemeOptio
     {
         var subject = user.FindFirstValue("sub") ?? throw new InvalidOperationException("sub がありません");
         var name = user.FindFirstValue("name") ?? "";
-        var role = user.FindFirstValue("role") is { } r && r is "admin" or "staff" ? r : throw new InvalidOperationException("ロールがありません");
+        var role = user.FindFirstValue("role");
+        if (role is not ("admin" or "staff")) throw new InvalidOperationException("ロールがありません");
+        // 前のログインの控えが残っていれば消す (同じ端末で人を替えてログインし直したとき)
+        sessions.Destroy(Request.Cookies[Sessions.Cookie]);
         var session = sessions.Create(subject, name, role);
         Response.Cookies.Append(Sessions.Cookie, session.Id, Sessions.CookieOptions(Request, Sessions.Ttl));
         Logger.LogInformation("ログイン: {Name} ({Role})", name == "" ? subject : name, role);

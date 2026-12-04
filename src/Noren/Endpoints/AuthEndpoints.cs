@@ -26,8 +26,10 @@ public static class AuthEndpoints
     /// 比べる相手は PUBLIC_URL の origin (無ければリクエストの origin)。Host ヘッダは信じない。
     /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からの POST には付かない
     /// </summary>
-    public static bool SameOrigin(HttpContext http) =>
-        http.Request.Headers.Origin.FirstOrDefault() is not { } origin || string.Equals(origin, Site.Origin(http.Request), StringComparison.OrdinalIgnoreCase);
+    public static bool SameOrigin(HttpContext http) => SameOrigin(http, Env.Get("PUBLIC_URL"));
+
+    public static bool SameOrigin(HttpContext http, string? publicUrl) =>
+        http.Request.Headers.Origin.FirstOrDefault() is not { } origin || string.Equals(origin, Site.Origin(http.Request, publicUrl), StringComparison.OrdinalIgnoreCase);
 
     /// <summary>クッキーからログイン中の人を読み、/admin と /staff を守る</summary>
     public static void UseAuthGate(this WebApplication app)
