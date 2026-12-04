@@ -131,7 +131,7 @@ public static class AuthEndpoints
         }).DisableAntiforgery();
 
         // 送るファイルのアップロード。multipart ではなく本文そのものを PUT で受け、そのままディスクに流す。
-        // 数百 MB のカタログをメモリに載せないため。管理画面の upload.js が呼ぶ (門番がログインを確かめている)
+        // 数百 MB のカタログをメモリに載せないため。管理画面の admin.js が呼ぶ (門番がログインを確かめている)
         app.MapPut("/admin/{slug}/files/{name}", async (string slug, string name, HttpContext http, Products products) =>
         {
             if (!SameOrigin(http)) return Text(403, "origin が違います");
