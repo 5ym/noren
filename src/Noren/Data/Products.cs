@@ -13,13 +13,27 @@ public sealed partial class Products(Db db, string dir)
     /// <summary>環境変数 PRODUCTS_DIR (既定 data/products) の置き場。</summary>
     public static string DirFromEnvironment() => Env.Get("PRODUCTS_DIR") ?? "data/products";
 
-    string DirOf(string slug) => Path.Combine(dir, slug);
+    /// <summary>
+    /// 置き場の中に収まるパスだけ返す。slug やファイル名は呼ぶ側でも確かめているが、
+    /// 「../」などで PRODUCTS_DIR の外を指せないよう、ここでも必ず確かめる。
+    /// </summary>
+    string Within(string path)
+    {
+        var root = Path.GetFullPath(dir);
+        var full = Path.GetFullPath(path);
+        if (!full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            throw new ProductException("そのパスは使えません");
+        return full;
+    }
+
+    string DirOf(string slug) =>
+        Catalog.Slug().IsMatch(slug) ? Within(Path.Combine(dir, slug)) : throw new ProductException("商品が見つかりません");
     /// <summary>決済後に送るファイル。このフォルダにあるものを全部送る (download だけ)</summary>
     string FilesDirOf(string slug) => Path.Combine(DirOf(slug), "files");
-    public string FilePath(string slug, string file) => Path.Combine(FilesDirOf(slug), file);
+    public string FilePath(string slug, string file) => Within(Path.Combine(FilesDirOf(slug), Path.GetFileName(file)));
     /// <summary>画像の置き場。NN.ext の名前で、並びはファイル名。1 枚目が代表</summary>
     string ImagesDirOf(string slug) => Path.Combine(DirOf(slug), "images");
-    public string ImagePath(string slug, string name) => Path.Combine(ImagesDirOf(slug), name);
+    public string ImagePath(string slug, string name) => Within(Path.Combine(ImagesDirOf(slug), Path.GetFileName(name)));
 
     const string Cols = "slug, kind, name, price, listPrice, description, windowsOnly, payOnSite, active, sortOrder, createdAt, updatedAt";
 

@@ -175,4 +175,14 @@ public class ImagesTests
         await Assert.That(Products.ImageMime("01.svg")).IsNull();
         await Assert.That(Products.ImageMime("../x.png")).IsNull();
     }
+
+    [Test]
+    public async Task ファイルの置き場の外を指すslugや名前は使えない()
+    {
+        using var f = new Fixture();
+        await Assert.That(() => f.Products.FilePath("../x", "a.txt")).Throws<ProductException>();
+        await Assert.That(() => f.Products.ImagePath("Nope", "01.png")).Throws<ProductException>();
+        // 名前のフォルダ部分は捨てて、商品のフォルダの中に収める
+        await Assert.That(Path.GetFileName(Path.GetDirectoryName(f.Products.FilePath("ok", "../../a.txt")))).IsEqualTo("files");
+    }
 }

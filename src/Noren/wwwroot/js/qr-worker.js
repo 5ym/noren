@@ -3,14 +3,27 @@
 
 /* global ZXingWASM, importScripts */
 
+/** 同じオリジンの /vendor/zxing/ の下なら、その URL。それ以外は null */
+const vendor = (s) => {
+  const u = new URL(String(s), self.location.origin);
+  return u.origin === self.location.origin &&
+    u.pathname.startsWith("/vendor/zxing/")
+    ? u.href
+    : null;
+};
+
 self.onmessage = async (e) => {
   const { init, image } = e.data;
   if (init) {
-    importScripts(init.script);
+    // 読むのは自分のサーバの /vendor/zxing/ だけ (よそのスクリプトを読み込まない)
+    const script = vendor(init.script);
+    const wasm = vendor(init.wasm);
+    if (!script || !wasm) return;
+    importScripts(script);
     ZXingWASM.prepareZXingModule({
       overrides: {
         locateFile: (path, prefix) =>
-          path.endsWith(".wasm") ? init.wasm : prefix + path,
+          path.endsWith(".wasm") ? wasm : prefix + path,
       },
     });
     return;
