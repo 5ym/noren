@@ -1,6 +1,6 @@
 name: Build and Push Docker Image
 
-# main に入ったら .NET のアプリのイメージ (Dockerfile.dotnet) を組み、ghcr.io/5ym/noren に置く。
+# main に入ったら noren (.NET のアプリ) のイメージ (Dockerfile) を組み、ghcr.io/5ym/noren に置く。
 # タグは latest と、コミットの sha (本番はこちらを固定して使う)。danything の各アプリ (sonae・lgtm) と同じ形
 on:
   push:
@@ -47,11 +47,10 @@ jobs:
       - uses: docker/build-push-action@v7
         with:
           context: .
-          file: Dockerfile.dotnet
           push: true
           tags: |
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:latest
             ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:${{ github.sha }}
-          # docker-build-check.yml の build-dotnet と同じキャッシュを使う
-          cache-from: type=gha,scope=dotnet
-          cache-to: type=gha,mode=max,scope=dotnet
+          # docker-build-check.yml の build と同じキャッシュを使う
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

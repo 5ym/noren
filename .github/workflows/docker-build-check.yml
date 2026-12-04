@@ -4,12 +4,12 @@ on:
   pull_request:
     branches: [main]
 
-# GITHUB_TOKEN は読むだけ。upload-artifact と gha キャッシュは ACTIONS_RUNTIME_TOKEN を使うので足りる
+# GITHUB_TOKEN は読むだけ。gha キャッシュは ACTIONS_RUNTIME_TOKEN を使うので足りる
 permissions:
   contents: read
 
 jobs:
-  # SvelteKit のアプリのイメージ (本番を .NET に切り替えるまで)
+  # noren (.NET のアプリ) のイメージ。置くのは docker-publish.yml (main に入ったとき)
   build:
     runs-on: ubuntu-latest
     steps:
@@ -23,19 +23,3 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
-
-  # .NET のアプリのイメージ (docs/dotnet-rewrite.md の「イメージ」)
-  build-dotnet:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v7
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/build-push-action@v7
-        with:
-          context: .
-          file: Dockerfile.dotnet
-          push: false
-          cache-from: type=gha,scope=dotnet
-          cache-to: type=gha,mode=max,scope=dotnet
