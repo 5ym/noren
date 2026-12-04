@@ -296,6 +296,8 @@ wslc run --rm -v "$PWD:/w" -w /w mcr.microsoft.com/dotnet/sdk:11.0 \
 
 `Dockerfile.dotnet` が .NET のアプリのイメージです。本番を切り替えるまでは、今の `Dockerfile` (SvelteKit のアプリ) と並べて置きます。切り替えたら `Dockerfile.dotnet` を `Dockerfile` にします (4 本目)。
 
+main に入るたびに `.github/workflows/docker-publish.yml` が組み、`ghcr.io/5ym/noren` に `latest` とコミットの sha のタグで置きます (docs・tests・.github などイメージに関わらない変更では組みません。手で組むときは Actions の workflow_dispatch)。
+
 - ビルドは `mcr.microsoft.com/dotnet/sdk:11.0.100-resolute`、配信は `mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled` (シェルもパッケージマネージャも無い)
 - uid 1000:1000 で動かす。ポート 3000、`DB_PATH=/usr/src/app/data/noren.db`、`PRODUCTS_DIR=/usr/src/app/files`、ボリューム `/usr/src/app/data` と `/usr/src/app/files` は今のイメージと同じ。DB とファイルはそのまま引き継げる
 - zxing-wasm の JS と wasm は bun のステージで node_modules から取り、`ZXING_DIR=/usr/src/app/zxing` に置いて `/vendor/zxing/` で配る
