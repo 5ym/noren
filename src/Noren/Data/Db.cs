@@ -92,11 +92,9 @@ public sealed class Db
 
     public Db(string path)
     {
-        if (path != ":memory:")
-        {
-            var dir = Path.GetDirectoryName(Path.GetFullPath(path));
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        }
+        // 接続を使うたびに開いて閉じるので、:memory: (接続ごとに別の DB になる) は使えない。いつもファイル
+        var dir = Path.GetDirectoryName(Path.GetFullPath(path));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
         connectionString = new SqliteConnectionStringBuilder
         {
             DataSource = path,
