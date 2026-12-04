@@ -1,5 +1,7 @@
 # .NET への書き換え
 
+**書き換えは終わりました (2026-12-05)。** SvelteKit のアプリのコードは消し、このリポジトリは .NET のアプリだけです。下は計画と判断の記録として残します。
+
 noren を SvelteKit + Bun から .NET (ASP.NET Core と Blazor) に書き換える計画です。
 同時に、見た目を [denpa の design.md](https://github.com/danything/denpa/blob/main/docs/design.md) の決まりにそろえ、画面を組み直します。
 文章は [denpa の writing.md](https://github.com/danything/denpa/blob/main/docs/writing.md) の決まりで書きます。
@@ -294,7 +296,7 @@ wslc run --rm -v "$PWD:/w" -w /w mcr.microsoft.com/dotnet/sdk:11.0 \
 
 ## イメージ
 
-`Dockerfile.dotnet` が .NET のアプリのイメージです。本番を切り替えるまでは、今の `Dockerfile` (SvelteKit のアプリ) と並べて置きます。切り替えたら `Dockerfile.dotnet` を `Dockerfile` にします (4 本目)。
+`Dockerfile` が .NET のアプリのイメージです (3 本目までは `Dockerfile.dotnet` として SvelteKit のアプリの `Dockerfile` と並べ、4 本目で SvelteKit のアプリを消して名前を戻した)。
 
 main に入るたびに `.github/workflows/docker-publish.yml` が組み、`ghcr.io/5ym/noren` に `latest` とコミットの sha のタグで置きます (docs・tests・.github などイメージに関わらない変更では組みません。手で組むときは Actions の workflow_dispatch)。
 

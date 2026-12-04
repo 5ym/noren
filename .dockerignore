@@ -10,10 +10,6 @@
 /coverage
 /tests
 
-# sveltekit
-/.svelte-kit/
-/build/
-
 # misc
 .DS_Store
 *.pem

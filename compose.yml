@@ -2,11 +2,7 @@
 # 秘密(Stripe・SMTP・OIDC)は .env に書く(.env.example を写して埋める)。
 services:
   noren:
-    build:
-      context: .
-      args:
-        # 平文 http で直に開くので、origin をビルド時に埋め込む (CSRF 判定用)
-        ORIGIN: http://localhost:3000
+    build: .
     ports:
       - "3000:3000"
     environment:

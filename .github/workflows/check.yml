@@ -8,8 +8,7 @@ on:
 permissions:
   contents: read
 
-# 何を流すかは package.json の scripts に書く (lint・check・test・test:e2e)。
-# .NET への書き換え (docs/dotnet-rewrite.md) の途中で中身が変わっても、ここは変えずに済む
+# 何を流すかは package.json の scripts に書く (lint・check・test・test:e2e)
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -25,7 +24,7 @@ jobs:
       # 整形と静的なチェック (直さず、差分があれば落とす)
       - run: bun run lint
       - run: bun run check
-      # 単体のテスト (bun test と TUnit)
+      # 単体のテスト (TUnit)
       - run: bun run test
       # e2e。アプリを偽の IdP・Stripe・SMTP と一緒に上げてブラウザから触る (e2e/serve.ts)
       - run: bunx playwright install --with-deps chromium
