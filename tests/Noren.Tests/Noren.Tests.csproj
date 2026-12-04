@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Noren.Tests</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="TUnit" Version="1.90.4" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Noren/Noren.csproj" />
+  </ItemGroup>
+</Project>
