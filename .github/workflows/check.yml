@@ -8,6 +8,8 @@ on:
 permissions:
   contents: read
 
+# 何を流すかは package.json の scripts に書く (lint・check・test・test:e2e)。
+# .NET への書き換え (docs/dotnet-rewrite.md) の途中で中身が変わっても、ここは変えずに済む
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -16,16 +18,27 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
       - run: bun i --frozen-lockfile
-      # oxlint と、bun fmt --check (直さず、整形の差分があれば落とす)
+      # 整形と静的なチェック (直さず、差分があれば落とす)
       - run: bun run lint
-      - run: bunx svelte-kit sync && bunx svelte-check --tsconfig ./tsconfig.json --tsgo
-      - run: bun test tests
-      # e2e。ビルドしたアプリを偽の IdP / SMTP と一緒に上げてブラウザから触る(e2e/serve.ts)
+      - run: bun run check
+      # 単体のテスト (bun test と TUnit)
+      - run: bun run test
+      # e2e。アプリを偽の IdP・Stripe・SMTP と一緒に上げてブラウザから触る (e2e/serve.ts)
       - run: bunx playwright install --with-deps chromium
       - run: bun run test:e2e
         env:
           CI: "1"
+      # 画面の写し (e2e/screens.spec.ts)。書き換えの前後で見比べる
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screens
+          path: screens
+          retention-days: 30
       - uses: actions/upload-artifact@v7
         if: failure()
         with:
