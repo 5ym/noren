@@ -43,3 +43,7 @@ e2e/.tmp/
 test-results/
 playwright-report/
 screens/
+
+# .NET
+bin/
+obj/
