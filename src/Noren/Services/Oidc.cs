@@ -146,6 +146,58 @@ public static class Oidc
         await http.Response.WriteAsync(body);
     }
 
+    /// <summary>
+    /// 管理者と買う人の OIDC で同じにするプロトコルの設定 (docs/saas.md の「PR 7」)。
+    /// 通った人の扱い (OnTokenValidated) はそれぞれで決める
+    /// </summary>
+    public static void Protocol(OpenIdConnectOptions o, string issuer, string clientId, string clientSecret, string scope, string callbackPath)
+    {
+        o.SignInScheme = SessionAuthHandler.Name;
+        o.Authority = issuer;
+        o.ClientId = clientId;
+        o.ClientSecret = clientSecret;
+        o.ResponseType = OpenIdConnectResponseType.Code;
+        // 戻りはクエリで受ける (form_post だと IdP からの POST は他所からの POST になり、SameSite=Lax の控えのクッキーが付かない)
+        o.ResponseMode = OpenIdConnectResponseMode.Query;
+        o.UsePkce = true;
+        o.CallbackPath = callbackPath;
+        o.Scope.Clear();
+        foreach (var s in scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)) o.Scope.Add(s);
+        o.RequireHttpsMetadata = !IsLoopback(issuer);
+        // 使うのは ID トークンの中身だけ。アクセストークンは持たず、userinfo も呼ばない
+        o.SaveTokens = false;
+        o.GetClaimsFromUserInfoEndpoint = false;
+        o.MapInboundClaims = false;
+        o.DisableTelemetry = true;
+        // 署名は RS256 だけ受ける (none や、秘密を鍵にする HS256 で通る道を作らない)。時計の許容幅は 60 秒
+        o.TokenValidationParameters.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
+        o.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
+        // IdP から戻るのはトップレベルの GET なので Lax で足りる。http の手元 (e2e) でも付くように Secure は要求に合わせる
+        // (本番は前段の X-Forwarded-Proto で https になり Secure が付く)
+        foreach (var cookie in new[] { o.CorrelationCookie, o.NonceCookie })
+        {
+            cookie.SameSite = SameSiteMode.Lax;
+            cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+        }
+        o.Events = new OpenIdConnectEvents
+        {
+            // 戻り先は PUBLIC_URL から組む (Host ヘッダに頼らない)。コードの引き換えのときもこの値を使う
+            OnRedirectToIdentityProvider = ctx =>
+            {
+                ctx.ProtocolMessage.RedirectUri = Site.Origin(ctx.Request) + callbackPath;
+                return Task.CompletedTask;
+            },
+        };
+    }
+
+    /// <summary>
+    /// コードの引き換えで受けた ID トークンは、仕様上 TLS を頼りに署名の確認を省ける。ハンドラもそうしていて
+    /// (RequireSignedTokens = false)、alg が none の署名の無いトークンが通る。ここでは署名を必ず求める。
+    /// 署名が付いていれば、ハンドラが jwks の鍵と ValidAlgorithms (RS256) で確かめ終わっている
+    /// </summary>
+    public static bool Signed(TokenValidatedContext ctx) =>
+        !string.IsNullOrEmpty(ctx.SecurityToken.RawSignature) && ctx.SecurityToken.Header.Alg == SecurityAlgorithms.RsaSha256;
+
     /// <summary>OpenIdConnect ハンドラを登録する。設定が揃っていなければ何もしない (管理画面ごと閉じる)</summary>
     public static IServiceCollection AddNorenOidc(this IServiceCollection services, OidcConfig config)
     {
@@ -157,80 +209,42 @@ public static class Oidc
         if (!config.Enabled) return services;
         auth.AddOpenIdConnect(Scheme, o =>
         {
-            o.SignInScheme = SessionAuthHandler.Name;
-            o.Authority = config.Issuer;
-            o.ClientId = config.ClientId;
-            o.ClientSecret = config.ClientSecret;
-            o.ResponseType = OpenIdConnectResponseType.Code;
-            // 戻りはクエリで受ける (form_post だと IdP からの POST は他所からの POST になり、SameSite=Lax の控えのクッキーが付かない)
-            o.ResponseMode = OpenIdConnectResponseMode.Query;
-            o.UsePkce = true;
-            o.CallbackPath = CallbackPath;
             // Entra ID の roles は openid だけで載る。profile は表示名のため。IdP によってはロールに別の scope が要る (OIDC_SCOPE)
-            o.Scope.Clear();
-            foreach (var s in config.Scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)) o.Scope.Add(s);
-            o.RequireHttpsMetadata = !IsLoopback(config.Issuer);
-            // 使うのは ID トークンの中身だけ。アクセストークンは持たず、userinfo も呼ばない
-            o.SaveTokens = false;
-            o.GetClaimsFromUserInfoEndpoint = false;
-            o.MapInboundClaims = false;
-            o.DisableTelemetry = true;
-            // 署名は RS256 だけ受ける (none や、秘密を鍵にする HS256 で通る道を作らない)。時計の許容幅は 60 秒
-            o.TokenValidationParameters.ValidAlgorithms = [SecurityAlgorithms.RsaSha256];
-            o.TokenValidationParameters.ClockSkew = TimeSpan.FromSeconds(60);
-            // IdP から戻るのはトップレベルの GET なので Lax で足りる。http の手元 (e2e) でも付くように Secure は要求に合わせる
-            // (本番は前段の X-Forwarded-Proto で https になり Secure が付く)
-            foreach (var cookie in new[] { o.CorrelationCookie, o.NonceCookie })
+            Protocol(o, config.Issuer, config.ClientId, config.ClientSecret, config.Scope, CallbackPath);
+            // ハンドラが署名・発行元・宛先・期限・nonce・state・PKCE を確かめ終えたあと。ロールで通すかを決める。
+            // 通した人は、このあとハンドラが SessionAuthHandler にサインインさせ (DB の控えを作る)、RedirectUri へ送る
+            o.Events.OnTokenValidated = ctx =>
             {
-                cookie.SameSite = SameSiteMode.Lax;
-                cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
-            }
-            o.Events = new OpenIdConnectEvents
+                if (!Signed(ctx))
+                {
+                    ctx.Fail("署名の無い ID トークンは受けません");
+                    return Task.CompletedTask;
+                }
+                // 入れ子の claim (realm_access.roles など) も読めるよう、確かめ終わったトークンの中身を JSON のまま読む
+                var claims = ReadClaims(config, Base64UrlEncoder.Decode(ctx.SecurityToken.RawPayload));
+                var (role, reason) = Allowed(config, claims);
+                if (role is null)
+                {
+                    // ロールの断りの理由は画面にも出す (IdP の設定のどこを直せばよいかが分かる)
+                    ctx.HttpContext.Items[ShownReason] = reason;
+                    ctx.Fail(reason!);
+                    return Task.CompletedTask;
+                }
+                ctx.Principal = SessionAuthHandler.Principal(claims.Sub, claims.DisplayName, role);
+                // 戻る先が決まっていなければ、ロールに合った画面へ
+                var to = SafeReturn(ctx.Properties?.RedirectUri);
+                ctx.Properties!.RedirectUri = to == "/" ? (role == "admin" ? "/admin" : "/staff") : to;
+                return Task.CompletedTask;
+            };
+            // 人が見る画面。ロールで断ったときはその理由を出す。それ以外 (IdP のエラー・トークンの確認の失敗・
+            // 始めていない callback) は公開の画面に詳しく出さず、理由はサーバのログに残す
+            o.Events.OnRemoteFailure = async ctx =>
             {
-                // 戻り先は PUBLIC_URL から組む (Host ヘッダに頼らない)。コードの引き換えのときもこの値を使う
-                OnRedirectToIdentityProvider = ctx =>
-                {
-                    ctx.ProtocolMessage.RedirectUri = Site.Origin(ctx.Request) + CallbackPath;
-                    return Task.CompletedTask;
-                },
-                // ハンドラが署名・発行元・宛先・期限・nonce・state・PKCE を確かめ終えたあと。ロールで通すかを決める。
-                // 通した人は、このあとハンドラが SessionAuthHandler にサインインさせ (DB の控えを作る)、RedirectUri へ送る
-                OnTokenValidated = ctx =>
-                {
-                    // コードの引き換えで受けた ID トークンは、仕様上 TLS を頼りに署名の確認を省ける。ハンドラもそうしていて
-                    // (RequireSignedTokens = false)、alg が none の署名の無いトークンが通る。ここでは署名を必ず求める。
-                    // 署名が付いていれば、ハンドラが jwks の鍵と ValidAlgorithms (RS256) で確かめ終わっている
-                    if (string.IsNullOrEmpty(ctx.SecurityToken.RawSignature) || ctx.SecurityToken.Header.Alg != SecurityAlgorithms.RsaSha256)
-                    {
-                        ctx.Fail("署名の無い ID トークンは受けません");
-                        return Task.CompletedTask;
-                    }
-                    // 入れ子の claim (realm_access.roles など) も読めるよう、確かめ終わったトークンの中身を JSON のまま読む
-                    var claims = ReadClaims(config, Base64UrlEncoder.Decode(ctx.SecurityToken.RawPayload));
-                    var (role, reason) = Allowed(config, claims);
-                    if (role is null)
-                    {
-                        // ロールの断りの理由は画面にも出す (IdP の設定のどこを直せばよいかが分かる)
-                        ctx.HttpContext.Items[ShownReason] = reason;
-                        ctx.Fail(reason!);
-                        return Task.CompletedTask;
-                    }
-                    ctx.Principal = SessionAuthHandler.Principal(claims.Sub, claims.DisplayName, role);
-                    // 戻る先が決まっていなければ、ロールに合った画面へ
-                    var to = SafeReturn(ctx.Properties?.RedirectUri);
-                    ctx.Properties!.RedirectUri = to == "/" ? (role == "admin" ? "/admin" : "/staff") : to;
-                    return Task.CompletedTask;
-                },
-                // 人が見る画面。ロールで断ったときはその理由を出す。それ以外 (IdP のエラー・トークンの確認の失敗・
-                // 始めていない callback) は公開の画面に詳しく出さず、理由はサーバのログに残す
-                OnRemoteFailure = async ctx =>
-                {
-                    var log = ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Sessions>>();
-                    log.LogWarning("ログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
-                    ctx.HandleResponse();
-                    var shown = ctx.HttpContext.Items[ShownReason] as string ?? "IdP とのやり取りを確かめられませんでした。もう一度お試しください (理由はサーバのログにあります)";
-                    await Text(ctx.HttpContext, 403, $"ログインできませんでした: {shown}");
-                },
+                var log = ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Sessions>>();
+                log.LogWarning("ログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
+                ctx.HandleResponse();
+                var shown = ctx.HttpContext.Items[ShownReason] as string ?? "IdP とのやり取りを確かめられませんでした。もう一度お試しください (理由はサーバのログにあります)";
+                await Text(ctx.HttpContext, 403, $"ログインできませんでした: {shown}");
             };
         });
         return services;

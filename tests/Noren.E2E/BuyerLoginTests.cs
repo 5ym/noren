@@ -91,6 +91,42 @@ public partial class BuyerLoginTests : E2ETest
         await SeeOnlyMyOrder();
     }
 
+    [Test]
+    [DisplayName("OIDC でログインして買うと一覧に出て、コードでアドレスをつなぐとアドレスの注文も出る。管理者のロールがあっても管理者にはならない")]
+    public async Task Oidc()
+    {
+        Side.NextRole = "admin";
+        await Page.GotoAsync("/me");
+        await Page.GetByRole(AriaRole.Link, new() { Name = "テスト IdP でログイン" }).ClickAsync();
+        await Expect(Page.GetByText("テスト IdP でログインしています")).ToBeVisibleAsync();
+        var cookies = await Page.Context.CookiesAsync();
+        await Assert.That(cookies.Any(c => c.Name == "noren_session")).IsFalse();
+        await Assert.That(cookies.Any(c => c.Name == "noren_buyer")).IsTrue();
+
+        // ログインしたまま買うと、Checkout のアドレスが違っても自分の一覧に出る
+        await Page.GotoAsync("/items/e2e-me");
+        var session = await Helpers.StartCheckout(Page);
+        var paid = Side.PatchSession(Helpers.Id(session), new JsonObject
+        {
+            ["payment_status"] = "paid",
+            ["status"] = "complete",
+            ["customer_details"] = new JsonObject { ["email"] = "oidc-checkout@example.test", ["name"] = "OIDC 太郎" },
+        });
+        await Assert.That(await (await Helpers.Webhook(Request, paid)).TextAsync()).IsEqualTo("delivered");
+        await Page.GotoAsync("/me");
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "マイページの品" })).ToHaveCountAsync(1);
+
+        // 10 分のうちは、アドレスをつなげる。つなぐとそのアドレスの注文も出る
+        await Page.GetByLabel("ご注文のときのメールアドレス").FillAsync(Me);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "確認のメールを送る" }).ClickAsync();
+        Mail? mail = null;
+        await Helpers.Eventually(() => Task.FromResult((mail = Helpers.LastMailTo(Me)) is not null), "確認のメール");
+        await Page.GetByLabel("メールの 6 桁のコード").FillAsync(CodeIn().Match(mail!.Text).Groups[1].Value);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "つなぐ" }).ClickAsync();
+        await Expect(Page.GetByText($"{Me} でログインしています")).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "マイページの品" })).ToHaveCountAsync(2);
+    }
+
     [GeneratedRegex(@"コード: (\d{6})")]
     private static partial Regex CodeIn();
 

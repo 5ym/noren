@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Microsoft.Data.Sqlite;
 using Microsoft.IdentityModel.Tokens;
 
 namespace Noren.Data;
@@ -8,7 +9,13 @@ namespace Noren.Data;
 public sealed record Buyer
 {
     public long Id { get; init; }
-    public string Email { get; init; } = "";
+    /// <summary>注文に書く key (店の DB には整数の id でなくこれを書く。docs/saas.md の「PR 7」)</summary>
+    public string Key { get; init; } = "";
+    /// <summary>確かめたアドレス。OIDC だけの人は無い</summary>
+    public string? Email { get; init; }
+    public long SessionCreatedAt { get; init; }
+    /// <summary>注文を引く key (自分と、自分にまとめた買う人)</summary>
+    public IReadOnlyList<string> Keys { get; init; } = [];
 }
 
 /// <summary>
@@ -56,11 +63,12 @@ public sealed class Buyers(Db control)
 
     /// <summary>
     /// 確認を始める。Send が偽なら上限を超えたので、確認を作らず送らない (答えは同じにする)。
-    /// 前の確認は消さない (他人が同じアドレスで頼んでも本人の確認は生きる)。行は上限を数えるために 24 時間残す
+    /// 前の確認は消さない (他人が同じアドレスで頼んでも本人の確認は生きる)。行は上限を数えるために 24 時間残す。
+    /// linkBuyerId は、通ったらアドレスをつなぐ買う人 (docs/saas.md の「PR 7」。<see cref="CanLink"/> のときだけ渡す)
     /// </summary>
     public sealed record Started(string? Bind, string Code, string Link, bool Send);
 
-    public Started Start(string email, string? ip)
+    public Started Start(string email, string? ip, long? linkBuyerId = null)
     {
         var now = Clock.Now();
         var id = Rand.Token();
@@ -78,33 +86,36 @@ public sealed class Buyers(Db control)
             if (perAddress >= PerAddressHourly || perAddressDay >= PerAddressDaily || total >= ShopHourly || perIp >= PerIpHourly) return false;
             c.Execute(
                 """
-                INSERT INTO login_challenge (id, email, bindHash, codeHash, linkHash, ip, failures, createdAt, expiresAt)
-                VALUES (@id, @email, @bindHash, @codeHash, @linkHash, @ip, 0, @now, @expiresAt)
+                INSERT INTO login_challenge (id, email, bindHash, codeHash, linkHash, ip, failures, createdAt, expiresAt, linkBuyerId)
+                VALUES (@id, @email, @bindHash, @codeHash, @linkHash, @ip, 0, @now, @expiresAt, @linkBuyerId)
                 """,
-                new { id, email, bindHash = Hash(bind), codeHash = CodeHash(id, code), linkHash = Hash(link), ip, now, expiresAt = now + (long)ChallengeTtl.TotalMilliseconds }, tx);
+                new { id, email, bindHash = Hash(bind), codeHash = CodeHash(id, code), linkHash = Hash(link), ip, now, expiresAt = now + (long)ChallengeTtl.TotalMilliseconds, linkBuyerId }, tx);
             return true;
         });
         // 送らないときは確認を作っていないので、bind のクッキーは付け替えない (前の確認のコードを使えるまま残す)
         return new Started(send ? bind : null, code, link, send);
     }
 
+    /// <summary>確かめたアドレスと、通ったらつなぐ買う人 (確認を始めたときに決めたもの)</summary>
+    public sealed record Verified(string Email, long? LinkBuyerId);
+
     /// <summary>リンクの結果。OtherBrowser はリンクは生きているが、頼んだブラウザではない</summary>
     public enum LinkResult { Ok, Invalid, OtherBrowser }
 
     /// <summary>リンクで確かめる。頼んだブラウザ (bind のクッキー) でだけ通し、通ったら確認を使えなくする</summary>
-    public (LinkResult Result, string? Email) VerifyLink(string? link, string? bind)
+    public (LinkResult Result, Verified? Verified) VerifyLink(string? link, string? bind)
     {
         if (string.IsNullOrEmpty(link)) return (LinkResult.Invalid, null);
         var now = Clock.Now();
         return control.Tx((c, tx) =>
         {
             var row = c.Query<ChallengeRow>(
-                "SELECT id AS Id, email AS Email, bindHash AS BindHash FROM login_challenge WHERE linkHash = @h AND expiresAt > @now",
+                "SELECT id AS Id, email AS Email, bindHash AS BindHash, linkBuyerId AS LinkBuyerId FROM login_challenge WHERE linkHash = @h AND expiresAt > @now",
                 new { h = Hash(link), now }, tx).SingleOrDefault();
-            if (row is null) return (LinkResult.Invalid, (string?)null);
+            if (row is null) return (LinkResult.Invalid, (Verified?)null);
             if (string.IsNullOrEmpty(bind) || !FixedEquals(row.BindHash, Hash(bind))) return (LinkResult.OtherBrowser, null);
             Spend(c, tx, row.Id);
-            return (LinkResult.Ok, row.Email);
+            return (LinkResult.Ok, new Verified(row.Email, row.LinkBuyerId));
         });
     }
 
@@ -115,7 +126,7 @@ public sealed class Buyers(Db control)
     /// コードで確かめる。bind のクッキーの確認に対してだけ試せる。比べる前に 1 本の UPDATE でまちがいを 1 増やし
     /// (この確認で 5 回未満、アドレスの 24 時間の合計が 10 未満のときだけ)、合っていたら同じトランザクションで 1 戻す
     /// </summary>
-    public (CodeResult Result, string? Email) VerifyCode(string? bind, string? code)
+    public (CodeResult Result, Verified? Verified) VerifyCode(string? bind, string? code)
     {
         if (string.IsNullOrEmpty(bind)) return (CodeResult.Invalid, null);
         var now = Clock.Now();
@@ -123,9 +134,9 @@ public sealed class Buyers(Db control)
         return control.Tx((c, tx) =>
         {
             var row = c.Query<ChallengeRow>(
-                "SELECT id AS Id, email AS Email, codeHash AS CodeHash FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
+                "SELECT id AS Id, email AS Email, codeHash AS CodeHash, linkBuyerId AS LinkBuyerId FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
                 new { h = Hash(bind), now }, tx).SingleOrDefault();
-            if (row is null) return (CodeResult.Invalid, (string?)null);
+            if (row is null) return (CodeResult.Invalid, (Verified?)null);
             var counted = c.Execute(
                 """
                 UPDATE login_challenge SET failures = failures + 1
@@ -137,44 +148,103 @@ public sealed class Buyers(Db control)
             if (typed.Length != 6 || !FixedEquals(row.CodeHash!, CodeHash(row.Id, typed))) return (CodeResult.Wrong, null);
             c.Execute("UPDATE login_challenge SET failures = failures - 1 WHERE id = @id", new { id = row.Id }, tx);
             Spend(c, tx, row.Id);
-            return (CodeResult.Ok, row.Email);
+            return (CodeResult.Ok, new Verified(row.Email, row.LinkBuyerId));
         });
     }
 
-    static void Spend(Microsoft.Data.Sqlite.SqliteConnection c, Microsoft.Data.Sqlite.SqliteTransaction tx, string id) =>
+    static void Spend(SqliteConnection c, SqliteTransaction tx, string id) =>
         c.Execute("UPDATE login_challenge SET codeHash = NULL, linkHash = NULL, expiresAt = 0 WHERE id = @id", new { id }, tx);
 
     static bool FixedEquals(string a, string b) =>
         CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(a), Encoding.ASCII.GetBytes(b));
 
+    static long NewBuyer(SqliteConnection c, SqliteTransaction tx, string? email, long now) =>
+        c.ExecuteScalar<long>("INSERT INTO buyer (email, createdAt) VALUES (@email, @now) RETURNING id", new { email, now }, tx);
+
+    /// <summary>その買う人の控えを作り、クッキーに入れるトークンを返す</summary>
+    static string NewSession(SqliteConnection c, SqliteTransaction tx, long buyerId, string shopId, long now)
+    {
+        var token = Rand.Token();
+        c.Execute(
+            "INSERT INTO session (tokenHash, kind, shopId, buyerId, createdAt, expiresAt) VALUES (@h, 'buyer', @shopId, @buyerId, @now, @expiresAt)",
+            new { h = Hash(token), shopId, buyerId, now, expiresAt = now + (long)Ttl.TotalMilliseconds }, tx);
+        c.Execute("DELETE FROM session WHERE expiresAt <= @now", new { now }, tx);
+        return token;
+    }
+
     /// <summary>確かめたアドレスの買う人を作るか引き、その店の控えを作る。クッキーに入れるトークンを返す</summary>
     public string SignIn(string email, string shopId)
     {
         var now = Clock.Now();
-        var token = Rand.Token();
-        control.Tx((c, tx) =>
+        return control.Tx((c, tx) =>
         {
-            c.Execute("INSERT INTO buyer (email, createdAt) VALUES (@email, @now) ON CONFLICT(email) DO NOTHING", new { email, now }, tx);
-            var buyerId = c.ExecuteScalar<long>("SELECT id FROM buyer WHERE email = @email", new { email }, tx);
-            c.Execute(
-                "INSERT INTO session (tokenHash, kind, shopId, buyerId, createdAt, expiresAt) VALUES (@h, 'buyer', @shopId, @buyerId, @now, @expiresAt)",
-                new { h = Hash(token), shopId, buyerId, now, expiresAt = now + (long)Ttl.TotalMilliseconds }, tx);
-            c.Execute("DELETE FROM session WHERE expiresAt <= @now", new { now }, tx);
+            var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email }, tx).SingleOrDefault()?.Id
+                ?? NewBuyer(c, tx, email, now);
+            return NewSession(c, tx, buyerId, shopId, now);
         });
-        return token;
     }
 
-    /// <summary>その店の、生きている買う人の控えだけ引く</summary>
+    /// <summary>
+    /// 買う人の OIDC で通った人 (docs/saas.md の「PR 7」)。issuer と sub だけで引き、IdP のアドレスは見ない。
+    /// 初めてならアドレスの無い買う人を作る。まとめた人ならまとめ先でログインする
+    /// </summary>
+    public string SignInOidc(string issuer, string subject, string shopId)
+    {
+        var now = Clock.Now();
+        return control.Tx((c, tx) =>
+        {
+            var found = c.Query<IdRow>(
+                "SELECT COALESCE(b.mergedInto, b.id) AS Id FROM buyer_identity i JOIN buyer b ON b.id = i.buyerId WHERE i.issuer = @issuer AND i.subject = @subject",
+                new { issuer, subject }, tx).SingleOrDefault()?.Id;
+            if (found is not { } buyerId)
+            {
+                buyerId = NewBuyer(c, tx, null, now);
+                c.Execute("INSERT INTO buyer_identity (issuer, subject, buyerId, createdAt) VALUES (@issuer, @subject, @buyerId, @now)", new { issuer, subject, buyerId, now }, tx);
+            }
+            return NewSession(c, tx, buyerId, shopId, now);
+        });
+    }
+
+    /// <summary>OIDC から戻ってこの時間のうちだけ、アドレスをつなげる (共用の端末に残った前の人の控えに、後の人のアドレスをつながない)</summary>
+    public static readonly TimeSpan LinkWindow = TimeSpan.FromMinutes(10);
+
+    /// <summary>アドレスをつなげる控えか: アドレスの無い買う人で、控えを作ってから 10 分以内</summary>
+    public static bool CanLink(Buyer buyer) => buyer.Email is null && Clock.Now() - buyer.SessionCreatedAt < (long)LinkWindow.TotalMilliseconds;
+
+    /// <summary>
+    /// 確かめたアドレスを、確認を始めた買う人につなぐ。そのアドレスの買う人がいなければアドレスを書き、
+    /// いれば今の買う人をそちらへまとめる (消さない。店の DB の注文は buyer.key のまま)。まとめ先の控えを作ってトークンを返す。
+    /// つなげない (アドレスがもうある・もうまとめた) ときは null
+    /// </summary>
+    public string? Link(long buyerId, string email, string shopId)
+    {
+        var now = Clock.Now();
+        return control.Tx((c, tx) =>
+        {
+            var claimed = c.Execute("UPDATE buyer SET email = @email WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL AND NOT EXISTS (SELECT 1 FROM buyer WHERE email = @email)", new { email, buyerId }, tx);
+            if (claimed == 1) return NewSession(c, tx, buyerId, shopId, now);
+            var target = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email AND id != @buyerId", new { email, buyerId }, tx).SingleOrDefault()?.Id;
+            if (target is null) return null;
+            var merged = c.Execute("UPDATE buyer SET mergedInto = @target WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL", new { target, buyerId }, tx);
+            return merged == 1 ? NewSession(c, tx, target.Value, shopId, now) : null;
+        });
+    }
+
+    /// <summary>その店の、生きている買う人の控えだけ引く (まとめた人の古い控えはまとめ先になる)。Keys は注文を引く key (自分と、自分にまとめた買う人)</summary>
     public Buyer? Find(string? token, string shopId)
     {
         if (string.IsNullOrEmpty(token)) return null;
         using var c = control.Open();
-        return c.QuerySingleOrDefault<Buyer>(
+        var buyer = c.QuerySingleOrDefault<Buyer>(
             """
-            SELECT b.id AS Id, b.email AS Email FROM session s JOIN buyer b ON b.id = s.buyerId
+            SELECT b.id AS Id, b.key AS Key, b.email AS Email, s.createdAt AS SessionCreatedAt FROM session s
+            JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
             WHERE s.tokenHash = @h AND s.kind = 'buyer' AND s.shopId = @shopId AND s.expiresAt > @now
             """,
             new { h = Hash(token), shopId, now = Clock.Now() });
+        if (buyer is null) return null;
+        var keys = c.Query<KeyRow>("SELECT key AS Key FROM buyer WHERE id = @id OR mergedInto = @id", new { id = buyer.Id }).Select(k => k.Key).ToList();
+        return buyer with { Keys = keys };
     }
 
     public void SignOut(string? token)
@@ -190,6 +260,17 @@ public sealed class Buyers(Db control)
         public string Email { get; set; } = "";
         public string BindHash { get; set; } = "";
         public string? CodeHash { get; set; }
+        public long? LinkBuyerId { get; set; }
+    }
+
+    sealed class IdRow
+    {
+        public long Id { get; set; }
+    }
+
+    sealed class KeyRow
+    {
+        public string Key { get; set; } = "";
     }
 }
 

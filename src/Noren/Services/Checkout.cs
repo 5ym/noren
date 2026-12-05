@@ -16,9 +16,10 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
     /// Stripe を通さない注文。値段が 0 の商品は「申し込み」(そのまま支払い済み)、
     /// 当日払いを受ける商品は「予約」(当日払い・未払い。会場で現金を受けたら支払い済み)。
     /// 連絡先はこちらのフォームで聞き、注文ページのリンクをメールで送る。
+    /// buyerKey はログインしている買う人 (docs/saas.md の「PR 7」。その人の一覧に出す)。
     /// メールが送れなくても注文は残す (画面はそのまま注文ページへ進むので、客は QR を持てる)。
     /// </summary>
-    public async Task<Order> Reserve(ProductView product, List<Orders.NewItem> items, (string Email, string Name) contact, string origin)
+    public async Task<Order> Reserve(ProductView product, List<Orders.NewItem> items, (string Email, string Name) contact, string origin, string? buyerKey = null)
     {
         var free = product.Price == 0;
         if (!free && (!product.Product.PayOnSite || product.Kind == Kind.Download))
@@ -34,6 +35,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             Email = contact.Email,
             Name = contact.Name,
             Items = items,
+            BuyerKey = buyerKey,
         });
         var summary = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {contact.Email}";
         try
@@ -54,7 +56,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
     /// 「購入」。注文を「決済前」(open) で先に記録してから Stripe Checkout の Session を作り、
     /// その URL を返す。明細と値段はこちらの DB が持ち、Webhook は Session ID で注文を引いて金額を照らす。カートは無く、1 つの商品を種類ごとの数量で買う。
     /// </summary>
-    public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin)
+    public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin, string? buyerKey = null)
     {
         var order = orders.Create(new()
         {
@@ -62,6 +64,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             Method = "stripe",
             Status = Status.Open,
             Items = items,
+            BuyerKey = buyerKey,
         });
         var image = product.ImageUrl;
         try
