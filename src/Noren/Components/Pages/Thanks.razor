@@ -3,6 +3,7 @@
 @inject Settings Settings
 @inject Orders Orders
 @inject StripeApi Stripe
+@inject ShopStripe Pay
 @inject NavigationManager Nav
 
 @if (!found)
@@ -57,6 +58,22 @@
         if (!SessionId.IsMatch(id))
         {
             Nav.NotFound();
+            return;
+        }
+        if (Pay.Saas)
+        {
+            // saas は Stripe に聞かない (docs/saas.md の「PR 13」)。今の店の注文だけを Session ID で引く (URL から誰でも Stripe を呼ばせない)
+            var mine = Orders.BySession(id);
+            if (mine is null)
+            {
+                Nav.NotFound();
+                return;
+            }
+            found = true;
+            Http.Response.Headers["Referrer-Policy"] = "no-referrer";
+            Http.Response.Headers.CacheControl = "no-store";
+            paid = mine.Status == Status.Paid;
+            token = paid ? mine.Token : null;
             return;
         }
         System.Text.Json.Nodes.JsonObject session;

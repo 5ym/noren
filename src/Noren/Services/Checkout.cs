@@ -6,7 +6,7 @@ using Noren.Domain;
 namespace Noren.Services;
 
 /// <summary>客の注文の入口。Stripe Checkout へ進めるか、Stripe を通さない予約・申し込みにする。</summary>
-public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log)
+public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log)
 {
     /// <summary>同じメールアドレスで、この時間 (ms) のあいだに受ける予約・申し込みの数</summary>
     const long ReserveWindow = 60 * 60 * 1000;
@@ -58,6 +58,10 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
     /// </summary>
     public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin, string? buyerKey = null)
     {
+        // saas で連結アカウントの無い店 (購入のボタンは出していない)。プラットフォームのアカウントでは決済を作らない
+        var stripe = pay.Api ?? throw new SelectionException("オンラインでのお支払いは準備中です");
+        // 手数料は注文を作るときに決めて書く (docs/saas.md の「PR 13」)。率が替わっても、作った注文の手数料は替わらない
+        long? fee = pay.Saas ? pay.Fee(items.Sum(i => i.Price * i.Count)) : null;
         var order = orders.Create(new()
         {
             Channel = Channel.Online,
@@ -65,6 +69,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             Status = Status.Open,
             Items = items,
             BuyerKey = buyerKey,
+            FeeAmount = fee,
         });
         var image = product.ImageUrl;
         try
@@ -90,9 +95,17 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             }
             var id = order.Id.ToString(CultureInfo.InvariantCulture);
             form.Add(new("client_reference_id", id));
-            // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
-            // そのリクエストからはこのサイトのホスト名が分からない
-            form.Add(new("metadata[origin]", origin));
+            if (pay.Saas)
+            {
+                // 連結アカウントの決済 (direct charges) からプラットフォームが取る手数料。0 なら付けない (Stripe からは無いと返る。照らすときは 0 とみなす)
+                if (fee > 0) form.Add(new("payment_intent_data[application_fee_amount]", fee.Value.ToString(CultureInfo.InvariantCulture)));
+            }
+            else
+            {
+                // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
+                // そのリクエストからはこのサイトのホスト名が分からない (saas は店の origin を control から組むので送らない)
+                form.Add(new("metadata[origin]", origin));
+            }
             form.Add(new("success_url", $"{origin}/thanks?session_id={{CHECKOUT_SESSION_ID}}"));
             form.Add(new("cancel_url", $"{origin}/items/{product.Slug}"));
             var session = await stripe.CreateCheckoutSession(form);
@@ -113,6 +126,17 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
 /// <summary>Stripe からの Webhook。</summary>
 public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer, Notifier notifier, ILogger<Webhook> log)
 {
+    /// <summary>
+    /// このイベントで Stripe を呼ぶ口。single は今のキーそのもの、saas はイベントの context の連結アカウント (<see cref="HandleThin"/> が決める)。
+    /// saas で決める前に呼ぶと例外 (プラットフォームのアカウントを読まない)
+    /// </summary>
+    StripeApi api = stripe;
+
+    /// <summary>saas の呼び出しの元 (連結アカウントを決める前)</summary>
+    readonly StripeApi root = stripe;
+
+    /// <summary>saas の thin のイベントを扱っているか (手数料を照らし、metadata の origin を読まない)</summary>
+    bool thin;
     /// <summary>
     /// 扱う Checkout のイベント。
     ///   completed               … 注文が入った。カードならこの時点で paid、
@@ -139,12 +163,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     /// コンビニ払いの払込期限。PaymentIntent の next_action にしか無いので 1 回取得する。
     /// 銀行振込には Stripe 側の期限が無い (セッションの失効まで)。取れなければ null。
     /// </summary>
-    async Task<long?> PaymentDeadline(JsonNode session)
+    async Task<long?> PaymentDeadline(JsonNode session, JsonNode? fetched)
     {
         if (session.Str("payment_intent") is not { } pi) return null;
         try
         {
-            var intent = await stripe.GetPaymentIntent(pi);
+            var intent = fetched ?? await api.GetPaymentIntent(pi);
             return intent["next_action"]?["konbini_display_details"].Long("expires_at") is { } sec ? sec * 1000 : null;
         }
         catch (Exception e)
@@ -167,7 +191,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     async Task<Order?> FindOrderByPaymentIntent(string paymentIntentId)
     {
         if (orders.ByPaymentIntent(paymentIntentId) is { } order) return order;
-        var session = await stripe.FindSessionByPaymentIntent(paymentIntentId);
+        var session = await api.FindSessionByPaymentIntent(paymentIntentId);
         if (session?.Str("id") is not { } sid || orders.BySession(sid) is not { } bySession) return null;
         orders.AttachPaymentIntent(bySession.Id, paymentIntentId);
         return bySession;
@@ -201,7 +225,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
                 if (full is null || i == 2) return (status, body);
                 try
                 {
-                    if (IsFull(await stripe.GetCharge(ChargeId(type, obj)!)) == full) return (status, body);
+                    if (IsFull(await api.GetCharge(ChargeId(type, obj)!)) == full) return (status, body);
                 }
                 catch (Exception e)
                 {
@@ -231,7 +255,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         try
         {
             if (ChargeId(type, obj) is not { } chargeId) return (200, "ignored", null);
-            var charge = await stripe.GetCharge(chargeId);
+            var charge = await api.GetCharge(chargeId);
             paymentIntent = charge.Str("payment_intent");
             full = IsFull(charge);
             if (paymentIntent is null) return (200, "ignored", null);
@@ -241,7 +265,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             // 評価し直しのメールが失敗して再送されたときも同じ道を通す
             if (order is not null && !full
                 && (order.Status is Status.Refunded or Status.Open || (order.Status == Status.Paid && order.MailedAt is null)))
-                reopen = await stripe.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
+                reopen = await api.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
         }
         catch (Exception e)
         {
@@ -316,6 +340,78 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         return await HandleSession(type, session, fallbackOrigin);
     }
 
+    /// <summary>
+    /// saas の thin のイベント (docs/saas.md の「PR 13」)。本文で信じるのは署名の通った type・livemode・context・related_object.id だけ。
+    /// Context は連結アカウントの id、ObjectId は related_object.id。type は先頭の v1. を外したもの
+    /// </summary>
+    public sealed record ThinEvent(string Type, string Context, string ObjectId);
+
+    /// <summary>
+    /// thin のイベントの署名を確かめて読む。扱わないもの (知らない type・livemode がキーと違う・context が無い) は Event が null で 200。
+    /// 店を引く前に呼ぶ (api. の口。店に依らない)
+    /// </summary>
+    public static (int Status, string Body, ThinEvent? Event) ReadThin(string rawBody, string? signature, ILogger log, long? utcNow = null)
+    {
+        var secret = Env.Get("STRIPE_WEBHOOK_SECRET");
+        if (secret is null)
+        {
+            log.LogError("STRIPE_WEBHOOK_SECRET が設定されていません");
+            return (500, "webhook secret not configured", null);
+        }
+        if (string.IsNullOrEmpty(signature)) return (400, "missing signature", null);
+        try
+        {
+            global::Stripe.EventUtility.ValidateSignature(rawBody, signature, secret, ToleranceSeconds, utcNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        }
+        catch (global::Stripe.StripeException e)
+        {
+            log.LogWarning("Webhook の署名が合いません: {Reason}", e.Message);
+            return (400, "invalid signature", null);
+        }
+        JsonNode? ev;
+        try
+        {
+            ev = JsonNode.Parse(rawBody);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return (400, "invalid payload", null);
+        }
+        var type = ev.Str("type") is { } t && t.StartsWith("v1.", StringComparison.Ordinal) ? t[3..] : null;
+        if (type is null || !Handled.Contains(type)) return (200, "ignored", null);
+        // テストのキーに本番のイベント (とその逆) が来ても扱わない
+        if (ev?["livemode"] is not JsonValue lv || !lv.TryGetValue<bool>(out var live) || live != StripeApi.LiveKey) return (200, "livemode mismatch", null);
+        if (ev.Str("context") is not { Length: > 0 } context || ev?["related_object"].Str("id") is not { Length: > 0 } id) return (200, "ignored", null);
+        return (200, "", new ThinEvent(type, context, id));
+    }
+
+    /// <summary>
+    /// saas の thin のイベントを、context の連結アカウントの店で扱う (店は呼ぶ側が context から開いて置いた今の店)。
+    /// 本文は ID しか持たないので、今の状態を context のアカウントで Stripe から取り直し、single と同じ処理に渡す。取り直せなければ 500 (再送)
+    /// </summary>
+    public async Task<(int Status, string Body)> HandleThin(ThinEvent ev, string origin)
+    {
+        api = root.For(ev.Context);
+        thin = true;
+        JsonObject obj;
+        try
+        {
+            obj = ev.Type switch
+            {
+                "charge.refunded" => new JsonObject { ["id"] = ev.ObjectId },
+                "refund.updated" => await api.GetRefund(ev.ObjectId),
+                _ => await api.GetCheckoutSession(ev.ObjectId),
+            };
+        }
+        catch (Exception e)
+        {
+            log.LogWarning(e, "イベントの {Type} を Stripe から取り直せませんでした", ev.Type);
+            return (500, "lookup failed");
+        }
+        if (ev.Type is "charge.refunded" or "refund.updated") return await HandleRefund(ev.Type, obj, origin);
+        return await HandleSession(ev.Type, obj, origin);
+    }
+
     /// <summary>Checkout Session のイベント。返金の取り消しで Stripe から取り直した Session もここで評価し直す</summary>
     async Task<(int Status, string Body)> HandleSession(string type, JsonNode session, string fallbackOrigin)
     {
@@ -330,6 +426,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         {
             // 払われずに終わった Session (URL を渡す前に作り直した・同じ Stripe の別の用途) は、知らせずに捨てる
             if (type is "checkout.session.async_payment_failed" or "checkout.session.expired")
+            {
+                log.LogInformation("注文の無い {Type}: {Session}", type, session.Str("id"));
+                return (200, "unknown session");
+            }
+            // saas: 店が自分のダッシュボードで作った Checkout・Payment Links。連結アカウントの全部のイベントが届くので、よくあること
+            if (thin)
             {
                 log.LogInformation("注文の無い {Type}: {Session}", type, session.Str("id"));
                 return (200, "unknown session");
@@ -366,6 +468,29 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             notifier.Send($"🚨 金額の合わない決済 {summary} {session.Str("currency")} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
             return (200, "amount mismatch");
         }
+        JsonObject? intent = null;
+        if (thin)
+        {
+            // saas: プラットフォームの手数料が注文を作ったときの値のまま付いているか (docs/saas.md の「PR 13」の (3))。
+            // 付けなかった (0 円の) 手数料は Stripe からは無いと返るので、どちらも無ければ 0 とみなす
+            if (session.Str("payment_intent") is { } pi)
+            {
+                try
+                {
+                    intent = await api.GetPaymentIntent(pi);
+                }
+                catch (Exception e)
+                {
+                    log.LogWarning(e, "PaymentIntent を取れませんでした: {Session}", session.Str("id"));
+                    return (500, "lookup failed");
+                }
+            }
+            if ((intent.Long("application_fee_amount") ?? 0) != (order.FeeAmount ?? 0))
+            {
+                log.LogError("手数料が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.FeeAmount, intent.Long("application_fee_amount"));
+                return (200, "fee mismatch");
+            }
+        }
         if (session.Str("payment_intent") is { } paymentIntent) orders.AttachPaymentIntent(order.Id, paymentIntent);
 
         var name = session["customer_details"].Str("name");
@@ -376,7 +501,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             // 管理画面で「入金待ち」として見えるように、ここで記録しておく
             if (type == "checkout.session.completed")
             {
-                orders.CompleteCheckout(order.Id, email, name, method, Status.Pending, await PaymentDeadline(session));
+                orders.CompleteCheckout(order.Id, email, name, method, Status.Pending, await PaymentDeadline(session, intent));
                 notifier.Send($"🕒 注文(入金待ち) {summary}");
             }
             return (200, "not paid yet");
@@ -388,8 +513,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, orders.ById(order.Id)!.Status == Status.Refunded ? Status.Refunded : "already delivered");
         var current = orders.ById(order.Id)!;
 
-        // PUBLIC_URL があればそれ、無ければ Checkout を作ったときの origin (metadata)
-        var origin = Env.Get("PUBLIC_URL") is { } pub && pub.Trim() != ""
+        // saas は店の正式な origin (control から組んだもの)。single は PUBLIC_URL があればそれ、無ければ Checkout を作ったときの origin (metadata)
+        var origin = thin || Env.Get("PUBLIC_URL") is { } pub && pub.Trim() != ""
             ? fallbackOrigin
             : session["metadata"].Str("origin") is { Length: > 0 } o ? o : fallbackOrigin;
         try

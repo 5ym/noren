@@ -43,6 +43,8 @@ public static class Migrations
             """),
         // 版 5: Square の戻りを照らす 1 回きりの値のハッシュ (docs/saas.md の「PR 9」)
         new("ALTER TABLE purchase ADD COLUMN squareNonce TEXT;"),
+        // 版 6: saas の決済の手数料 (docs/saas.md の「PR 13」。saas の Checkout の注文だけ)
+        new("ALTER TABLE purchase ADD COLUMN feeAmount INTEGER;"),
     ];
 
     /// <summary>店をまたぐものの DB (control.db) の変更。docs/saas.md の「PR 6」。i 番目が版 i + 1。</summary>
@@ -192,6 +194,15 @@ public static class Migrations
             );
             ALTER TABLE login_ticket ADD COLUMN inviteHash TEXT;
             ALTER TABLE login_ticket ADD COLUMN email TEXT;
+            """),
+        // 版 7: 店の連結アカウント (docs/saas.md の「PR 13」)。行は消さない (古いアカウントのイベントからも店を引く)。今のアカウントは店の一番新しい行
+        new("""
+            CREATE TABLE stripe_account (
+              id TEXT PRIMARY KEY,
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              createdAt INTEGER NOT NULL
+            );
+            CREATE INDEX stripe_account_shop ON stripe_account(shopId, createdAt);
             """),
     ];
 

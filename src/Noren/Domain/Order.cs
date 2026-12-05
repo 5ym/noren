@@ -113,6 +113,8 @@ public sealed record Order
     public string? PaymentIntentId { get; init; }
     /// <summary>注文のときにログインしていた買う人 (control の buyer.key)</summary>
     public string? BuyerKey { get; init; }
+    /// <summary>プラットフォームの手数料 (saas の Checkout の注文だけ。納品の前に PaymentIntent の application_fee_amount と照らす)</summary>
+    public long? FeeAmount { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>

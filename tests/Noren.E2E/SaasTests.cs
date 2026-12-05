@@ -15,7 +15,10 @@ public static class SaasSeed
         var shops = Shops.Open(config, NullLogger<Shops>.Instance);
         foreach (var (slug, name, product) in new[] { ("a", "店 A", "A だけの商品"), ("b", "店 B", "B だけの商品") })
         {
-            var shop = shops.ForBackground(shops.Create(slug), "e2e");
+            var id = shops.Create(slug);
+            // 店の連結アカウント (作る道は PR 14。docs/saas.md の「PR 13」)
+            shops.AddStripeAccount(id, $"acct_e2e_{slug}");
+            var shop = shops.ForBackground(id, "e2e");
             var products = new Products(shop.Db, shop.ProductsDir);
             products.Create($"only-{slug}", product, "500", null);
             products.SaveFile($"only-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
@@ -353,5 +356,41 @@ public class SaasTests : E2ETest
         // 使ったリンクはもう使えない
         await Page.GotoAsync(link);
         await Expect(Page.GetByText("この招待は使えません")).ToBeVisibleAsync();
+    }
+
+    [Test]
+    [DisplayName("saas: 店の連結アカウントで買い、api. の thin のイベントで支払い済みになる。別の店からは Session を引けない")]
+    public async Task ConnectCheckout()
+    {
+        var shop = AppHost.SaasShop("a");
+        await Page.GotoAsync($"{shop}/items/only-a");
+        var session = await Helpers.StartCheckout(Page);
+        // 店 a の連結アカウントで、手数料 (500 円の 10%) つき
+        await Assert.That(session["account"]!.GetValue<string>()).IsEqualTo("acct_e2e_a");
+        await Assert.That(session["application_fee_amount"]!.GetValue<long>()).IsEqualTo(50L);
+        var id = Helpers.Id(session);
+        var pi = "pi_e2e_" + Guid.NewGuid().ToString("N")[..8];
+        Side.PatchSession(id, new System.Text.Json.Nodes.JsonObject
+        {
+            ["payment_status"] = "paid",
+            ["status"] = "complete",
+            ["payment_intent"] = pi,
+            ["customer_details"] = Helpers.Customer(Helpers.Buyer),
+        });
+
+        // まだイベントが来ていない: 確認中
+        await Page.GotoAsync($"{shop}/thanks?session_id={id}");
+        await Expect(Page.GetByText("お支払いの確認が取れ次第")).ToBeVisibleAsync();
+
+        // 別の店のアカウントのイベントでは進まない (Session をそのアカウントで読めず、Stripe が再送する)
+        await Assert.That((await Helpers.ThinWebhook("v1.checkout.session.completed", "acct_e2e_b", id)).Status).IsEqualTo(HttpStatusCode.InternalServerError);
+        var (status, body) = await Helpers.ThinWebhook("v1.checkout.session.completed", "acct_e2e_a", id);
+        await Assert.That((status, body)).IsEqualTo((HttpStatusCode.OK, "delivered"));
+
+        await Page.GotoAsync($"{shop}/thanks?session_id={id}");
+        await Page.GetByRole(AriaRole.Link, new() { Name = "注文ページを開く" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(new Regex($"^{Regex.Escape(shop)}/orders/"));
+        // 別の店の /thanks では、その Session の注文は無い
+        await Assert.That((await Page.GotoAsync($"{AppHost.SaasShop("b")}/thanks?session_id={id}"))!.Status).IsEqualTo(404);
     }
 }

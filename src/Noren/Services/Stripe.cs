@@ -16,10 +16,22 @@ public sealed class StripeException(string message, int status) : Exception(mess
 /// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこれだけ真似ればよい)。
 /// Webhook の署名の確認だけは公式の Stripe.net (EventUtility.ValidateSignature) に任せる (Checkout.cs の Webhook)。
 /// STRIPE_API_URL を入れると、そこ (stripe-mock や e2e の偽の Stripe) に向く。本番では入れない。
+/// saas (<paramref name="connected"/>) では、呼び出しはみな店の連結アカウント (<see cref="For"/>) で Stripe-Account を付ける。
+/// アカウントの無いまま呼ぶと例外 (プラットフォームのアカウントで決済を作らない・読まない。docs/saas.md の「PR 13」)
 /// </summary>
-public sealed class StripeApi(IHttpClientFactory http)
+public sealed class StripeApi(IHttpClientFactory http, bool connected = false, string? account = null)
 {
     public static bool Configured => Env.Get("STRIPE_SECRET_KEY") is not null;
+
+    /// <summary>キーが本番か (sk_live_・rk_live_)。thin のイベントの livemode と比べる</summary>
+    public static bool LiveKey => Env.Get("STRIPE_SECRET_KEY") is { } k && k.Contains("_live_", StringComparison.Ordinal);
+
+    /// <summary>saas の呼び出しの元か (連結アカウントが要る)</summary>
+    public bool Connected => connected;
+
+    /// <summary>連結アカウントの呼び出し (saas)。id が空なら例外</summary>
+    public StripeApi For(string? accountId) =>
+        string.IsNullOrEmpty(accountId) ? throw new InvalidOperationException("連結アカウントの id が空です") : new(http, connected, accountId);
 
     /// <summary>
     /// Stripe のダッシュボードのその決済のページ。返金・不審請求・入金はそこで扱う (docs/saas.md の「第 1 段」)。
@@ -36,7 +48,9 @@ public sealed class StripeApi(IHttpClientFactory http)
     {
         // SDK に空のキーを渡したときの分かりにくいエラーより先に、何を設定し忘れたかを言う
         var key = Env.Get("STRIPE_SECRET_KEY") ?? throw new InvalidOperationException("STRIPE_SECRET_KEY が設定されていません");
+        if (connected && account is null) throw new InvalidOperationException("saas の Stripe の呼び出しに連結アカウントがありません");
         var client = http.CreateClient();
+        if (account is not null) client.DefaultRequestHeaders.Add("Stripe-Account", account);
         client.BaseAddress = new Uri((Env.Get("STRIPE_API_URL") ?? "https://api.stripe.com").TrimEnd('/') + "/");
         client.Timeout = TimeSpan.FromSeconds(15);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
@@ -96,12 +110,40 @@ public sealed class StripeApi(IHttpClientFactory http)
         return await Read(res, ct);
     }
 
+    /// <summary>Refund を取る (refund.updated の返金の charge を引く)</summary>
+    public async Task<JsonObject> GetRefund(string id, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v1/refunds/{Uri.EscapeDataString(id)}", ct);
+        return await Read(res, ct);
+    }
+
     public async Task<JsonObject> GetPaymentIntent(string id, CancellationToken ct = default)
     {
         using var client = Client();
         using var res = await client.GetAsync($"v1/payment_intents/{Uri.EscapeDataString(id)}", ct);
         return await Read(res, ct);
     }
+}
+
+/// <summary>
+/// 今の店の決済 (scoped。docs/saas.md の「PR 13」)。single は今のキーそのもの、saas は店の今の連結アカウント (無ければ <see cref="Api"/> が null) と手数料
+/// </summary>
+public sealed class ShopStripe(StripeApi? api, bool saas, long feeBp)
+{
+    /// <summary>この店の Stripe の呼び出し。saas で連結アカウントの無い店は null</summary>
+    public StripeApi? Api => api;
+
+    public bool Saas => saas;
+
+    /// <summary>手数料の万分率 (saas だけ)</summary>
+    public long FeeBp => feeBp;
+
+    /// <summary>オンライン決済ができるか (キーがあり、saas は連結アカウントがある)。無ければ購入のボタンを出さない</summary>
+    public bool Available => StripeApi.Configured && api is not null;
+
+    /// <summary>手数料 (円)。金額 × 万分率 / 10000 を整数で切り捨て</summary>
+    public long Fee(long amount) => saas ? amount * feeBp / 10000 : 0;
 }
 
 /// <summary>JsonNode を読む小さな道具。</summary>

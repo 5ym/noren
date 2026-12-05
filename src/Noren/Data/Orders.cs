@@ -11,7 +11,7 @@ public sealed class Orders(Db db)
     const string Cols =
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
-        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, buyerKey AS BuyerKey";
+        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, buyerKey AS BuyerKey, feeAmount AS FeeAmount";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -34,6 +34,8 @@ public sealed class Orders(Db db)
         public string? BuyerKey { get; init; }
         /// <summary>Square の戻りを照らす 1 回きりの値 (当日販売の Square だけ)。DB にはハッシュだけを書く</summary>
         public string? SquareNonce { get; init; }
+        /// <summary>プラットフォームの手数料 (saas の Checkout の注文だけ。docs/saas.md の「PR 13」)</summary>
+        public long? FeeAmount { get; init; }
     }
 
     static List<Order> WithItems(SqliteConnection c, IEnumerable<Order> orders)
@@ -100,8 +102,8 @@ public sealed class Orders(Db db)
         {
             var newId = c.ExecuteScalar<long>(
                 """
-                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy, buyerKey, squareNonce)
-                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @BuyerKey, @squareNonce)
+                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy, buyerKey, squareNonce, feeAmount)
+                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @BuyerKey, @squareNonce, @FeeAmount)
                 RETURNING id
                 """,
                 new
@@ -119,6 +121,7 @@ public sealed class Orders(Db db)
                     handedAt = input.HandedBy is null ? (long?)null : now,
                     input.HandedBy,
                     input.BuyerKey,
+                    input.FeeAmount,
                     squareNonce = input.SquareNonce is { } n ? Sessions.Hash(n) : null,
                 }, tx);
             foreach (var i in input.Items)
