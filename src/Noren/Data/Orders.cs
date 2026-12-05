@@ -9,8 +9,7 @@ public sealed class Orders(Db db)
     const string Cols =
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
-        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, " +
-        "problem AS Problem";
+        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -66,7 +65,7 @@ public sealed class Orders(Db db)
         Run("UPDATE purchase SET paymentIntentId = @paymentIntentId WHERE id = @id AND paymentIntentId IS NULL", new { id, paymentIntentId });
 
     /// <summary>
-    /// 全額の返金 (full。呼び手が Stripe から取り直した charge で決める) なら注文を「返金済み」にし、要対応の印も消す (店が返して片が付いたため)。
+    /// 全額の返金 (full。呼び手が Stripe から取り直した charge で決める) なら注文を「返金済み」にする。
     /// 決済前・入金待ちの注文も (納品のメールより先に返金が届いた・メールの再送の間に返した)。
     /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を「決済前」に戻す (呼び手が Stripe の Session で決済の完了と同じ道を通し直す)。
     /// 状態がどう変わったか (refunded・unrefunded・null) を返す
@@ -75,7 +74,7 @@ public sealed class Orders(Db db)
         db.Tx((c, tx) =>
         {
             if (c.Execute(
-                    "UPDATE purchase SET status = 'refunded', problem = NULL WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
+                    "UPDATE purchase SET status = 'refunded' WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
                     new { id, full }, tx) > 0)
                 return Status.Refunded;
             return c.Execute(
@@ -84,10 +83,6 @@ public sealed class Orders(Db db)
                 ? "unrefunded"
                 : null;
         });
-
-    /// <summary>要対応の印 (Problem) を付ける。決済前・入金待ちの注文だけ (返金済みのあとに遅れて届いた決済のイベントで印を付け直さない)。PaymentIntent があれば、返金のイベントで引けるように書いておく</summary>
-    public void MarkProblem(long id, string problem, string? paymentIntentId) =>
-        Run("UPDATE purchase SET problem = @problem, paymentIntentId = COALESCE(paymentIntentId, @paymentIntentId) WHERE id = @id AND status IN ('open', 'pending')", new { id, problem, paymentIntentId });
 
     /// <summary>1 つのトランザクションで注文と明細を書く。合計はここで数える。</summary>
     public Order Create(NewOrder input)
@@ -180,9 +175,9 @@ public sealed class Orders(Db db)
             new { email, since = Clock.Now() - ms });
     }
 
-    /// <summary>入金されずに終わった / 失効した。まだ払われていない注文だけ変える。お金が動かずに終わったので、要対応の印も消す</summary>
+    /// <summary>入金されずに終わった / 失効した。まだ払われていない注文だけ変える</summary>
     public bool MarkUnpaid(long id, string status) =>
-        Run("UPDATE purchase SET status = @status, problem = NULL WHERE id = @id AND status IN ('open', 'pending')", new { id, status }) > 0;
+        Run("UPDATE purchase SET status = @status WHERE id = @id AND status IN ('open', 'pending')", new { id, status }) > 0;
 
     /// <summary>
     /// 会場で渡した (受け取り・入場)。collect は当日払いの代金を受けたことも一緒に記録する。
@@ -221,13 +216,12 @@ public sealed class Orders(Db db)
 
     /// <summary>
     /// 管理画面の注文一覧。決済画面を開いただけのものと、メールの無いネットの注文 (決済に進まなかった) は出さない。
-    /// 要対応の印 (Problem) のある注文は、決済前でも出す。
     /// 入金待ちを先に、あとは新しい順。
     /// </summary>
     public IReadOnlyList<Order> List(int limit = 300) => Many(
         $"""
         SELECT {Cols} FROM purchase
-        WHERE problem IS NOT NULL OR (status != 'open' AND (channel = 'counter' OR email IS NOT NULL))
+        WHERE status != 'open' AND (channel = 'counter' OR email IS NOT NULL)
         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, createdAt DESC LIMIT @limit
         """,
         new { limit });

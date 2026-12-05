@@ -43,19 +43,6 @@ public static class Status
     };
 }
 
-/// <summary>注文の要対応の印。お金は Stripe で受けたが、照らし合わせが合わず状態を進めなかった</summary>
-public static class Problem
-{
-    /// <summary>金額か通貨が注文と違う決済 (こちらで作っていない Checkout)。店がダッシュボードで確かめて返す</summary>
-    public const string AmountMismatch = "amount_mismatch";
-
-    public static string Label(string p) => p switch
-    {
-        AmountMismatch => "要対応: 金額の合わない決済",
-        _ => "要対応: " + p,
-    };
-}
-
 /// <summary>online … 客が自分で買った (Checkout・予約)。counter … スタッフが会場で売った</summary>
 public static class Channel
 {
@@ -124,8 +111,6 @@ public sealed record Order
     public string? HandedBy { get; init; }
     /// <summary>Stripe の PaymentIntent。返金のイベントは Session ID を持たないので、これで注文を引く</summary>
     public string? PaymentIntentId { get; init; }
-    /// <summary>要対応の印 (Problem)。無ければ null</summary>
-    public string? Problem { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>

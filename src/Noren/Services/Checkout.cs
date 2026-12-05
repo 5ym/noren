@@ -119,7 +119,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     ///   expired                 … 決済画面のまま失効した (24 時間)
     /// 扱う返金のイベント (店が Stripe のダッシュボードで返した)。
     ///   charge.refunded        … 返した。全額なら注文を「返金済み」にし、ダウンロードと受け渡しを止める
-    ///   charge.refund.updated  … 返金が失敗・取り消された。全額でなくなれば「返金済み」から戻す
+    ///   refund.updated         … 返金が失敗・取り消された (charge.refund.updated は一部の決済手段でしか来ない)。全額でなくなれば「返金済み」から戻す
     /// Stripe のダッシュボードで Webhook にこの 6 つを登録しておく (docs/deploy.md)。
     /// </summary>
     static readonly HashSet<string> Handled =
@@ -129,7 +129,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         "checkout.session.async_payment_failed",
         "checkout.session.expired",
         "charge.refunded",
-        "charge.refund.updated",
+        "refund.updated",
     ];
 
     /// <summary>
@@ -178,8 +178,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     /// </summary>
     static readonly SemaphoreSlim RefundGate = new(1, 1);
 
-    /// <summary>charge.refunded は charge、charge.refund.updated は refund (charge の id を持つ)</summary>
-    static string? ChargeId(string type, JsonNode obj) => type == "charge.refund.updated" ? obj.Str("charge") : obj.Str("id");
+    /// <summary>charge.refunded は charge、refund.updated は refund (charge の id を持つ)</summary>
+    static string? ChargeId(string type, JsonNode obj) => type == "refund.updated" ? obj.Str("charge") : obj.Str("id");
 
     /// <summary>全額を返したか。注文の額ではなく、Stripe が実際に受けた charge の額と比べる</summary>
     static bool IsFull(JsonNode charge)
@@ -236,8 +236,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             order = await FindOrderByPaymentIntent(paymentIntent);
             // 全額でなくなった「返金済み」の注文と、まだ納品していない注文は、状態を手元で決めず、Stripe の Session を取り直して決済の完了と同じ道で評価し直す
             // (返金済みの間に completed が来て納品していない、などでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる。
-            // 評価し直しのメールが失敗して再送されたときも同じ道を通す。要対応の印のある注文 (金額の合わない決済) は評価し直しても合わないので通さない
-            if (order is { Problem: null } && !full
+            // 評価し直しのメールが失敗して再送されたときも同じ道を通す
+            if (order is not null && !full
                 && (order.Status is Status.Refunded or Status.Open || (order.Status == Status.Paid && order.MailedAt is null)))
                 reopen = await stripe.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
         }
@@ -310,7 +310,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (type is null || !Handled.Contains(type)) return (200, "ignored");
         var session = ev?["data"]?["object"];
         if (session is null) return (200, "ignored");
-        if (type.StartsWith("charge.", StringComparison.Ordinal)) return await HandleRefund(type, session, fallbackOrigin);
+        if (type is "charge.refunded" or "refund.updated") return await HandleRefund(type, session, fallbackOrigin);
         return await HandleSession(type, session, fallbackOrigin);
     }
 
@@ -361,8 +361,6 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、合わないのはこちらで作っていない決済。
             // 番号を書き写した別の Checkout などで注文を進めない。再送されても直らないので 200 で止め、ログと通知で気づく
             log.LogError("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
-            // 状態は進めないが、決済前の注文は一覧に出ないので、要対応の印と PaymentIntent を残す (通知の先が無いセルフホストでも、管理画面で気づけるように)
-            orders.MarkProblem(order.Id, Problem.AmountMismatch, session.Str("payment_intent"));
             notifier.Send($"🚨 金額の合わない決済 {summary} {session.Str("currency")} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
             return (200, "amount mismatch");
         }

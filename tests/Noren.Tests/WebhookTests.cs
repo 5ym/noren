@@ -411,33 +411,8 @@ public class WebhookTests
         await Assert.That(s.Outbox.Sent).IsEmpty();
         // 円でない決済 (客の通貨に換算された) も進めない
         await Assert.That(await s.Event(session(new() { ["currency"] = "usd" }))).IsEqualTo((200, "amount mismatch"));
-        // 決済前のままだが、要対応として管理画面の一覧に出る (通知の先が無くても気づける)
-        var marked = s.F.Orders.ById(order.Id)!;
-        await Assert.That(marked.Problem).IsEqualTo(Problem.AmountMismatch);
-        await Assert.That(s.F.Orders.List().Any(o => o.Id == order.Id)).IsTrue();
         // 正しい金額なら通る
         await Assert.That(await s.Event(session(null))).IsEqualTo((200, "delivered"));
-    }
-
-    [Test]
-    public async Task 金額の合わない決済を店が全額返すと要対応の印が消える_一部の返金では評価し直さない()
-    {
-        var stripe = new FakeStripe();
-        using var s = await Ready(stripe);
-        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_mismatch_refund");
-        await Assert.That(await s.Event(session(new() { ["amount_total"] = 1L, ["payment_intent"] = "pi_mismatch" }))).IsEqualTo((200, "amount mismatch"));
-        await Assert.That(s.F.Orders.ById(order.Id)!.PaymentIntentId).IsEqualTo("pi_mismatch");
-        // 一部の返金: 金額の合わない決済を評価し直さない (「金額の合わない決済」を出し直さない)
-        stripe.Charge("ch_mismatch", "pi_mismatch", 0, 1);
-        await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, "not fully refunded"));
-        // 全額の返金で片が付く
-        stripe.Charge("ch_mismatch", "pi_mismatch", 1, 1);
-        await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
-        var done = s.F.Orders.ById(order.Id)!;
-        await Assert.That(done.Problem).IsNull();
-        // 返金のあとに金額の合わない決済のイベントが遅れて届いても、印を付け直さない (返金のイベントはもう来ないので消えなくなる)
-        await Assert.That(await s.Event(session(new() { ["amount_total"] = 1L, ["payment_intent"] = "pi_mismatch" }))).IsEqualTo((200, "amount mismatch"));
-        await Assert.That(s.F.Orders.ById(order.Id)!.Problem).IsNull();
     }
 
     [Test]
@@ -448,10 +423,6 @@ public class WebhookTests
         var unpaid = session(new() { ["payment_status"] = "unpaid", ["payment_method_types"] = new[] { "konbini" }, ["amount_total"] = 1L });
         await Assert.That(await s.Event(unpaid)).IsEqualTo((200, "amount mismatch"));
         await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Open);
-        // 払われずに終わったら、お金が動いていないので要対応の印も消す (返金できないので、ほかに消す道が無い)
-        await Assert.That(s.F.Orders.ById(order.Id)!.Problem).IsEqualTo(Problem.AmountMismatch);
-        await Assert.That(await s.Event(unpaid, "checkout.session.expired")).IsEqualTo((200, Status.Expired));
-        await Assert.That(s.F.Orders.ById(order.Id)!.Problem).IsNull();
     }
 
     [Test]
@@ -598,10 +569,10 @@ public class WebhookTests
         var order = s.F.Orders.ById(opened.Id)!;
         stripe.Charge("ch_fail", "pi_fail", order.Amount, order.Amount);
         await Assert.That(await s.Event(ChargeEvent("ch_fail"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
-        // 返金が失敗し、Stripe の charge が全額でなくなった。知らせは refund の charge.refund.updated
+        // 返金が失敗し、Stripe の charge が全額でなくなった。知らせは refund の refund.updated
         stripe.Charge("ch_fail", "pi_fail", 0, order.Amount);
         var refund = new Dictionary<string, object?> { ["object"] = "refund", ["id"] = "re_fail", ["charge"] = "ch_fail", ["status"] = "failed" };
-        await Assert.That(await s.Event(refund, "charge.refund.updated")).IsEqualTo((200, "unrefunded: already delivered"));
+        await Assert.That(await s.Event(refund, "refund.updated")).IsEqualTo((200, "unrefunded: already delivered"));
         var back = s.F.Orders.ById(order.Id)!;
         await Assert.That(back.Status).IsEqualTo(Status.Paid);
         await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf").Path).IsNotNull();
@@ -640,7 +611,7 @@ public class WebhookTests
         stripe.Charge("ch_early", "pi_early", 0, order.Amount);
         stripe.On("/v1/checkout/sessions?payment_intent=pi_early&limit=1", JsonSerializer.Serialize(new { @object = "list", data = new[] { session(new() { ["payment_intent"] = "pi_early" }) } }));
         var refund = new Dictionary<string, object?> { ["object"] = "refund", ["id"] = "re_early", ["charge"] = "ch_early", ["status"] = "failed" };
-        await Assert.That(await s.Event(refund, "charge.refund.updated")).IsEqualTo((200, "unrefunded: delivered"));
+        await Assert.That(await s.Event(refund, "refund.updated")).IsEqualTo((200, "unrefunded: delivered"));
         await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Paid);
         await Assert.That(s.Outbox.Sent).IsNotEmpty();
     }

@@ -56,10 +56,6 @@
     RenderFragment Card(Order o) => @<li class="panel order">
         <div class="order-head">
             <span class="badge @Status.Tone(o.Status)">@Status.Label(o.Status)</span>
-            @if (o.Problem is { } p)
-            {
-                <span class="badge warn">@Problem.Label(p)</span>
-            }
             @if (StripeApi.DashboardUrl(o.PaymentIntentId) is { } stripeUrl)
             {
                 <a class="small" href="@stripeUrl" target="_blank" rel="noopener">Stripe で見る</a>
