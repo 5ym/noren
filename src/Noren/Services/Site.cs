@@ -14,8 +14,10 @@ public static class Site
     ///
     /// 本番では PUBLIC_URL を入れる。リクエストの Host は客が書き換えられるので、それをそのまま
     /// メールのリンクにすると、他人宛のメールに別のドメインのリンクを載せられてしまう。
+    /// saas では入口が決めた店の正式な origin (control の slug から組む。Host は使わない)。
     /// </summary>
-    public static string Origin(HttpRequest request) => Origin(request, Env.Get("PUBLIC_URL"));
+    public static string Origin(HttpRequest request) =>
+        ShopContext.Of(request.HttpContext)?.Origin ?? Origin(request, Env.Get("PUBLIC_URL"));
 
     public static string Origin(HttpRequest request, string? publicUrl)
     {

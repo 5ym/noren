@@ -16,8 +16,8 @@
   <ItemGroup>
     <!-- 偽の IdP・Stripe・通知先は ASP.NET Core の Kestrel で立てる -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <!-- アプリを先にビルドさせるだけ (アセンブリは参照しない。起動は別のプロセスの dotnet run) -->
-    <ProjectReference Include="../../src/Noren/Noren.csproj" ReferenceOutputAssembly="false" />
+    <!-- アプリを先にビルドさせる。起動は別のプロセスの dotnet run で、アセンブリは saas の店を前もって作るのにだけ使う (AppHost.cs) -->
+    <ProjectReference Include="../../src/Noren/Noren.csproj" />
   </ItemGroup>
   <ItemGroup>
     <!-- アプリを同じ Configuration で起動するため (dotnet run -c) -->

@@ -1,0 +1,162 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+
+namespace Noren.Data;
+
+/// <summary>
+/// saas の設定 (docs/saas.md の「PR 8」)。NOREN_MODE が無いか single なら null (今のまま)。
+/// saas は SAAS_BASE_DOMAIN が要り、店ごとに分けていない設定 (<see cref="Unsplit"/>) があれば起動しない。
+/// </summary>
+public sealed partial record SaasConfig(string BaseDomain, string ControlPath, string ShopsDir)
+{
+    /// <summary>店ごとに分けていない設定。saas では受けない (それぞれを店ごとにする PR で開ける)</summary>
+    public static readonly IReadOnlyList<string> Unsplit =
+    [
+        "PUBLIC_URL", "OIDC_ISSUER", "BUYER_LOGIN", "BUYER_OIDC_ISSUER", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
+        "SQUARE_APPLICATION_ID", "SQUARE_CALLBACK_URL", "SMTP_HOST", "MAIL_FROM", "SHOP_MAIL_TO", "NOTIFY_WEBHOOK_URL",
+    ];
+
+    /// <summary>host か host:port。小文字で、スキーム・パス・末尾の点は無い</summary>
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?\z")]
+    private static partial Regex DomainShape();
+
+    /// <summary>店の origin のスキーム。手元と e2e の localhost だけ http</summary>
+    public string Scheme => BaseDomain.Split(':')[0] == "localhost" ? "http" : "https";
+
+    public static SaasConfig? FromEnvironment() => From(Env.Get);
+
+    public static SaasConfig? From(Func<string, string?> env)
+    {
+        switch (env("NOREN_MODE"))
+        {
+            case null or "single":
+                return null;
+            case "saas":
+                break;
+            case var other:
+                throw new InvalidOperationException($"NOREN_MODE は single か saas です: {other}");
+        }
+        var domain = env("SAAS_BASE_DOMAIN") ?? throw new InvalidOperationException("NOREN_MODE=saas には SAAS_BASE_DOMAIN が要ります");
+        if (!DomainShape().IsMatch(domain))
+            throw new InvalidOperationException($"SAAS_BASE_DOMAIN は小文字の host か host:port です (スキーム・パス・末尾の点は付けない): {domain}");
+        var set = Unsplit.Where(n => env(n) is not null).ToList();
+        if (set.Count > 0)
+            throw new InvalidOperationException($"NOREN_MODE=saas では、店ごとに分けていない設定を使えません: {string.Join(", ", set)}");
+        var dataDir = Path.GetDirectoryName(Path.GetFullPath(env("DB_PATH") ?? "data/noren.db"))!;
+        return new(domain, env("CONTROL_DB_PATH") ?? Path.Combine(dataDir, "control.db"), env("SHOPS_DIR") ?? Path.Combine(dataDir, "shops"));
+    }
+}
+
+/// <summary>
+/// saas の店 (docs/saas.md の「PR 8」)。表は control の DB の shop と shop_slug。
+/// 店は SHOPS_DIR/&lt;id&gt;/ に DB とファイルを持ち、Host の slug で引く。一度使った slug は別の店に渡さない。
+/// </summary>
+public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> log) : IShopResolver
+{
+    /// <summary>店の slug にしない名前 (プラットフォームの Host)</summary>
+    public static readonly IReadOnlySet<string> Reserved = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "www", "app", "auth", "account", "admin", "api", "mail", "static",
+    };
+
+    [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?\z")]
+    private static partial Regex SlugShape();
+
+    [GeneratedRegex(@"^[0-9a-f]{32}\z")]
+    private static partial Regex IdShape();
+
+    /// <summary>店の slug に使える形か。xn-- (と、ほかの -- ) は断る</summary>
+    public static bool ValidSlug(string? slug) =>
+        slug is not null && SlugShape().IsMatch(slug) && !slug.Contains("--", StringComparison.Ordinal) && !Reserved.Contains(slug);
+
+    /// <summary>control の DB を開き (版の移行もここで 1 回)、店を引けるようにする</summary>
+    public static Shops Open(SaasConfig config, ILogger<Shops> log) => new(new Db(config.ControlPath, Migrations.Control), config, log);
+
+    /// <summary>店の DB はプロセスで 1 つを使い回す (版の移行は初めて開いたときに 1 回)</summary>
+    readonly ConcurrentDictionary<string, Lazy<Db>> dbs = new(StringComparer.Ordinal);
+
+    /// <summary>店の正式な origin。Host からでなく control の slug から組む</summary>
+    public string Origin(string slug) => $"{config.Scheme}://{slug}.{config.BaseDomain}";
+
+    /// <summary>店を作り、id を返す。slug の形が違う・もう使われていれば ShopException</summary>
+    public string Create(string slug)
+    {
+        if (!ValidSlug(slug)) throw new ShopException($"その slug は使えません: {slug}");
+        var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        var now = Clock.Now();
+        control.Tx((c, tx) =>
+        {
+            if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @slug", new { slug }, tx) > 0)
+                throw new ShopException($"その slug はもう使われています: {slug}");
+            c.Execute("INSERT INTO shop (id, slug, createdAt) VALUES (@id, @slug, @now)", new { id, slug, now }, tx);
+            c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
+        });
+        return id;
+    }
+
+    /// <summary>店の slug を替える。古い slug は残り、正式な slug へ 301 する。別の店が使った slug は断る (自分の古い slug には戻れる)</summary>
+    public void Rename(string id, string slug)
+    {
+        if (!ValidSlug(slug)) throw new ShopException($"その slug は使えません: {slug}");
+        var now = Clock.Now();
+        control.Tx((c, tx) =>
+        {
+            var owner = c.ExecuteScalar<string?>("SELECT shopId FROM shop_slug WHERE slug = @slug", new { slug }, tx);
+            if (owner is not null && owner != id) throw new ShopException($"その slug はもう使われています: {slug}");
+            if (c.Execute("UPDATE shop SET slug = @slug WHERE id = @id", new { slug, id }, tx) != 1) throw new ShopException("店が見つかりません");
+            if (owner is null) c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
+        });
+    }
+
+    public ShopLookup Find(HttpRequest request) =>
+        Find(request.Host.Value ?? "", request.Path.ToUriComponent() + request.QueryString.ToUriComponent());
+
+    /// <summary>
+    /// Host から店を引く。Host が &lt;slug&gt;.&lt;SAAS_BASE_DOMAIN&gt; (小文字にし、port 込み) のときだけ。
+    /// 正式でない slug は正式な origin へ (パスとクエリを保つ)。知らない Host は店にしない
+    /// </summary>
+    public ShopLookup Find(string host, string pathAndQuery)
+    {
+        var h = host.ToLowerInvariant();
+        var suffix = "." + config.BaseDomain;
+        if (!h.EndsWith(suffix, StringComparison.Ordinal)) return default;
+        var label = h[..^suffix.Length];
+        if (!ValidSlug(label)) return default;
+        using var c = control.Open();
+        var row = c.Query<ShopRow>(
+            "SELECT s.id AS Id, s.slug AS Slug FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @label",
+            new { label }).SingleOrDefault();
+        if (row is null) return default;
+        if (row.Slug != label) return new(null, Origin(row.Slug) + pathAndQuery);
+        return new(OpenShop(row.Id, row.Slug), null);
+    }
+
+    public ShopContext ForBackground(string shopId, string reason)
+    {
+        log.LogInformation("店 {ShopId} をリクエストの外で開きます: {Reason}", shopId, reason);
+        using var c = control.Open();
+        var slug = c.ExecuteScalar<string?>("SELECT slug FROM shop WHERE id = @shopId", new { shopId })
+            ?? throw new ShopException($"店が見つかりません: {shopId}");
+        return OpenShop(shopId, slug);
+    }
+
+    ShopContext OpenShop(string id, string slug)
+    {
+        // 開くのに失敗した (版の移行が待ちで落ちたなど) ときは覚えず、次のリクエストで開き直す (PublicationOnly)
+        // id は control の行から来るが、パスに使う前に形を確かめる (SHOPS_DIR の外を指させない)
+        if (!IdShape().IsMatch(id)) throw new ShopException($"店の id の形が違います: {id}");
+        var dir = Path.Combine(config.ShopsDir, id);
+        var db = dbs.GetOrAdd(id, _ => new Lazy<Db>(() => new Db(Path.Combine(dir, "noren.db")), LazyThreadSafetyMode.PublicationOnly)).Value;
+        return new ShopContext(id, db, Path.Combine(dir, "products"), Origin(slug));
+    }
+
+    sealed class ShopRow
+    {
+        public string Id { get; set; } = "";
+        public string Slug { get; set; } = "";
+    }
+}
+
+/// <summary>店を作る・引くときの失敗</summary>
+public sealed class ShopException(string message) : Exception(message);

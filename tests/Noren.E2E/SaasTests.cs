@@ -1,0 +1,83 @@
+using System.Net;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Playwright;
+using Noren.Data;
+using static Microsoft.Playwright.Assertions;
+
+namespace Noren.E2E;
+
+/// <summary>saas のアプリに前もって入れる店 (登録の画面はまだ無い。docs/saas.md の「PR 8」)</summary>
+public static class SaasSeed
+{
+    public static void Run(SaasConfig config)
+    {
+        var shops = Shops.Open(config, NullLogger<Shops>.Instance);
+        foreach (var (slug, name, product) in new[] { ("a", "店 A", "A だけの商品"), ("b", "店 B", "B だけの商品") })
+        {
+            var shop = shops.ForBackground(shops.Create(slug), "e2e");
+            var products = new Products(shop.Db, shop.ProductsDir);
+            products.Create($"only-{slug}", product, "500", null);
+            products.SaveFile($"only-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
+            products.SaveImage($"only-{slug}", "image/png", 3, new MemoryStream("png"u8.ToArray()), default).GetAwaiter().GetResult();
+            new Settings(shop.Db).Save(k => k == "name" ? name : null);
+        }
+        // 名前を替えた店。古い slug は新しい slug へ 301
+        shops.Rename(shops.Create("c-old"), "c");
+    }
+}
+
+/// <summary>saas: Host から店を決め、店をまたいで見えない</summary>
+[NotInParallel(Serial)]
+[RetryOnCi]
+public class SaasTests : E2ETest
+{
+    [Test]
+    [DisplayName("saas: 店ごとに自分の商品だけが出て、別の店の商品のページと画像は 404")]
+    public async Task ShopsAreSeparate()
+    {
+        foreach (var (mine, other) in new[] { ("a", "b"), ("b", "a") })
+        {
+            var origin = AppHost.SaasShop(mine);
+            await Page.GotoAsync(origin + "/");
+            await Expect(Page.GetByRole(AriaRole.Link, new() { NameRegex = new(mine.ToUpperInvariant() + " だけの商品") })).ToBeVisibleAsync();
+            await Expect(Page.GetByText(other.ToUpperInvariant() + " だけの商品")).ToHaveCountAsync(0);
+            await Expect(Page.GetByText("見本の")).ToHaveCountAsync(0);
+            await Assert.That((await Page.GotoAsync($"{origin}/items/only-{mine}"))!.Status).IsEqualTo(200);
+            await Assert.That((await Page.GotoAsync($"{origin}/products/only-{mine}/images/01.png"))!.Status).IsEqualTo(200);
+            await Assert.That((await Page.GotoAsync($"{origin}/items/only-{other}"))!.Status).IsEqualTo(404);
+            await Assert.That((await Page.GotoAsync($"{origin}/products/only-{other}/images/01.png"))!.Status).IsEqualTo(404);
+        }
+    }
+
+    [Test]
+    [DisplayName("saas: 古い slug は新しい slug へ 301、店にならない Host は 404、管理画面と /me は閉じている")]
+    public async Task Hosts()
+    {
+        // .NET の HttpClient は 127.0.0.1 につなぎ、Host ヘッダを付ける
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = new Uri("http://127.0.0.1:4176") };
+        async Task<HttpResponseMessage> Get(string host, string path)
+        {
+            using var req = new HttpRequestMessage(HttpMethod.Get, path);
+            req.Headers.Host = host;
+            return await http.SendAsync(req);
+        }
+
+        using (var moved = await Get($"c-old.{AppHost.SaasBase}", "/items/x?q=1"))
+        {
+            await Assert.That(moved.StatusCode).IsEqualTo(HttpStatusCode.MovedPermanently);
+            await Assert.That(moved.Headers.Location!.OriginalString).IsEqualTo($"{AppHost.SaasShop("c")}/items/x?q=1");
+        }
+        await Page.GotoAsync($"{AppHost.SaasShop("c-old")}/about");
+        await Expect(Page).ToHaveURLAsync($"{AppHost.SaasShop("c")}/about");
+
+        foreach (var host in new[] { $"nobody.{AppHost.SaasBase}", AppHost.SaasBase, $"auth.{AppHost.SaasBase}" })
+        {
+            using var res = await Get(host, "/");
+            await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.NotFound).Because(host);
+            using var health = await Get(host, "/api/health");
+            await Assert.That(health.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(host);
+        }
+        foreach (var path in new[] { "/admin", "/staff", "/me" })
+            await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + path))!.Status).IsEqualTo(404).Because(path);
+    }
+}

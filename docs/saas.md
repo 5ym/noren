@@ -153,6 +153,24 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 テスト: 単体 (IdP の `email` が既にある `buyer` と同じでもつながない、ID トークンに `role: admin` があっても `noren_session` はできない、同じ `sub` は同じ `buyer`、別の `issuer` の同じ `sub` は別、つなぐとまとめる、OIDC から 10 分を過ぎた控えではつながない、`linkBuyerId` の違う控えではつながない、まとめた人の古い控えではつながない、版 2 の DB に PR 6 の INSERT で `buyer` を作れて `key` が入る、他人の `buyerKey` の注文は見えない、版 2 で前の `buyer` が残る)。e2e (偽の IdP でログイン → 買うと一覧に出る → コードでアドレスをつなぐとアドレスの注文も出る)。
 
+## PR 8: `saas` の土台 (決定)
+
+`NOREN_MODE=saas` で、Host から店を決め、店ごとの DB とフォルダを読む。この PR の `saas` は検証用で、店を作る道はコード (`Shops.Create`) とテストだけ (登録は PR 12)。`single` の動きは変わらない。
+
+- **設定**: `NOREN_MODE` が無いか `single` なら今のまま、`saas` で切り替え、ほかの値では起動しない。`saas` は `SAAS_BASE_DOMAIN` (`host` か `host:port`。小文字で、スキーム・パス・末尾の点は無い) が無いと起動しない。店の origin は `https://<slug>.<SAAS_BASE_DOMAIN>` (host が `localhost` のときだけ http)。`MAIL_FROM_DOMAIN` はメールの PR 16 から要る
+- **店ごとに分けていない設定は `saas` で受けない**: `PUBLIC_URL`・`OIDC_ISSUER`・`BUYER_LOGIN`・`BUYER_OIDC_ISSUER`・`STRIPE_SECRET_KEY`・`STRIPE_WEBHOOK_SECRET`・`SQUARE_APPLICATION_ID`・`SQUARE_CALLBACK_URL`・`SMTP_HOST`・`MAIL_FROM`・`SHOP_MAIL_TO`・`NOTIFY_WEBHOOK_URL` のどれかがあれば起動しない。なので管理画面・スタッフ画面・`/me` は閉じ (404)、オンライン決済は無く、メールは標準出力に出る。それぞれを店ごとにする PR で開ける。見本の商品は入れない。`PUBLIC_URL` が要るという起動の確かめは `single` だけ
+- **control の版 3**: `shop` (`id` 主キー・`slug` NOT NULL UNIQUE が正式な slug・`createdAt`) と `shop_slug` (`slug` 主キー・`shopId`・`createdAt`)。`shop_slug` は使った slug を全部持ち、行を消さない (一度使った slug は別の店に渡さない)。`id` は 128 ビットの乱数の小文字 16 進 (slug は変わるので、パスと `ForBackground` には `id` を使う)
+- **slug**: `^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$` で `--` を含まない (`xn--` を断る)。予約語 (`www`・`app`・`auth`・`account`・`admin`・`api`・`mail`・`static`) は断る。`Create(slug)` と `Rename(id, slug)` は 1 つのトランザクションで、`shop_slug` に別の店の行があれば断る (自分の古い slug には戻れる)
+- **置き場**: 店は `SHOPS_DIR/<id>/noren.db` と `SHOPS_DIR/<id>/products/`。`SHOPS_DIR` の既定は `DB_PATH` の横の `shops/`、control は今の `CONTROL_DB_PATH`、`saas` では DataProtection の鍵を control の横の `keys/` に置き (`single` は今の `DB_PATH` の横のまま)、`DB_PATH` のファイルと `PRODUCTS_DIR` を使わない。`id` は開く前に形を確かめる (パスを外へ出さない)。店の `Db` はプロセスで 1 つを使い回す (版の移行は初めて開いたときに 1 回)
+- **入口 (`UseShop`)**: `UseForwardedHeaders` のすぐ後、認証より前。`/api/health` だけは店を決めずに入口がそのまま答える (後ろの門番は店を使うので通さない)。Host (小文字にし、port 込み) が `<label>.<SAAS_BASE_DOMAIN>` で、`label` が slug の形のときだけ `shop_slug` を引く。引けなければ (base そのもの・予約語・入れ子・末尾の点・port 違いも) 本文つきの 404 (店を使う `/not-found` の画面は出さない)。正式でない slug なら、正式な origin + パス + クエリへ 301 (`Cache-Control: no-store`。古い slug に戻した店で、ブラウザに残った 301 が輪にならないため)。正式なら `ShopContext` (`Origin` は control の slug から組む) を `HttpContext.Items` に置く。`single` も同じ入口で、いつも同じ店を置く
+- **`ShopContext` (scoped)** は `HttpContext.Items` の店からだけ作り、無ければ例外。`Site.Origin` とフォームの `Origin` の確認は、店の `Origin` があればそれ (`saas`)、無ければ今の `PUBLIC_URL` の道 (`single`)
+- **`IShopResolver.ForBackground(shopId, reason)`**: Host 以外で店を開く唯一の道。`shop` の行に無い id (`single` は `default` 以外) は例外。`saas` は開く前に id と理由をログに残す。呼んでよい型は構成のテストの一覧で縛る (今は無い)
+
+テスト (店をまたがないことを先に):
+
+- 単体: 同じ slug の商品・注文・設定を持つ 2 つの店が Host ごとに分かれる、Host の判定 (大文字・port 違い・入れ子・末尾の点・base そのもの・予約語・知らない slug は店にならない。古い slug はパスとクエリを保って 301)、slug の規則と、使った slug を別の店に渡さない (名前を替えたあとも)、置き場が `id` で分かれ形の違う `id` は開かない、`ForBackground` は知らない id で例外、`ForBackground` を呼ぶ型の一覧、`saas` の設定の検査 (無い・ほかの値・分けていない設定)、今の単体と e2e (`single`) が通る
+- e2e: `saas` のアプリをもう 1 つ上げ、店 a と b に別の商品を入れる。`a.localhost` には a の商品だけが出て、b の商品のページと画像は a で 404。名前を替えた店の古い slug は新しい slug へ 301 (パスとクエリを保つ)。知らない slug・base・`auth.` は 404 で、`/api/health` は 200。`/admin` と `/me` は 404
+
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
 ここから下は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。
@@ -317,7 +335,7 @@ e2e は 8 から店を 2 つと偽の IdP を 2 つ立て、`*.localhost` で開
 ## 決めたこと
 
 持ち主が 2026-12-05 に決めました (戻しにくい順)。4 は未定です。
-**ドメインはコードに書かず、`SAAS_BASE_DOMAIN` と `MAIL_FROM_DOMAIN` の設定から読みます** (`saas` でこれが無ければ起動しない)。
+**ドメインはコードに書かず、`SAAS_BASE_DOMAIN` と `MAIL_FROM_DOMAIN` の設定から読みます** (`saas` で、それを使う PR からは、無ければ起動しない。`MAIL_FROM_DOMAIN` は PR 16 から)。
 
 | #  | 決めたこと                     | 決定                                                                     | 理由                             |
 | -- | ------------------------------ | ------------------------------------------------------------------------ | -------------------------------- |
