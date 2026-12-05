@@ -287,14 +287,14 @@ else if (saved)
         }
     });
 
-    Task ImageOp() => Guarded(() =>
+    Task ImageOp() => Guarded(async () =>
     {
         var (op, name) = Split(Form("op"));
         switch (op)
         {
-            case "prev": Products.MoveImage(Slug, name, -1); break;
-            case "next": Products.MoveImage(Slug, name, 1); break;
-            case "remove": Products.RemoveImage(Slug, name); break;
+            case "prev": await Products.MoveImage(Slug, name, -1); break;
+            case "next": await Products.MoveImage(Slug, name, 1); break;
+            case "remove": await Products.RemoveImage(Slug, name); break;
         }
     });
 

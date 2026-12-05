@@ -148,22 +148,66 @@ public class ImagesTests
         await Assert.That(f.Products.Get("img")!.ImageUrl).Contains("/products/img/images/01.png?v=");
 
         // 3 枚目を前へ → 02 になり、元の 02 は 03 に
-        f.Products.MoveImage("img", "03.jpg", -1);
+        await f.Products.MoveImage("img", "03.jpg", -1);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.jpg,03.png");
         // 端では何もしない
-        f.Products.MoveImage("img", "01.png", -1);
+        await f.Products.MoveImage("img", "01.png", -1);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.jpg,03.png");
 
-        f.Products.RemoveImage("img", "01.png");
+        await f.Products.RemoveImage("img", "01.png");
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("02.jpg,03.png");
         await Assert.That(f.Products.Get("img")!.ImageUrl).Contains("02.jpg");
         // 次に足すと最大 + 1
         await f.Products.SaveImage("img", "image/png", 7, Png(), default);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("02.jpg,03.png,04.png");
 
-        await Assert.That(() => f.Products.RemoveImage("img", "../etc/passwd")).Throws<ProductException>();
+        await Assert.That(async () => await f.Products.RemoveImage("img", "../etc/passwd")).Throws<ProductException>();
         await Assert.That(async () => await f.Products.SaveImage("img", "image/svg+xml", 1, new MemoryStream([1]), default)).Throws<ProductException>();
         await Assert.That(async () => await f.Products.SaveImage("img", "image/png", 0, new MemoryStream(), default)).Throws<ProductException>();
+    }
+
+    [Test]
+    public async Task 同時に足した画像は別の番号になり上書きしない()
+    {
+        using var f = new Fixture();
+        f.Products.Create("img", "画像", "100", null);
+        f.Products.Create("dl", "品", "500", null);
+        var p = new Products(f.Db, Path.Combine(f.Dir, "products")) { MaxBytes = 1000 };
+        // ファイルのアップロードが錠を持っている間に 2 枚足す。番号を錠の外で決めると両方 01 になる
+        var gate = new TaskCompletionSource();
+        var upload = p.SaveFile("dl", "a.zip", new Held(gate.Task), default, 7);
+        var first = p.SaveImage("img", "image/png", 7, Png(), default);
+        var second = p.SaveImage("img", "image/png", 2, new MemoryStream([1, 2]), default);
+        gate.SetResult();
+        await Task.WhenAll(upload, first, second);
+        await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.png");
+        // どちらが先でも、2 枚とも元の大きさで残る
+        await Assert.That(Join.Of(f.Products.ListImages("img").Select(n => new FileInfo(p.ImagePath("img", n)).Length).Order())).IsEqualTo("2,7");
+    }
+
+    /// <summary>gate が開くまで読み終わらないストリーム</summary>
+    sealed class Held(Task gate) : Stream
+    {
+        bool done;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await gate;
+            if (done) return 0;
+            done = true;
+            Png().ToArray().CopyTo(buffer);
+            return 7;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     [Test]

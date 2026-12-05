@@ -41,23 +41,21 @@ public sealed partial class Products(Db db, string dir)
         }
     }
 
+    SemaphoreSlim Gate => Locks.GetOrAdd(Path.GetFullPath(dir), _ => new SemaphoreSlim(1, 1));
+
     /// <summary>
-    /// 上限があれば、置き場の錠を取って「今の合計 − 置き換えるもの + 足す大きさ」を確かめてから write を走らせる。
+    /// 置き場の錠を取ってから write を走らせる (同じ置き場の書き込みはプロセスの中で 1 つずつ。画像の番号もこの中で決める)。
+    /// 上限があれば「今の合計 − 置き換えるもの + 足す大きさ」を確かめ、
     /// 大きさが分からない (Content-Length が無い) ときは 411、超えるときは 413 で、何も書かない
     /// </summary>
     async Task Store(long? size, IEnumerable<string> replaced, Func<Task> write)
     {
-        if (MaxBytes is not { } max)
-        {
-            await write();
-            return;
-        }
-        if (size is not { } adding) throw new ProductException("ファイルの大きさが分かりません (Content-Length が要ります)", 411);
-        var gate = Locks.GetOrAdd(Path.GetFullPath(dir), _ => new SemaphoreSlim(1, 1));
+        if (MaxBytes is not null && size is null) throw new ProductException("ファイルの大きさが分かりません (Content-Length が要ります)", 411);
+        var gate = Gate;
         await gate.WaitAsync();
         try
         {
-            if (UsedBytes() - replaced.Sum(SizeOf) + adding > max)
+            if (MaxBytes is { } max && UsedBytes() - replaced.Sum(SizeOf) + size > max)
                 throw new ProductException($"ファイルの置き場の上限 ({max / (1024 * 1024)} MB) を超えます。使わないファイルを消してください", 413);
             await write();
         }
@@ -410,24 +408,33 @@ public sealed partial class Products(Db db, string dir)
         if (!ImageTypes.TryGetValue(contentType, out var ext)) throw new ProductException("画像は JPEG / PNG / WebP / GIF / AVIF で");
         if (size > 5 * 1024 * 1024) throw new ProductException("画像は 5MB までにしてください");
         if (size == 0) throw new ProductException("空のファイルです");
-        var current = ListImages(slug);
-        if (current.Count >= MaxImages) throw new ProductException($"画像は {MaxImages} 枚までです");
-        var next = current.Count > 0 ? int.Parse(current[^1][..2], CultureInfo.InvariantCulture) + 1 : 1;
-        if (next > 99) throw new ProductException("画像を整理してから足してください");
         Directory.CreateDirectory(ImagesDirOf(slug));
-        // 上限は合計に足して確かめる (docs/saas.md の「PR 17c」)
+        // 番号は錠の中で決める (同時に 2 枚足しても同じ番号で上書きしない)。上限は合計に足して確かめる (docs/saas.md の「PR 17c」)
         await Store(size, [], async () =>
         {
-            await using var f = File.Create(ImagePath(slug, $"{next:00}.{ext}"));
+            var current = ListImages(slug);
+            if (current.Count >= MaxImages) throw new ProductException($"画像は {MaxImages} 枚までです");
+            var next = current.Count > 0 ? int.Parse(current[^1][..2], CultureInfo.InvariantCulture) + 1 : 1;
+            if (next > 99) throw new ProductException("画像を整理してから足してください");
+            await using var f = new FileStream(ImagePath(slug, $"{next:00}.{ext}"), FileMode.CreateNew);
             await body.CopyToAsync(f, ct);
         });
         Touch(slug);
     }
 
-    public void RemoveImage(string slug, string name)
+    public async Task RemoveImage(string slug, string name)
     {
         if (!ImageName().IsMatch(name)) throw new ProductException("その画像はありません");
-        File.Delete(ImagePath(slug, name));
+        var gate = Gate;
+        await gate.WaitAsync();
+        try
+        {
+            File.Delete(ImagePath(slug, name));
+        }
+        finally
+        {
+            gate.Release();
+        }
         Touch(slug);
     }
 
@@ -435,23 +442,33 @@ public sealed partial class Products(Db db, string dir)
     /// 1 枚を前後に動かす。番号を付け直すので、他の画像の名前も変わる
     /// (URL には updatedAt が付いているので、古い名前がキャッシュされていても困らない)。
     /// </summary>
-    public void MoveImage(string slug, string name, int dir)
+    public async Task MoveImage(string slug, string name, int dir)
     {
-        var names = ListImages(slug).ToList();
-        var i = names.IndexOf(name);
-        if (i < 0) throw new ProductException("その画像はありません");
-        var j = i + dir;
-        if (j < 0 || j >= names.Count) return;
-        (names[i], names[j]) = (names[j], names[i]);
-        // 一度 tmp を挟む: 01 → 02 と 02 → 01 を直接やると片方が消える
-        var tmps = names.Select((n, k) =>
+        // 番号を付け直す間に画像を足す・外すをさせない (SaveImage と同じ錠)
+        var gate = Gate;
+        await gate.WaitAsync();
+        try
         {
-            var tmp = ImagePath(slug, $"tmp-{k}-{n}");
-            File.Move(ImagePath(slug, n), tmp);
-            return tmp;
-        }).ToList();
-        for (var k = 0; k < tmps.Count; k++)
-            File.Move(tmps[k], ImagePath(slug, $"{k + 1:00}.{names[k][3..]}"));
+            var names = ListImages(slug).ToList();
+            var i = names.IndexOf(name);
+            if (i < 0) throw new ProductException("その画像はありません");
+            var j = i + dir;
+            if (j < 0 || j >= names.Count) return;
+            (names[i], names[j]) = (names[j], names[i]);
+            // 一度 tmp を挟む: 01 → 02 と 02 → 01 を直接やると片方が消える
+            var tmps = names.Select((n, k) =>
+            {
+                var tmp = ImagePath(slug, $"tmp-{k}-{n}");
+                File.Move(ImagePath(slug, n), tmp);
+                return tmp;
+            }).ToList();
+            for (var k = 0; k < tmps.Count; k++)
+                File.Move(tmps[k], ImagePath(slug, $"{k + 1:00}.{names[k][3..]}"));
+        }
+        finally
+        {
+            gate.Release();
+        }
         Touch(slug);
     }
 
