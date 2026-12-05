@@ -38,24 +38,23 @@ public static class AppHost
     /// <summary>saas のアプリの標準出力の行</summary>
     static readonly List<string> SaasLines = [];
 
-    /// <summary>saas のアプリが標準出力に出した、そのアドレスへの最後のログインのメールのコード (出るまで待つ)</summary>
-    public static async Task<string> SaasMailCode(string email)
+    /// <summary>
+    /// saas のアプリが標準出力に出した、最後のログインのメールのコード (出るまで待つ)。
+    /// 宛先はログに出ないので、saas のテストは 1 つずつ流す (NotInParallel)
+    /// </summary>
+    public static async Task<string> SaasMailCode()
     {
         var until = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < until)
         {
             lock (SaasLines)
             {
-                var to = SaasLines.FindLastIndex(l => l.Contains($"to={email} ", StringComparison.Ordinal));
-                if (to >= 0)
-                {
-                    var code = SaasLines.Skip(to).Select(l => System.Text.RegularExpressions.Regex.Match(l, @"コード: (\d{6})")).FirstOrDefault(m => m.Success);
-                    if (code is not null) return code.Groups[1].Value;
-                }
+                var code = SaasLines.Select(l => System.Text.RegularExpressions.Regex.Match(l, @"コード: (\d{6})")).LastOrDefault(m => m.Success);
+                if (code is not null) return code.Groups[1].Value;
             }
             await Task.Delay(200);
         }
-        throw new TimeoutException($"{email} へのログインのメールが標準出力に出ない");
+        throw new TimeoutException("ログインのメールが標準出力に出ない");
     }
 
     static string FindRoot()

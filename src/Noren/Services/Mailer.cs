@@ -40,17 +40,20 @@ public sealed class SmtpSender(Settings settings, ILogger<SmtpSender> log) : IMa
 }
 
 /// <summary>
-/// saas のプラットフォームから送るメール (店の無い auth. のログインのメール)。SES の PR 16 までは送らず、中身をログに出すだけ
-/// (docs/saas.md の「PR 11a」。なので saas の買う人のログインは検証の環境だけ)
+/// saas のプラットフォームから送るメール (店の無い auth. のログインのメール)。SES の PR 16 までは送らない
+/// (docs/saas.md の「PR 11a」。なので saas の買う人のログインは検証の環境だけ)。
+/// 中身 (コードとリンク) は SAAS_BASE_DOMAIN が localhost (手元と e2e) のときだけログに出す (ログを読める人がログインできないため)
 /// </summary>
-public sealed class PlatformMail(ILogger<PlatformMail> log) : IMailSender
+public sealed class PlatformMail(SaasConfig saas, ILogger<PlatformMail> log) : IMailSender
 {
     /// <summary>DI の鍵 (店の IMailSender は scoped の SmtpSender)</summary>
     public const string Key = "platform";
 
     public Task Send(MailMessage message, CancellationToken ct = default)
     {
-        log.LogWarning("[mail] saas のメールはまだ送りません (PR 16): to={To} subject={Subject}\n{Text}", message.To, message.Subject, message.Text);
+        // 宛先 (客のアドレス) はログに出さない。本文はコードとリンクと店の host だけ
+        if (saas.Scheme == "http") log.LogWarning("[mail] saas のメールはまだ送りません (PR 16): subject={Subject}\n{Text}", message.Subject, message.Text);
+        else log.LogWarning("[mail] saas のメールはまだ送りません (PR 16)。中身は SAAS_BASE_DOMAIN が localhost のときだけ出します");
         return Task.CompletedTask;
     }
 }

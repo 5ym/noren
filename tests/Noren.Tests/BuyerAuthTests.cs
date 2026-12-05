@@ -471,3 +471,32 @@ public class BuyerAuthTests
         await Assert.That(p.Shops.Buyers.Start("next@example.test", null, null, p.B, bind).Send).IsTrue();
     }
 }
+
+public class PlatformMailTests
+{
+    sealed class ListLogger : ILogger<PlatformMail>
+    {
+        public List<string> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add(formatter(state, exception));
+    }
+
+    [Test]
+    public async Task 中身はlocalhostのときだけ出し_宛先はいつも出さない()
+    {
+        var message = new MailMessage("buyer@example.test", "ログインのご案内 | a.shop.example", "コード: 123456");
+        foreach (var (domain, shown) in new[] { ("localhost:4176", true), ("shop.example", false) })
+        {
+            var log = new ListLogger();
+            await new PlatformMail(new SaasConfig(domain, "c.db", "shops"), log).Send(message);
+            var text = string.Join("\n", log.Lines);
+            await Assert.That(text.Contains("123456", StringComparison.Ordinal)).IsEqualTo(shown).Because(domain);
+            await Assert.That(text).DoesNotContain("buyer@example.test");
+        }
+    }
+}

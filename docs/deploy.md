@@ -77,7 +77,7 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 
 - `TURNSTILE_VERIFY_URL` は手元と e2e の偽の siteverify のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない。手元で本物を試すなら Cloudflare のテスト用のキーを使う
 - `CLIENT_IP_HEADER` があれば、その IP を siteverify にも渡し、IP ごとの上限もかける
-- `saas` のメールは PR 16 (SES) まで送らずに標準出力へ出すので、本物の客にはまだ使えない (検証の環境だけ)
+- `saas` のメールは PR 16 (SES) まで送らないので、本物の客にはまだ使えない (検証の環境だけ)。中身 (コードとリンク) は `SAAS_BASE_DOMAIN` が `localhost` のときだけ標準出力に出す
 - 一度ログインすると `auth.` に 30 日の控えが残り、ほかの店では「(店の host) に知らせてログインする」を押すだけで入れる。店でログアウトすると、その控えと、そこから入った店の控えも消える
 
 ## メール(SMTP)

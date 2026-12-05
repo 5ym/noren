@@ -189,7 +189,7 @@ public class SaasTests : E2ETest
         await Page.GetByLabel("メールアドレス").FillAsync("saas-buyer@example.test");
         await Page.GetByRole(AriaRole.Button, new() { Name = "ログインのメールを送る" }).ClickAsync();
         await Expect(Page.GetByText("メールを送りました")).ToBeVisibleAsync();
-        await Page.GetByLabel("メールの 6 桁のコード").FillAsync(await AppHost.SaasMailCode("saas-buyer@example.test"));
+        await Page.GetByLabel("メールの 6 桁のコード").FillAsync(await AppHost.SaasMailCode());
         await Page.GetByRole(AriaRole.Button, new() { Name = "ログインする" }).ClickAsync();
         await Expect(Page).ToHaveURLAsync(a + "/me");
         await Expect(Page.GetByText("saas-buyer@example.test でログインしています")).ToBeVisibleAsync();
