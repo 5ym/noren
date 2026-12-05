@@ -68,7 +68,7 @@ public sealed class Orders(Db db)
     /// <summary>
     /// 返した額の合計を、Stripe から取り直した今の値 (charge の amount_refunded) で上書きする。
     /// 本文の額を使わず毎回取り直すので、同じイベントが二度来ても、順番が入れ替わっても、返金が失敗して額が減っても今の値になる。
-    /// 全額 (full。Stripe の charge で決める) なら注文を「返金済み」にする (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。
+    /// 全額 (full。Stripe の charge で決める) なら注文を「返金済み」にする (要対応の印も消す。店が返して片が付いたため) (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。
     /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を「決済前」に戻す (呼び手が Stripe の Session で決済の完了と同じ道を通し直す)。
     /// 状態がどう変わったか (refunded・unrefunded・null) を返す
     /// </summary>
@@ -77,7 +77,7 @@ public sealed class Orders(Db db)
         {
             c.Execute("UPDATE purchase SET refundedAmount = @refundedTotal WHERE id = @id", new { id, refundedTotal }, tx);
             if (c.Execute(
-                    "UPDATE purchase SET status = 'refunded' WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
+                    "UPDATE purchase SET status = 'refunded', problem = NULL WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
                     new { id, full }, tx) > 0)
                 return Status.Refunded;
             return c.Execute(

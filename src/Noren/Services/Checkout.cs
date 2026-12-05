@@ -215,7 +215,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             // 「返金済み」の注文の返金が取り消された・まだ納品していない注文の返金。状態は手元で決めず、Stripe の Session を取り直して、決済の完了と同じ道で評価し直す
             // (返金済みの間に completed が来て納品していない・入金待ちだった、のどれでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる
             // 評価し直しのメールが失敗して再送されたとき (もう返金済みでない・まだ送っていない) も同じ道を通す
-            if (order is not null && !full && !type.StartsWith("charge.dispute.", StringComparison.Ordinal)
+            // 要対応の印のある注文 (金額の合わない決済) は評価し直しても合わないので通さない
+            if (order is { Problem: null } && !full && !type.StartsWith("charge.dispute.", StringComparison.Ordinal)
                 && (order.Status is Status.Refunded or Status.Open || (order.Status == Status.Paid && order.MailedAt is null)))
                 reopen = await stripe.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
         }

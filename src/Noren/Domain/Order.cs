@@ -147,13 +147,18 @@ public sealed record Order
     public string? Problem { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
 
-    /// <summary>一部返金・不審請求の注意書き。どちらも無ければ null</summary>
-    public string? MoneyNote => Problem is { } p ? Domain.Problem.Label(p) : (RefundedAmount, Dispute) switch
+    /// <summary>要対応・不審請求・一部返金の注意書き。あるものを全部「・」で並べる。どれも無ければ null</summary>
+    public string? MoneyNote
     {
-        (_, { } d) => $"不審請求 ({Domain.Dispute.Label(d)})",
-        ( > 0, _) when Status != Domain.Status.Refunded => $"一部返金 {Catalog.Yen(RefundedAmount)}",
-        _ => null,
-    };
+        get
+        {
+            var notes = new List<string>();
+            if (Problem is { } p) notes.Add(Domain.Problem.Label(p));
+            if (Dispute is { } d) notes.Add($"不審請求 ({Domain.Dispute.Label(d)})");
+            if (RefundedAmount > 0 && Status != Domain.Status.Refunded) notes.Add($"一部返金 {Catalog.Yen(RefundedAmount)}");
+            return notes.Count == 0 ? null : string.Join("・", notes);
+        }
+    }
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>
     public bool NeedsHanding => Items.Any(i => i.Kind != Domain.Kind.Download);

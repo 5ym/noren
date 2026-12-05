@@ -418,6 +418,32 @@ public class WebhookTests
     }
 
     [Test]
+    public async Task 金額の合わない決済を店が全額返すと要対応の印が消える_一部の返金では評価し直さない()
+    {
+        var stripe = new FakeStripe();
+        using var s = await Ready(stripe);
+        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_mismatch_refund");
+        await Assert.That(await s.Event(session(new() { ["amount_total"] = 1L, ["payment_intent"] = "pi_mismatch" }))).IsEqualTo((200, "amount mismatch"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.PaymentIntentId).IsEqualTo("pi_mismatch");
+        // 一部の返金: 金額の合わない決済を評価し直さない (「金額の合わない決済」を出し直さない)
+        stripe.Charge("ch_mismatch", "pi_mismatch", 0, 1);
+        await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, "not refunded"));
+        // 全額の返金で片が付く
+        stripe.Charge("ch_mismatch", "pi_mismatch", 1, 1);
+        await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
+        var done = s.F.Orders.ById(order.Id)!;
+        await Assert.That(done.Problem).IsNull();
+        await Assert.That(done.MoneyNote).IsNull();
+    }
+
+    [Test]
+    public async Task 注意書きは要対応と不審請求と一部返金を並べる()
+    {
+        var order = new Order { Token = "t", Code = "c", Channel = Channel.Online, Method = "card", Problem = Problem.AmountMismatch, Dispute = "needs_response", RefundedAmount = 100, Status = Status.Paid };
+        await Assert.That(order.MoneyNote).IsEqualTo("要対応: 金額の合わない決済・不審請求 (要対応)・一部返金 ¥100");
+    }
+
+    [Test]
     public async Task 金額の合わないコンビニ払いは入金待ちにもならない()
     {
         using var s = await Ready();
