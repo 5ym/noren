@@ -51,11 +51,13 @@ public sealed class PlatformMail(SaasConfig saas, ILogger<PlatformMail> log) : I
 
     public Task Send(MailMessage message, CancellationToken ct = default)
     {
-        // 宛先 (客のアドレス) はログに出さない。本文はコードとリンクと店の host だけ
-        if (saas.Scheme == "http") log.LogWarning("[mail] saas のメールはまだ送りません (PR 16): subject={Subject}\n{Text}", message.Subject, message.Text);
+        // 宛先 (客のアドレス) はログに出さない。本文はコードとリンクと店の host だけで、改行は 1 行にまとめる (ログの行を偽らせない)
+        if (saas.Scheme == "http") log.LogWarning("[mail] saas のメールはまだ送りません (PR 16): {Text}", OneLine(message.Subject + " / " + message.Text));
         else log.LogWarning("[mail] saas のメールはまだ送りません (PR 16)。中身は SAAS_BASE_DOMAIN が localhost のときだけ出します");
         return Task.CompletedTask;
     }
+
+    static string OneLine(string s) => s.Replace("\r", "", StringComparison.Ordinal).Replace("\n", " / ", StringComparison.Ordinal);
 }
 
 /// <summary>注文の控えのメール。</summary>

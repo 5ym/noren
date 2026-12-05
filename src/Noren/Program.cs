@@ -84,7 +84,9 @@ if (saas is not null)
         app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
     if (!app.Services.GetRequiredService<BuyerLoginConfig>().Enabled)
         app.Logger.LogWarning("TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY が揃っていません。買う人のログイン (/me) は開けません");
-    else if (app.Services.GetRequiredService<BuyerLoginConfig>().IpHeader is null)
+    else if (saas.Scheme != "http")
+        app.Logger.LogWarning("買う人のログインを開きましたが、saas のメールは PR 16 まで送りません。ログインのメールは届きません (検証の環境だけで使ってください)");
+    if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
         app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店ごとの上限だけ)");
 }
 else
