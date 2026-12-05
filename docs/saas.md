@@ -258,6 +258,39 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: Turnstile (偽の検証で通る。`success` が偽・`action` や `hostname` が違う・届かない・空や長すぎる答えでは確認を作らない。`TURNSTILE_VERIFY_URL` は `localhost` のときだけ・片方だけで起動しない・無ければ `/me` と `/buyer` が 404)。通しで (Host ヘッダを付けて): 店の `/me/start` → auth → コード → 券 → 店の `/me` に自分の注文。リンクでも。初めての店は確認の画面で、黙って券を出さない。確認した店は黙って出す。券は別の店・別の `bind`・種類 `admin` の券で買う人の控えにならず、買う人の券で管理者の控えにならない。auth の他所からの POST は 403。auth の `Set-Cookie` はみな `__Host-` で `Secure`。券のあとにログアウトすると券で入れない。店ごとの上限 (別の店の確認は数えない)。店のログアウトで auth の控えとほかの店の控えも消える。`provision_log` に書く。`saas` の `/me/link` は 404。`single` の今のテストが通る
 - e2e: `a.localhost` の `/me` → ログイン → auth でアドレス (Turnstile のスクリプトは Playwright で偽に差し替え、検証は偽の siteverify) → 標準出力のメールのコード → a の `/me`。続けて `b.localhost` の `/me` → ログイン → 確認の画面 → 押すと b の `/me`
 
+## PR 11b: 買う人の Google・Microsoft (`auth.`) と、アドレスでつなぐ表
+
+`saas` の auth の買う人の窓口に Google と Microsoft を足し、§4 の表のときだけアドレスでつなぐ。PR 7 の「アドレスをつなぐ (b)」を `saas` でも使えるようにする。Apple は後。`single` は変わらない。control の版は 5 のまま (表も列も足さない)。
+
+- **設定**: 管理者と同じ `GOOGLE_*`・`MICROSOFT_*` (同じクライアント。`*_ISSUER` の縛りも PR 10a・10b のまま)。買う人のログインが開いていて (Turnstile)、その IdP の設定があるときだけ使える。スキームは管理者と別 (`buyer-google`・`buyer-microsoft`) で、戻り先は `https://auth.<SAAS_BASE_DOMAIN>/oidc/buyer-google`・`/oidc/buyer-microsoft` (運用者がクライアントに足す。deploy.md)。scope は Google が `openid email`、Microsoft が `openid profile`。毎回 `prompt=select_account`。発行元の確かめ方 (Microsoft は `AadIssuerValidator`)・署名・ハンドラのクッキー・戻り先を設定から組むことは PR 10a・10b と同じ
+- **人の鍵**: `buyer_identity` の `issuer` に設定の名前 (`google`・`microsoft`。URL でないので `single` の `BUYER_OIDC_ISSUER` と重ならない)。`subject` は管理者と同じ (Google は `sub`、Microsoft は `<tid>:<oid>`)
+- **つなげるアドレス** (§4 の表): Google だけ。ID トークンの `email_verified` が JSON の `true` で、`email` が `Buyers.Normalize` を通り、そのドメイン (`@` の後ろ) が `gmail.com` か、`hd` と同じ (ASCII の大文字と小文字を区別しない) ときだけ。Microsoft はアドレスを読まない
+
+流れ:
+
+1. auth のアドレスの画面 (11a の 2・5 の、控えが無いときの画面) に、設定のある IdP のボタンを並べる (POST `/buyer/oidc`。`provider`・`shop`・`bind` は隠しの欄)。`/buyer/oidc` は `shop`・`bind` を 11a の 2 と同じく確かめ直し、設定の無い・知らない `provider` は 400。state に `shop`・`bind` を入れてその IdP へ
+2. 戻り (auth の `/oidc/buyer-*`) で ID トークンを確かめたら、`Buyers.SignInAuthOidc` が 1 つのトランザクションで:
+   - `buyer_identity` を (`provider`, 鍵) で引く (まとめた人はまとめ先)。無ければ、つなげるアドレスがあればそのアドレスの `buyer` (無ければ作る)、無ければアドレスの無い `buyer` を作り、`buyer_identity` を書く
+   - 引けた `buyer` にアドレスが無く、つなげるアドレスがあれば、PR 7 の「つなぐ・まとめる」と同じ UPDATE (そのアドレスの `buyer` が無ければ書き、あればそちらへまとめる)。アドレスのある `buyer` は替えない
+   - 前の auth の控えを消し (11a の「auth の控えを消す」)、その `buyer` の新しい auth の控えを作る
+   そのあと、state の店の `buyer_consent` を書いて (「アドレスをこの店に知らせます」と書いた画面で押したので) 券を出し、店の `/me/complete` へ 302。state の店が control に無ければ断る。外れ (署名・発行元・鍵が無い) は 403「店のログインのボタンからやり直してください」
+3. auth の控えはアドレスの無い買う人でもよい (`FindAuth` はアドレスを縛らない)。アドレスの無い買う人は、アドレスの代わりに `buyer_identity` の `issuer` から IdP の名前を出す: 確認の画面は「<店の host> に Microsoft のアカウントでログインします」(「別のアカウントで」も並べる。共用の端末で前の人の控えだと気づけるため)、店の `/me` は「Microsoft のアカウントでログインしています」
+4. **アドレスの無い買う人にアドレスを書くか、まとめるとき** (2 のつなぐ・下の (b) のどちらも) は、同じトランザクションでその買う人の控えを種類 (`auth`・`buyer`) も端末も問わず全部消し、`buyer_consent` は今アドレスを知らせる店 (2 は state の店、(b) は確認の行の店) のほかを消す。そのあと今のブラウザの新しい auth の控えを作る (アドレスの無いときに押した確認や、そのとき作った別の端末の店の控えで、後のアドレスを黙って別の店に見せない。まとめたときは、まとめ先の `buyer_consent` と控えはそのまま)。`single` の PR 7 のつなぎ方は変えない
+5. 券を出す `Buyers.IssueTicket` (11a の 2・4・5 と、ここ) は、同じトランザクションで auth の控え (`authHash`) が生きているときだけ `buyer_consent` と券を書く。消えていれば何も書かず、画面は「店のログインのボタンからやり直してください」(4 と同時に別の端末で確認を押しても、消したあとに確認が残らない)
+
+**アドレスをつなぐ (b)** (`saas`。PR 7 の決まりを auth で):
+
+- 10 分は **auth の控えを作った時刻** から数える (OIDC で入った時刻。店の控えは黙った券でも後から作られるので見ない)。`Buyers.Find` の `SessionCreatedAt` は、店の控えに `authHash` があればその auth の控えの時刻にする
+- 店の `/me` は、アドレスの無い買う人で 10 分のうちなら「メールアドレスをつなぐ」ボタン (POST `/me/start` に `link=1`) を出し、店は auth の `/buyer` に `link=1` を付けて送る。過ぎていれば PR 7 と同じく「ログアウトしてログインし直してください」と出す
+- auth の `GET /buyer?…&link=1` は、auth の控えがアドレスの無い買う人で 10 分のうちのときだけ、つなぐためのアドレスの欄 (Turnstile つき。`link=1` を隠しの欄に) を出す。ほかは 400「つなげません。店でログアウトし、ログインし直してから 10 分のうちにつないでください」
+- アドレスの POST に `link=1` があれば同じことを確かめ直し、確認の `linkBuyerId` に auth の控えの買う人を書く (11a の上限と答えのまま)
+- コードかリンクが通ったとき、確認に `linkBuyerId` があれば `Buyers.LinkAuth` が 1 つのトランザクションで、今の auth の控え (クッキー) が生きていて買う人が `linkBuyerId` と同じで、まだ 10 分のうちのときだけ、PR 7 と同じくつなぐかまとめ、前の auth の控え (と店の控え) を消して、その買う人 (まとめたらまとめ先) の新しい auth の控えを作る。そのあと確認の行の店に `buyer_consent` を書いて券を出す。満たさなければつながず、メールの人にも替えずに 400「アドレスをつなげませんでした」
+
+テスト:
+
+- 単体 (偽の Google・偽の Microsoft で、Host ヘッダを付けて通しで): ボタン → 戻り → 店の `/me`。初めての店に `buyer_consent` が書かれる。Google の `@gmail.com`・`email_verified: true` は既にあるメールの人と同じ買う人。`email_verified` が偽・文字列の `"true"`・無い、gmail でなく `hd` が無い・違う、`Normalize` を通らないアドレスはつながない (アドレスの無い買う人)。`hd` が合えばつなぐ。Microsoft は `email` があってもつながず、鍵は `<tid>:<oid>`。同じ鍵は同じ買う人。アドレスの無い買う人が後で gmail を確かめるとつなぐ (既にあればまとめる)。アドレスのある買う人のアドレスは替えない。前の auth の控えと、そこから入った店の控えが消える。知らない・設定の無い `provider` は 400、設定の無い IdP のボタンは出ない。アドレスの無いときに b を確認した買う人が a でアドレスをつなぐと (2 でも (b) でも)、b はまた確認の画面になり、別のブラウザの b の店の控えと auth の控えも通らなくなる (まとめたときも)。消えた auth の控えで `IssueTicket` を呼んでも確認も券も書かない。(b): 10 分のうちならつないで、アドレスの注文が出る。10 分を過ぎた・アドレスのある・`linkBuyerId` と違う買う人の auth の控えではつながない。黙った券で後から入った店の控えでも、10 分は auth の控えの時刻で数える。`single` の今のテストが通る
+- e2e: `a.localhost` の `/me` → ログイン → auth の Microsoft のボタン → 偽の Microsoft → a の `/me` (アドレス無し) → 「メールアドレスをつなぐ」→ 標準出力のメールのコード → a の `/me` がそのアドレスの人になる (注文の一覧は単体で)。Google の確かめた gmail でも、そのアドレスの人で a の `/me` へ入れる
+
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
 ここから下は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。
@@ -404,7 +437,7 @@ v2 にして残る穴 (作る前に確かめる):
 8. `saas` の土台: 店の表・Host から店・301・店ごとのファイル・`ForBackground`。**店をまたいで見えないこと**
 9. `saas` のクッキーと CSRF (`__Host-`・`Origin`・枠の禁止・GET の口・鍵の置き場)
 10. 店の管理者: `auth.` と引換券・Google・`member`・`IMembership` (上の「PR 10a」)。Microsoft (`AadIssuerValidator`・`<tid>:<oid>`) は 10b
-11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b、Apple は後
+11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b (上の「PR 11b」)、Apple は後
 12. 店の登録 (`invite`)・招待・ログインし直し・プラットフォームの管理者・owner の戻し方
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
 14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す

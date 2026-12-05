@@ -36,11 +36,12 @@ else
 var oidc = OidcConfig.FromEnvironment();
 builder.Services.AddNorenOidc(oidc);
 // 門番が読む今の人。saas は auth. の窓口と Google・Microsoft (docs/saas.md の「PR 10a」「PR 10b」)
-builder.Services.AddAdminLogin(saas, oidc, saas is null ? [] : [AdminIdp.Google(Env.Get, saas), AdminIdp.Microsoft(Env.Get, saas)]);
-// 買う人のログイン。single は BUYER_LOGIN=email、saas は Turnstile があれば auth. の窓口で (docs/saas.md の「PR 11a」)
+AdminIdp?[] idps = saas is null ? [] : [AdminIdp.Google(Env.Get, saas), AdminIdp.Microsoft(Env.Get, saas)];
+builder.Services.AddAdminLogin(saas, oidc, idps);
+// 買う人のログイン。single は BUYER_LOGIN=email、saas は Turnstile があれば auth. の窓口で、Google・Microsoft も同じクライアントで (docs/saas.md の「PR 11a」「PR 11b」)
 var buyerLogin = saas is null ? BuyerLoginConfig.FromEnvironment() : new BuyerLoginConfig(false, saas.ControlPath, null);
 if (saas is null) builder.Services.AddBuyerLogin(buyerLogin);
-else builder.Services.AddSaasBuyerLogin(saas, TurnstileConfig.From(Env.Get, saas), Env.Get("CLIENT_IP_HEADER"));
+else builder.Services.AddSaasBuyerLogin(saas, TurnstileConfig.From(Env.Get, saas), Env.Get("CLIENT_IP_HEADER"), idps);
 builder.Services.AddBuyerOidc(BuyerOidcConfig.FromEnvironment(buyerLogin));
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
 builder.Host.UseDefaultServiceProvider(o =>

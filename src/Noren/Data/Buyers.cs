@@ -14,7 +14,10 @@ public sealed record Buyer
     public string Key { get; init; } = "";
     /// <summary>確かめたアドレス。OIDC だけの人は無い</summary>
     public string? Email { get; init; }
+    /// <summary>控えを作った時刻。saas の auth. から入った控えは、出どころの auth の控えの時刻 (OIDC で入った時刻。docs/saas.md の「PR 11b」)</summary>
     public long SessionCreatedAt { get; init; }
+    /// <summary>saas の IdP の名前 (buyer_identity.issuer の google・microsoft)。アドレスの無い人を画面に出すのに使う</summary>
+    public string? Provider { get; init; }
     /// <summary>注文を引く key (自分と、自分にまとめた買う人)</summary>
     public IReadOnlyList<string> Keys { get; init; } = [];
 }
@@ -251,8 +254,11 @@ public sealed class Buyers(Db control)
         if (string.IsNullOrEmpty(token)) return null;
         using var c = control.Open();
         var buyer = c.QuerySingleOrDefault<Buyer>(
-            """
-            SELECT b.id AS Id, b.key AS Key, b.email AS Email, s.createdAt AS SessionCreatedAt FROM session s
+            $"""
+            SELECT b.id AS Id, b.key AS Key, b.email AS Email,
+              COALESCE((SELECT a.createdAt FROM session a WHERE a.tokenHash = s.authHash AND a.kind = 'auth'), s.createdAt) AS SessionCreatedAt,
+              {ProviderOf} AS Provider
+            FROM session s
             JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
             WHERE s.tokenHash = @h AND s.kind = 'buyer' AND s.shopId = @shopId AND s.expiresAt > @now
             """,
@@ -292,8 +298,25 @@ public sealed class Buyers(Db control)
     /// <summary>provision_log を残す長さ</summary>
     static readonly long ProvisionKeep = 3 * 365 * Day;
 
-    /// <summary>auth の控え。Hash はトークンのハッシュ (券と店の控えの authHash)</summary>
-    public sealed record AuthSession(long BuyerId, string Email, string Hash, long ExpiresAt);
+    /// <summary>
+    /// auth の控え。Hash はトークンのハッシュ (券と店の控えの authHash)。Email はアドレスの無い買う人 (OIDC だけ) なら null で、
+    /// そのときは Provider (buyer_identity.issuer の google・microsoft) を画面に出す。CreatedAt は控えを作った時刻 (アドレスをつなぐ 10 分)
+    /// </summary>
+    public sealed record AuthSession(long BuyerId, string? Email, string Hash, long ExpiresAt, long CreatedAt = 0, string? Provider = null);
+
+    /// <summary>アドレスの無い買う人の IdP の名前 (saas の buyer_identity.issuer)。アドレスの無い買う人はまとめ先にならないので、自分の行だけを見る</summary>
+    const string ProviderOf = "(SELECT i.issuer FROM buyer_identity i WHERE i.buyerId = b.id ORDER BY i.createdAt LIMIT 1)";
+
+    /// <summary>画面に出す IdP の名前</summary>
+    public static string ProviderName(string? provider) => provider switch
+    {
+        "google" => "Google",
+        "microsoft" => "Microsoft",
+        _ => "外部",
+    };
+
+    /// <summary>auth の控えにアドレスをつなげるか: アドレスの無い買う人で、auth の控えを作ってから 10 分以内 (docs/saas.md の「PR 11b」)</summary>
+    public static bool CanLink(AuthSession auth) => auth.Email is null && Clock.Now() - auth.CreatedAt < (long)LinkWindow.TotalMilliseconds;
 
     /// <summary>auth の控えと、そこから入った店の控えを消す (共用の端末で人が替わったあと、前の人の店の控えが残らないため)</summary>
     static void EndAuth(SqliteConnection c, SqliteTransaction tx, string authHash) =>
@@ -304,6 +327,17 @@ public sealed class Buyers(Db control)
     {
         if (string.IsNullOrEmpty(token)) return;
         control.Tx((c, tx) => EndAuth(c, tx, Hash(token)));
+    }
+
+    /// <summary>新しい auth の控え (30 日) を作り、クッキーに入れるトークンを返す</summary>
+    static string NewAuth(SqliteConnection c, SqliteTransaction tx, long buyerId, long now)
+    {
+        var token = Rand.Token();
+        c.Execute(
+            "INSERT INTO session (tokenHash, kind, shopId, buyerId, createdAt, expiresAt) VALUES (@h, 'auth', '', @buyerId, @now, @expiresAt)",
+            new { h = Hash(token), buyerId, now, expiresAt = now + (long)Ttl.TotalMilliseconds }, tx);
+        c.Execute("DELETE FROM session WHERE expiresAt <= @now", new { now }, tx);
+        return token;
     }
 
     /// <summary>
@@ -318,27 +352,100 @@ public sealed class Buyers(Db control)
             if (!string.IsNullOrEmpty(previous)) EndAuth(c, tx, Hash(previous));
             var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email }, tx).SingleOrDefault()?.Id
                 ?? NewBuyer(c, tx, email, now);
-            var token = Rand.Token();
-            c.Execute(
-                "INSERT INTO session (tokenHash, kind, shopId, buyerId, createdAt, expiresAt) VALUES (@h, 'auth', '', @buyerId, @now, @expiresAt)",
-                new { h = Hash(token), buyerId, now, expiresAt = now + (long)Ttl.TotalMilliseconds }, tx);
-            c.Execute("DELETE FROM session WHERE expiresAt <= @now", new { now }, tx);
-            return token;
+            return NewAuth(c, tx, buyerId, now);
         });
     }
 
-    /// <summary>生きている auth の控え。アドレスのある買う人だけ (11a の auth はメールだけ)</summary>
+    /// <summary>
+    /// アドレスの無い買う人にアドレスを書くか、そのアドレスの買う人へまとめる (PR 7 と同じ UPDATE)。どちらかをしたら、
+    /// その買う人の控えを種類も端末も問わず全部消し、buyer_consent は今アドレスを知らせる店 (keepShop) のほかを消す
+    /// (アドレスの無いときに押した確認や別の端末の控えで、後のアドレスを黙って別の店に見せない。docs/saas.md の「PR 11b」の 4)。
+    /// 以後の買う人 (まとめたらまとめ先) を返す。できなければ何も変えずに null
+    /// </summary>
+    static long? AttachEmail(SqliteConnection c, SqliteTransaction tx, long buyerId, string email, string keepShop)
+    {
+        long target;
+        if (c.Execute("UPDATE buyer SET email = @email WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL AND NOT EXISTS (SELECT 1 FROM buyer WHERE email = @email)", new { email, buyerId }, tx) == 1)
+        {
+            target = buyerId;
+        }
+        else
+        {
+            if (c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email AND id != @buyerId", new { email, buyerId }, tx).SingleOrDefault()?.Id is not { } found) return null;
+            if (c.Execute("UPDATE buyer SET mergedInto = @found WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL", new { found, buyerId }, tx) != 1) return null;
+            target = found;
+        }
+        c.Execute("DELETE FROM session WHERE buyerId = @buyerId", new { buyerId }, tx);
+        c.Execute("DELETE FROM buyer_consent WHERE buyerId = @buyerId AND shopId != @keepShop", new { buyerId, keepShop }, tx);
+        return target;
+    }
+
+    /// <summary>
+    /// saas の auth. の買う人の OIDC で通った人 (docs/saas.md の「PR 11b」)。(provider, subject) で buyer_identity を引き、無ければ作る。
+    /// linkEmail は §4 の表でつなげるアドレス (Google の確かめたアドレスだけ。ほかは null)。前の auth の控えを消し、新しい auth の控えのトークンを返す
+    /// </summary>
+    public string SignInAuthOidc(string provider, string subject, string? linkEmail, string? previous, string shopId)
+    {
+        var now = Clock.Now();
+        return control.Tx((c, tx) =>
+        {
+            if (!string.IsNullOrEmpty(previous)) EndAuth(c, tx, Hash(previous));
+            var found = c.Query<IdRow>(
+                "SELECT COALESCE(b.mergedInto, b.id) AS Id FROM buyer_identity i JOIN buyer b ON b.id = i.buyerId WHERE i.issuer = @provider AND i.subject = @subject",
+                new { provider, subject }, tx).SingleOrDefault()?.Id;
+            long buyerId;
+            if (found is not { } existing)
+            {
+                buyerId = linkEmail is null
+                    ? NewBuyer(c, tx, null, now)
+                    : c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email = linkEmail }, tx).SingleOrDefault()?.Id ?? NewBuyer(c, tx, linkEmail, now);
+                c.Execute("INSERT INTO buyer_identity (issuer, subject, buyerId, createdAt) VALUES (@provider, @subject, @buyerId, @now)", new { provider, subject, buyerId, now }, tx);
+            }
+            else
+            {
+                // アドレスのある買う人は替えない (AttachEmail の UPDATE が email IS NULL のときだけ)
+                buyerId = linkEmail is null ? existing : AttachEmail(c, tx, existing, linkEmail, shopId) ?? existing;
+            }
+            return NewAuth(c, tx, buyerId, now);
+        });
+    }
+
+    /// <summary>
+    /// saas のアドレスをつなぐ (b) (docs/saas.md の「PR 11b」)。今の auth の控えが生きていて、買う人が linkBuyerId と同じで、
+    /// まだ 10 分のうちのときだけ、確かめたアドレスをつなぐかまとめ、前の auth の控えを消して新しい auth の控えのトークンを返す。満たさなければ何も変えずに null
+    /// </summary>
+    public string? LinkAuth(string? authToken, long linkBuyerId, string email, string shopId)
+    {
+        if (string.IsNullOrEmpty(authToken)) return null;
+        var now = Clock.Now();
+        return control.Tx<string?>((c, tx) =>
+        {
+            var row = c.Query<AuthRow>(
+                """
+                SELECT b.id AS BuyerId, b.email AS Email, s.expiresAt AS ExpiresAt, s.createdAt AS CreatedAt FROM session s
+                JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
+                WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now
+                """, new { h = Hash(authToken), now }, tx).SingleOrDefault();
+            if (row is null || row.BuyerId != linkBuyerId || row.Email is not null || now - row.CreatedAt >= (long)LinkWindow.TotalMilliseconds) return null;
+            if (AttachEmail(c, tx, linkBuyerId, email, shopId) is not { } target) return null;
+            // 今の控えは AttachEmail が消している (その買う人の控えは全部)。念のため、そこから入った店の控えも消す
+            EndAuth(c, tx, Hash(authToken));
+            return NewAuth(c, tx, target, now);
+        });
+    }
+
+    /// <summary>生きている auth の控え (アドレスの無い買う人も)</summary>
     public AuthSession? FindAuth(string? token)
     {
         if (string.IsNullOrEmpty(token)) return null;
         using var c = control.Open();
         var row = c.QuerySingleOrDefault<AuthRow>(
-            """
-            SELECT b.id AS BuyerId, b.email AS Email, s.expiresAt AS ExpiresAt FROM session s
+            $"""
+            SELECT b.id AS BuyerId, b.email AS Email, s.expiresAt AS ExpiresAt, s.createdAt AS CreatedAt, {ProviderOf} AS Provider FROM session s
             JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
             WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now
             """, new { h = Hash(token), now = Clock.Now() });
-        return row is { Email: { } email } ? new AuthSession(row.BuyerId, email, Hash(token), row.ExpiresAt) : null;
+        return row is null ? null : new AuthSession(row.BuyerId, row.Email, Hash(token), row.ExpiresAt, row.CreatedAt, row.Provider);
     }
 
     /// <summary>その買う人が、その店にアドレスを知らせることを確かめたか</summary>
@@ -350,22 +457,30 @@ public sealed class Buyers(Db control)
 
     /// <summary>
     /// 店へ渡す券を出す (60 秒・1 回きり・DB にはハッシュ)。初めての店なら buyer_consent も書く (呼ぶのは本人が確かめたときだけ)。
-    /// handoffHash は店のクッキーのハッシュ、auth は出したときの auth の控え
+    /// handoffHash は店のクッキーのハッシュ、auth は出したときの auth の控え。
+    /// 同じトランザクションで auth の控えが生きているときだけ書き、消えていれば何も書かずに null (別の端末でアドレスをつないで控えと確認を消したあとに、
+    /// 確認が残らないため。docs/saas.md の「PR 11b」の 5)
     /// </summary>
-    public string IssueTicket(string shopId, string handoffHash, AuthSession auth, bool consent)
+    public string? IssueTicket(string shopId, string handoffHash, AuthSession auth, bool consent)
     {
         var token = Rand.Token();
         var now = Clock.Now();
-        control.Tx((c, tx) =>
+        return control.Tx<string?>((c, tx) =>
         {
+            var alive = c.ExecuteScalar<long>(
+                """
+                SELECT COUNT(*) FROM session s JOIN buyer o ON o.id = s.buyerId
+                WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now AND COALESCE(o.mergedInto, o.id) = @buyerId
+                """, new { h = auth.Hash, now, buyerId = auth.BuyerId }, tx);
+            if (alive == 0) return null;
             if (consent)
                 c.Execute("INSERT INTO buyer_consent (buyerId, shopId, createdAt) VALUES (@buyerId, @shopId, @now) ON CONFLICT DO NOTHING", new { buyerId = auth.BuyerId, shopId, now }, tx);
             c.Execute("DELETE FROM login_ticket WHERE expiresAt <= @now", new { now }, tx);
             c.Execute(
                 "INSERT INTO login_ticket (tokenHash, kind, shopId, bindHash, userId, expiresAt, authHash) VALUES (@h, 'buyer', @shopId, @handoffHash, @buyerId, @expiresAt, @authHash)",
                 new { h = Hash(token), shopId, handoffHash, buyerId = auth.BuyerId, expiresAt = now + (long)Admins.TicketTtl.TotalMilliseconds, authHash = auth.Hash }, tx);
+            return token;
         });
-        return token;
     }
 
     /// <summary>
@@ -401,6 +516,8 @@ public sealed class Buyers(Db control)
         public long BuyerId { get; set; }
         public string? Email { get; set; }
         public long ExpiresAt { get; set; }
+        public long CreatedAt { get; set; }
+        public string? Provider { get; set; }
     }
 
     sealed class TicketRow
@@ -465,9 +582,11 @@ public static class BuyerServices
     /// saas の買う人のログイン (docs/saas.md の「PR 11a」)。Turnstile があるときだけ開き、control の DB は店と同じもの。
     /// auth のメールはプラットフォームから送る (PR 16 まではログインに出すだけ)
     /// </summary>
-    public static IServiceCollection AddSaasBuyerLogin(this IServiceCollection services, SaasConfig saas, TurnstileConfig? turnstile, string? ipHeader)
+    public static IServiceCollection AddSaasBuyerLogin(this IServiceCollection services, SaasConfig saas, TurnstileConfig? turnstile, string? ipHeader, params AdminIdp?[] idps)
     {
         services.AddSingleton(new BuyerLoginConfig(turnstile is not null, saas.ControlPath, ipHeader));
+        // 買う人の Google・Microsoft は、買う人のログインが開いているときだけ (docs/saas.md の「PR 11b」)
+        services.AddBuyerIdps(saas, turnstile is null ? [] : [.. idps.OfType<AdminIdp>()]);
         if (turnstile is null) return services;
         services.AddSingleton(sp => ((Shops)sp.GetRequiredService<IShopResolver>()).Buyers);
         // 長く動いても Cloudflare の DNS の変更を拾うよう、つなぎ直す

@@ -165,21 +165,7 @@ public class SaasTests : E2ETest
     [DisplayName("saas: 買う人は auth. でメールのコードで a に入り、b は確かめてから入る")]
     public async Task BuyerLogin()
     {
-        // Turnstile のスクリプトは偽物にする (本物の Cloudflare に向けない)。答えは偽の siteverify が通す ok
-        await Page.Context.RouteAsync("https://challenges.cloudflare.com/**", route => route.FulfillAsync(new()
-        {
-            ContentType = "text/javascript",
-            Body = """
-                const fill = () => document.querySelectorAll(".cf-turnstile").forEach((d) => {
-                  const i = document.createElement("input");
-                  i.type = "hidden";
-                  i.name = "cf-turnstile-response";
-                  i.value = "ok";
-                  d.appendChild(i);
-                });
-                if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", fill); else fill();
-                """,
-        }));
+        await FakeTurnstile();
         var a = AppHost.SaasShop("a");
         await Page.GotoAsync(a + "/me");
         await Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" }).ClickAsync();
@@ -213,5 +199,63 @@ public class SaasTests : E2ETest
         await Page.GetByRole(AriaRole.Button, new() { Name = "ログアウト" }).ClickAsync();
         await Page.GotoAsync(b + "/me");
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" })).ToBeVisibleAsync();
+    }
+
+    [Test]
+    [DisplayName("saas: 買う人は auth. の Microsoft で入ってアドレスをつなぎ、Google の gmail でも入れる")]
+    public async Task BuyerLoginIdp()
+    {
+        await FakeTurnstile();
+        var a = AppHost.SaasShop("a");
+        await Page.GotoAsync(a + "/me");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" }).ClickAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Microsoft でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/me");
+        await Expect(Page.GetByText("Microsoft のアカウント でログインしています")).ToBeVisibleAsync();
+
+        // 10 分のうちは、auth でアドレスをつなげる
+        await Page.GetByRole(AriaRole.Button, new() { Name = "メールアドレスをつなぐ" }).ClickAsync();
+        await Expect(Page.GetByText("にメールアドレスをつなぎ")).ToBeVisibleAsync();
+        await Page.GetByLabel("メールアドレス").FillAsync("saas-ms@example.test");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "確認のメールを送る" }).ClickAsync();
+        await Expect(Page.GetByText("メールを送りました")).ToBeVisibleAsync();
+        await Page.GetByLabel("メールの 6 桁のコード").FillAsync(await AppHost.SaasMailCode("アカウントにこのアドレスをつなぐ"));
+        await Page.GetByRole(AriaRole.Button, new() { Name = "つなぐ", Exact = true }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/me");
+        await Expect(Page.GetByText("saas-ms@example.test でログインしています")).ToBeVisibleAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログアウト" }).ClickAsync();
+
+        // Google の確かめた gmail はそのアドレスの人
+        Side.NextEmail = "saas-google@gmail.com";
+        try
+        {
+            await Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" }).ClickAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+            await Expect(Page).ToHaveURLAsync(a + "/me");
+            await Expect(Page.GetByText("saas-google@gmail.com でログインしています")).ToBeVisibleAsync();
+        }
+        finally
+        {
+            Side.NextEmail = null;
+        }
+    }
+
+    /// <summary>Turnstile のスクリプトは偽物にする (本物の Cloudflare に向けない)。答えは偽の siteverify が通す ok</summary>
+    async Task FakeTurnstile()
+    {
+        await Page.Context.RouteAsync("https://challenges.cloudflare.com/**", route => route.FulfillAsync(new()
+        {
+            ContentType = "text/javascript",
+            Body = """
+                const fill = () => document.querySelectorAll(".cf-turnstile").forEach((d) => {
+                  const i = document.createElement("input");
+                  i.type = "hidden";
+                  i.name = "cf-turnstile-response";
+                  i.value = "ok";
+                  d.appendChild(i);
+                });
+                if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", fill); else fill();
+                """,
+        }));
     }
 }

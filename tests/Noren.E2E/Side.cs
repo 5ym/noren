@@ -52,6 +52,10 @@ public static partial class Side
     /// <summary>saas の管理者の Microsoft の戻り口</summary>
     static readonly string MsCallback = $"http://auth.{AppHost.SaasBase}/oidc/microsoft";
 
+    /// <summary>saas の買う人の Google・Microsoft の戻り口 (Services/BuyerAuth.cs の CallbackPath)</summary>
+    static readonly string BuyerGoogleCallback = $"http://auth.{AppHost.SaasBase}/oidc/buyer-google";
+    static readonly string BuyerMsCallback = $"http://auth.{AppHost.SaasBase}/oidc/buyer-microsoft";
+
     /// <summary>偽の Microsoft (Entra ID の common の形)。設定に入れるのは MsAuthority、discovery の issuer は {tenantid} の形</summary>
     const string MsRoot = "/ms/common/v2.0";
     public static readonly string MsAuthority = Url + MsRoot;
@@ -67,6 +71,9 @@ public static partial class Side
 
     /// <summary>次のログインで id_token に載せるロール (admin / staff / none。none はロール無し)</summary>
     public static volatile string NextRole = "admin";
+
+    /// <summary>次のログインで偽の Google の id_token に載せる、確かめたアドレス (saas の買う人。null なら載せない)</summary>
+    public static volatile string? NextEmail;
 
     /// <summary>偽 Stripe が作った Checkout の Session</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Sessions = new();
@@ -207,7 +214,7 @@ public static partial class Side
             case "/idp/authorize":
                 {
                     // 戻す先はアプリの戻り口だけ。違う redirect_uri は本物の IdP と同じく断る (送られてきた値へは飛ばさない)
-                    var back = new[] { Callback, BuyerCallback, SaasCallback, MsCallback }.FirstOrDefault(c => q["redirect_uri"] == c);
+                    var back = new[] { Callback, BuyerCallback, SaasCallback, MsCallback, BuyerGoogleCallback, BuyerMsCallback }.FirstOrDefault(c => q["redirect_uri"] == c);
                     if (back is null)
                     {
                         await Json(http, new { error = "invalid_request", error_description = "bad redirect_uri" }, 400);
@@ -274,6 +281,8 @@ public static partial class Side
                                 iat = Now,
                                 exp = Now + 3600,
                                 roles = login.Role == "none" ? new[] { "reader" } : [login.Role],
+                                email = NextEmail,
+                                email_verified = NextEmail is not null,
                             }),
                     });
                     return;

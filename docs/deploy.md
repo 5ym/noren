@@ -47,14 +47,14 @@
 
 Google:
 
-1. Google Cloud の「API とサービス」→「OAuth 同意画面」で外部向けのアプリを作る (scope は `openid` と `profile` だけ)
-2. 「認証情報」で OAuth クライアント ID (ウェブ アプリケーション) を作り、承認済みのリダイレクト URI に `https://auth.<SAAS_BASE_DOMAIN>/oidc/google` だけを入れる
+1. Google Cloud の「API とサービス」→「OAuth 同意画面」で外部向けのアプリを作る (scope は `openid`・`profile`・`email` だけ。`email` は買う人のログインが使う)
+2. 「認証情報」で OAuth クライアント ID (ウェブ アプリケーション) を作り、承認済みのリダイレクト URI に `https://auth.<SAAS_BASE_DOMAIN>/oidc/google` (管理者) と `https://auth.<SAAS_BASE_DOMAIN>/oidc/buyer-google` (買う人) の 2 つだけを入れる
 3. クライアント ID とシークレットを `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` に
 
 Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の Microsoft アカウント):
 
 1. Microsoft Entra 管理センターの「アプリの登録」→「新規登録」。サポートされているアカウントの種類は「任意の組織ディレクトリ内のアカウントと個人の Microsoft アカウント」
-2. リダイレクト URI は「Web」で `https://auth.<SAAS_BASE_DOMAIN>/oidc/microsoft` だけ。暗黙的な許可 (ID トークン・アクセス トークン) は入れない
+2. リダイレクト URI は「Web」で `https://auth.<SAAS_BASE_DOMAIN>/oidc/microsoft` (管理者) と `https://auth.<SAAS_BASE_DOMAIN>/oidc/buyer-microsoft` (買う人) の 2 つだけ。暗黙的な許可 (ID トークン・アクセス トークン) は入れない
 3. 「証明書とシークレット」でクライアント シークレットを作り、「概要」のアプリケーション (クライアント) ID と一緒に `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` に。シークレットには期限 (最長 2 年) があるので、切れる前に新しいものを足して差し替え、古いものを消す (切れると Microsoft のログインだけが止まる)
 4. API のアクセス許可は既定の Microsoft Graph の `User.Read` のままでよい (noren は `openid profile` だけを求め、Graph は呼ばない)。`tid`・`oid`・`name` は ID トークンに既定で載る
 
@@ -78,6 +78,7 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 - `TURNSTILE_VERIFY_URL` は手元と e2e の偽の siteverify のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない。手元で本物を試すなら Cloudflare のテスト用のキーを使う
 - `CLIENT_IP_HEADER` があれば、その IP を siteverify にも渡し、IP ごとの上限もかける
 - `saas` のメールは PR 16 (SES) まで送らないので、本物の客にはまだ使えない (検証の環境だけ)。中身 (コードとリンク) は `SAAS_BASE_DOMAIN` が `localhost` のときだけ標準出力に出す
+- 上の管理者の Google・Microsoft の登録があれば、買う人も同じクライアントで Google・Microsoft のボタンから入れる ([docs/saas.md](saas.md) の「PR 11b」)。戻り先の `/oidc/buyer-google`・`/oidc/buyer-microsoft` をクライアントに足しておく (足さないと IdP が戻り先の違いで断る)。アドレスでつなぐのは Google の確かめた `@gmail.com` か `hd` の合うアドレスだけで、Microsoft の人はアドレスの無い人になり、10 分のうちにメールのコードでつなげる
 - 一度ログインすると `auth.` に 30 日の控えが残り、ほかの店では「(店の host) に知らせてログインする」を押すだけで入れる。店でログアウトすると、その控えと、そこから入った店の控えも消える
 
 ## メール(SMTP)
