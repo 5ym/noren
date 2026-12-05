@@ -33,6 +33,7 @@
 | 開発者 → API キー | プラットフォームのシークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、Checkout Sessions・PaymentIntents・Charges・Refunds の読み取り (連結アカウントの呼び出し (`Stripe-Account`) にも効くことを確かめる) と、v2 の Accounts の読み書き・Account Links の書き込み・Application Fees の読み書き (手数料を返す。名前は Stripe の画面で確かめる) |
 | 開発者 → Webhook (イベントの送り先) | 送り先 `https://api.<SAAS_BASE_DOMAIN>/stripe/webhook`、ペイロードは **thin**、イベントの出どころは **連結アカウント** (`events_from: @accounts`)、イベントは `v1.checkout.session.completed`・`v1.checkout.session.async_payment_succeeded`・`v1.checkout.session.async_payment_failed`・`v1.checkout.session.expired`・`v1.charge.refunded`・`v1.refund.updated`。署名シークレットを `STRIPE_WEBHOOK_SECRET` に |
 | `PLATFORM_FEE_PERCENT` | 手数料の百分率 (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める)。注文を作るときの率で注文ごとに決まる。店が全額を返すと、返金が決まってから手数料も返す (一部の返金では返さない) |
+| `SHOP_FREE_BUYERS_PER_MONTH`・`SHOP_STORAGE_MB` | 店ごとの上限 (既定 1000 アドレス・1024 MB。数字は持ち主が決める)。管理画面の最初の画面に今の使い方が出る。手数料の無い注文を悪用して上限を使い切られたら、値を上げる。Cloudflare Tunnel を通すアップロードで Content-Length が残るかは確かめる |
 
 - 「決済できるか」は noren に持たない。店の「決済」の画面を開いたときに Stripe から読み、購入を Stripe が断る (400) と「この店は今、決済を受け付けていません」と出る (ログに Stripe の言葉)。アカウントの作成・登録のリンクは `audit` に `stripe.account`・`stripe.link` で残る
 - PR 14 のアプリへ戻している間の全額の返金は、手数料を返さずに 200 で終わる。戻したあとは、ダッシュボードの集めた手数料で、全額を返した決済の手数料を返す

@@ -1,17 +1,71 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Noren.Domain;
 
 namespace Noren.Data;
 
-/// <summary>管理画面に返す、人が読む失敗。</summary>
-public sealed class ProductException(string message) : Exception(message);
+/// <summary>管理画面に返す、人が読む失敗。Status は HTTP の答え (ファイルの上限は 411・413。docs/saas.md の「PR 17c」)</summary>
+public sealed class ProductException(string message, int status = 400) : Exception(message)
+{
+    public int Status { get; } = status;
+}
 
 /// <summary>商品・種類・送るファイル・画像。ファイルの実体は PRODUCTS_DIR/&lt;slug&gt;/ にある。</summary>
 public sealed partial class Products(Db db, string dir)
 {
     /// <summary>環境変数 PRODUCTS_DIR (既定 data/products) の置き場。</summary>
     public static string DirFromEnvironment() => Env.Get("PRODUCTS_DIR") ?? "data/products";
+
+    /// <summary>店のファイル (送るファイルと画像) の合計の上限のバイト数 (saas。docs/saas.md の「PR 17c」)。null なら数えない (single)</summary>
+    public long? MaxBytes { get; init; }
+
+    /// <summary>同じ置き場のアップロードと画像の保存を、プロセスの中で 1 つずつにする (確かめから書き終わりまで)</summary>
+    static readonly ConcurrentDictionary<string, SemaphoreSlim> Locks = new(StringComparer.Ordinal);
+
+    /// <summary>置き場の合計のバイト数 (書きかけの .uploading も)</summary>
+    public long UsedBytes() => Directory.Exists(dir)
+        ? Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Sum(SizeOf)
+        : 0;
+
+    /// <summary>ファイルの大きさ。無いか、数えている間に消えたら 0 (削除は錠の外で動く)</summary>
+    static long SizeOf(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch (FileNotFoundException)
+        {
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// 上限があれば、置き場の錠を取って「今の合計 − 置き換えるもの + 足す大きさ」を確かめてから write を走らせる。
+    /// 大きさが分からない (Content-Length が無い) ときは 411、超えるときは 413 で、何も書かない
+    /// </summary>
+    async Task Store(long? size, IEnumerable<string> replaced, Func<Task> write)
+    {
+        if (MaxBytes is not { } max)
+        {
+            await write();
+            return;
+        }
+        if (size is not { } adding) throw new ProductException("ファイルの大きさが分かりません (Content-Length が要ります)", 411);
+        var gate = Locks.GetOrAdd(Path.GetFullPath(dir), _ => new SemaphoreSlim(1, 1));
+        await gate.WaitAsync();
+        try
+        {
+            if (UsedBytes() - replaced.Sum(SizeOf) + adding > max)
+                throw new ProductException($"ファイルの置き場の上限 ({max / (1024 * 1024)} MB) を超えます。使わないファイルを消してください", 413);
+            await write();
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
 
     /// <summary>
     /// 置き場の中に収まるパスだけ返す。slug やファイル名は呼ぶ側でも確かめているが、
@@ -279,8 +333,8 @@ public sealed partial class Products(Db db, string dir)
         return b;
     }
 
-    /// <summary>ストリームのままディスクに落とす。数百 MB のファイルをメモリに載せない。</summary>
-    public async Task SaveFile(string slug, string name, Stream body, CancellationToken ct)
+    /// <summary>ストリームのままディスクに落とす。数百 MB のファイルをメモリに載せない。length は本文の大きさ (上限のある saas では要る)</summary>
+    public async Task SaveFile(string slug, string name, Stream body, CancellationToken ct, long? length = null)
     {
         var p = Get(slug) ?? throw new ProductException("商品が見つかりません");
         if (p.Kind != Kind.Download) throw new ProductException("ファイルを送るのはダウンロード商品だけです");
@@ -288,17 +342,20 @@ public sealed partial class Products(Db db, string dir)
         var path = FilePath(slug, SafeFileName(name));
         // 途中で切れた半端なファイルを売り物にしない: 別名に書いて、終わってから差し替える
         var tmp = path + ".uploading";
-        try
+        await Store(length, [path, tmp], async () =>
         {
-            await using (var f = File.Create(tmp)) await body.CopyToAsync(f, ct);
-            if (new FileInfo(tmp).Length == 0) throw new ProductException("空のファイルです");
-            File.Move(tmp, path, overwrite: true);
-        }
-        catch
-        {
-            File.Delete(tmp);
-            throw;
-        }
+            try
+            {
+                await using (var f = File.Create(tmp)) await body.CopyToAsync(f, ct);
+                if (new FileInfo(tmp).Length == 0) throw new ProductException("空のファイルです");
+                File.Move(tmp, path, overwrite: true);
+            }
+            catch
+            {
+                File.Delete(tmp);
+                throw;
+            }
+        });
         Touch(slug);
     }
 
@@ -358,7 +415,12 @@ public sealed partial class Products(Db db, string dir)
         var next = current.Count > 0 ? int.Parse(current[^1][..2], CultureInfo.InvariantCulture) + 1 : 1;
         if (next > 99) throw new ProductException("画像を整理してから足してください");
         Directory.CreateDirectory(ImagesDirOf(slug));
-        await using (var f = File.Create(ImagePath(slug, $"{next:00}.{ext}"))) await body.CopyToAsync(f, ct);
+        // 上限は合計に足して確かめる (docs/saas.md の「PR 17c」)
+        await Store(size, [], async () =>
+        {
+            await using var f = File.Create(ImagePath(slug, $"{next:00}.{ext}"));
+            await body.CopyToAsync(f, ct);
+        });
         Touch(slug);
     }
 

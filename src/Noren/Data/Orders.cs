@@ -186,6 +186,25 @@ public sealed class Orders(Db db)
             new { email, since = Clock.Now() - ms });
     }
 
+    /// <summary>
+    /// 手数料の無い注文 (会場の外の申し込みと当日払いの予約) を、このアドレスで受けてよいか (saas の上限。docs/saas.md の「PR 17c」)。
+    /// since からのアドレスの数が limit 未満か、もう数えたアドレスなら受ける
+    /// </summary>
+    public bool FreeBuyerAllowed(string email, long since, int limit)
+    {
+        using var c = db.Open();
+        const string Free = "channel = 'online' AND method IN ('cash', 'free') AND createdAt >= @since";
+        if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM purchase WHERE {Free} AND email = @email COLLATE NOCASE", new { email, since }) > 0) return true;
+        return c.ExecuteScalar<long>($"SELECT COUNT(DISTINCT lower(email)) FROM purchase WHERE {Free}", new { since }) < limit;
+    }
+
+    /// <summary>since から受けた、手数料の無い注文のアドレスの数 (管理画面に出す)</summary>
+    public long FreeBuyers(long since)
+    {
+        using var c = db.Open();
+        return c.ExecuteScalar<long>("SELECT COUNT(DISTINCT lower(email)) FROM purchase WHERE channel = 'online' AND method IN ('cash', 'free') AND createdAt >= @since", new { since });
+    }
+
     /// <summary>入金されずに終わった / 失効した。まだ払われていない注文だけ変える</summary>
     public bool MarkUnpaid(long id, string status) =>
         Run("UPDATE purchase SET status = @status WHERE id = @id AND status IN ('open', 'pending')", new { id, status }) > 0;

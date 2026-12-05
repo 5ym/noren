@@ -64,6 +64,21 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// </summary>
     public (string TaxId, string TaxRate)? FeeInvoice { get; init; }
 
+    /// <summary>店ごとの、手数料の無い注文の月 (日本時間) のアドレスの数の上限 (SHOP_FREE_BUYERS_PER_MONTH、既定 1000。docs/saas.md の「PR 17c」)</summary>
+    public int FreeBuyersPerMonth { get; init; } = 1000;
+
+    /// <summary>店ごとのファイル (送るファイルと画像) の合計の上限のバイト数 (SHOP_STORAGE_MB、既定 1024 MB)</summary>
+    public long StorageBytes { get; init; } = 1024L * 1024 * 1024;
+
+    /// <summary>上限の正の整数の設定を読む。無ければ既定、形が違えば起動しない</summary>
+    public static int PositiveInt(string? value, string name, int fallback)
+    {
+        if (value is null) return fallback;
+        if (!int.TryParse(value, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var n) || n <= 0)
+            throw new InvalidOperationException($"{name} は正の整数です: {value}");
+        return n;
+    }
+
     [GeneratedRegex(@"^txi_[A-Za-z0-9]{1,64}\z")]
     private static partial Regex TaxIdShape();
 
@@ -120,6 +135,8 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
             PlatformAdmins = Platform.ParseAdmins(env("PLATFORM_ADMINS")),
             FeeBp = fee,
             FeeInvoice = ParseFeeInvoice(env("STRIPE_INVOICE_TAX_ID"), env("STRIPE_INVOICE_TAX_RATE")),
+            FreeBuyersPerMonth = PositiveInt(env("SHOP_FREE_BUYERS_PER_MONTH"), "SHOP_FREE_BUYERS_PER_MONTH", 1000),
+            StorageBytes = PositiveInt(env("SHOP_STORAGE_MB"), "SHOP_STORAGE_MB", 1024) * 1024L * 1024,
         };
         return config with { MailFromDomain = MailDomain(env, config), ServiceName = Service(env("SERVICE_NAME")) };
     }
