@@ -8,8 +8,11 @@ namespace Noren.Data;
 /// </summary>
 public sealed class Db
 {
-    /// <summary>テーブルの形。起動のたびに流す (IF NOT EXISTS なので何度流しても同じ)。</summary>
-    const string Ddl = """
+    /// <summary>
+    /// 版 1 のテーブルの形 (版を持つ前の DB と同じ)。<see cref="Migrations.Shop"/> の最初の版で、書き換えない。
+    /// IF NOT EXISTS なので、版を持たない今の DB に流しても何も変わらない。形を変えるときは Migrations.Shop に次の版を足す。
+    /// </summary>
+    internal const string Ddl = """
         -- 売り物。ダウンロード商品のファイルと画像の実体は PRODUCTS_DIR/<slug>/ にある
         CREATE TABLE IF NOT EXISTS product (
           slug TEXT PRIMARY KEY,
@@ -110,9 +113,7 @@ public sealed class Db
             wal.CommandText = "PRAGMA journal_mode = WAL;";
             wal.ExecuteNonQuery();
         }
-        using var ddl = c.CreateCommand();
-        ddl.CommandText = Ddl;
-        ddl.ExecuteNonQuery();
+        Migrations.Run(c, Migrations.Shop);
     }
 
     /// <summary>環境変数 DB_PATH (既定 data/noren.db) の DB。</summary>
