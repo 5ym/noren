@@ -432,6 +432,9 @@ public class WebhookTests
         await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
         var done = s.F.Orders.ById(order.Id)!;
         await Assert.That(done.Problem).IsNull();
+        // 返金のあとに金額の合わない決済のイベントが遅れて届いても、印を付け直さない (返金のイベントはもう来ないので消えなくなる)
+        await Assert.That(await s.Event(session(new() { ["amount_total"] = 1L, ["payment_intent"] = "pi_mismatch" }))).IsEqualTo((200, "amount mismatch"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Problem).IsNull();
     }
 
     [Test]
@@ -482,6 +485,18 @@ public class WebhookTests
         public FakeStripe Charge(string id, string paymentIntent, long refunded, long amount) =>
             On($"/v1/charges/{id}", JsonSerializer.Serialize(new { id, @object = "charge", payment_intent = paymentIntent, amount, amount_refunded = refunded, refunded = refunded >= amount }));
 
+        readonly Dictionary<string, Queue<string>> sequences = [];
+
+        /// <summary>同じパスに、呼ばれるたびに次の JSON を返す (最後のものはそのあとも返す)</summary>
+        public FakeStripe Sequence(string pathAndQuery, params string[] jsons)
+        {
+            sequences[pathAndQuery] = new Queue<string>(jsons);
+            return this;
+        }
+
+        public static string ChargeJson(string id, string paymentIntent, long refunded, long amount) =>
+            JsonSerializer.Serialize(new { id, @object = "charge", payment_intent = paymentIntent, amount, amount_refunded = refunded, refunded = refunded >= amount });
+
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
         /// <summary>最後に送られた本文 (Checkout Session の作成の欄を見る)</summary>
@@ -490,6 +505,8 @@ public class WebhookTests
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             if (request.Content is not null) LastBody = await request.Content.ReadAsStringAsync(ct);
+            if (sequences.TryGetValue(request.RequestUri!.PathAndQuery, out var q))
+                On(request.RequestUri.PathAndQuery, q.Count > 1 ? q.Dequeue() : q.Peek());
             var (status, body) = answers.TryGetValue(request.RequestUri!.PathAndQuery, out var a)
                 ? a
                 : (System.Net.HttpStatusCode.NotFound, """{"error":{"message":"No such object"}}""");
@@ -581,6 +598,21 @@ public class WebhookTests
         var back = s.F.Orders.ById(order.Id)!;
         await Assert.That(back.Status).IsEqualTo(Status.Paid);
         await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf").Path).IsNotNull();
+    }
+
+    [Test]
+    public async Task 書いている間に返金の状態が変わったら扱い直してStripeの今の状態にする()
+    {
+        var stripe = new FakeStripe();
+        using var s = await Ready(stripe);
+        var (opened, session) = s.Open(s.Items("o-dl"), "cs_test_pi_race");
+        stripe.On("/v1/checkout/sessions?payment_intent=pi_race&limit=1", JsonSerializer.Serialize(new { @object = "list", data = new[] { session(new() { ["payment_intent"] = "pi_race" }) } }));
+        await Assert.That(await s.Event(session(new() { ["payment_intent"] = "pi_race" }))).IsEqualTo((200, "delivered"));
+        var order = s.F.Orders.ById(opened.Id)!;
+        // 1 回目に取ったときは全額だったが、書いたあとに取り直すと返金が失敗していた (別のプロセスが割り込んだ場合と同じ)
+        stripe.Sequence("/v1/charges/ch_race", FakeStripe.ChargeJson("ch_race", "pi_race", order.Amount, order.Amount), FakeStripe.ChargeJson("ch_race", "pi_race", 0, order.Amount));
+        await Assert.That(await s.Event(ChargeEvent("ch_race"), "charge.refunded")).IsEqualTo((200, "unrefunded: already delivered"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Paid);
     }
 
     [Test]

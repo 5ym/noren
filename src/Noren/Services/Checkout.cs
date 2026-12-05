@@ -175,16 +175,41 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
 
     /// <summary>
     /// 返金は 1 つずつ扱う。取り直しと書き込みの間に別のイベントが割り込むと、先に取った古い状態があとから書かれて残るため。
-    /// プロセスは 1 つ (docs/deploy.md) なので、プロセスの中の 1 つの錠で足りる
+    /// プロセスの中は 1 つの錠で守る。入れ替えの数秒間は古いプロセスも同じ DB に書くので、書いたあとに charge をもう一度取り、
+    /// 書いた状態と違えば (間に別のプロセスが古い状態を書いた) 扱い直す (3 回まで)
     /// </summary>
     static readonly SemaphoreSlim RefundGate = new(1, 1);
+
+    /// <summary>charge.refunded は charge、charge.refund.updated は refund (charge の id を持つ)</summary>
+    static string? ChargeId(string type, JsonNode obj) => type == "charge.refund.updated" ? obj.Str("charge") : obj.Str("id");
+
+    /// <summary>全額を返したか。注文の額ではなく、Stripe が実際に受けた charge の額と比べる</summary>
+    static bool IsFull(JsonNode charge)
+    {
+        var amount = charge.Long("amount") ?? 0;
+        return (charge["refunded"] is JsonValue r && r.TryGetValue<bool>(out var b) && b) || (amount > 0 && (charge.Long("amount_refunded") ?? 0) >= amount);
+    }
 
     async Task<(int Status, string Body)> HandleRefund(string type, JsonNode obj, string fallbackOrigin)
     {
         await RefundGate.WaitAsync();
         try
         {
-            return await HandleRefundInOrder(type, obj, fallbackOrigin);
+            for (var i = 0; ; i++)
+            {
+                var (status, body, full) = await HandleRefundInOrder(type, obj, fallbackOrigin);
+                if (full is null || i == 2) return (status, body);
+                try
+                {
+                    if (IsFull(await stripe.GetCharge(ChargeId(type, obj)!)) == full) return (status, body);
+                }
+                catch (Exception e)
+                {
+                    log.LogWarning(e, "返金を書いたあとの確かめができませんでした: {Type}", type);
+                    return (status, body);
+                }
+                log.LogWarning("返金の状態が書いている間に変わったので扱い直します: {Type}", type);
+            }
         }
         finally
         {
@@ -196,7 +221,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     /// 全額の返金で注文を「返金済み」にし、ダウンロードと受け渡しを止める (docs/saas.md の「第 1 段」)。一部の返金では何も変えない。
     /// 返した額は持たない (Stripe のダッシュボードで見る)。客へのメールは送らない (返金の知らせは Stripe が客に送る)
     /// </summary>
-    async Task<(int Status, string Body)> HandleRefundInOrder(string type, JsonNode obj, string fallbackOrigin)
+    async Task<(int Status, string Body, bool? Full)> HandleRefundInOrder(string type, JsonNode obj, string fallbackOrigin)
     {
         // 本文の値は使わず、Stripe から今の charge を取り直す (二度来る・順番が入れ替わる・返金が失敗する、のどれでも今の状態になる)
         string? paymentIntent;
@@ -205,14 +230,11 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         JsonObject? reopen = null;
         try
         {
-            // charge.refunded は charge、charge.refund.updated は refund (charge の id を持つ)
-            var chargeId = type == "charge.refund.updated" ? obj.Str("charge") : obj.Str("id");
-            if (chargeId is null) return (200, "ignored");
+            if (ChargeId(type, obj) is not { } chargeId) return (200, "ignored", null);
             var charge = await stripe.GetCharge(chargeId);
             paymentIntent = charge.Str("payment_intent");
-            var amount = charge.Long("amount") ?? 0;
-            full = (charge["refunded"] is JsonValue r && r.TryGetValue<bool>(out var b) && b) || (amount > 0 && (charge.Long("amount_refunded") ?? 0) >= amount);
-            if (paymentIntent is null) return (200, "ignored");
+            full = IsFull(charge);
+            if (paymentIntent is null) return (200, "ignored", null);
             order = await FindOrderByPaymentIntent(paymentIntent);
             // 全額でなくなった「返金済み」の注文と、まだ納品していない注文は、状態を手元で決めず、Stripe の Session を取り直して決済の完了と同じ道で評価し直す
             // (返金済みの間に completed が来て納品していない、などでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる。
@@ -225,13 +247,13 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         {
             // Stripe に聞けなかった。再送で引き直す
             log.LogWarning(e, "返金を Stripe で引けませんでした: {Type}", type);
-            return (500, "lookup failed");
+            return (500, "lookup failed", null);
         }
         if (order is null)
         {
             // このアプリで作った決済ではない (同じ Stripe を別の用途にも使っている)
             log.LogInformation("注文の無い {Type}: {PaymentIntent}", type, paymentIntent);
-            return (200, "unknown payment");
+            return (200, "unknown payment", null);
         }
         var what = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {order.Email ?? "(メール不明)"}";
         var changed = orders.SetRefunded(order.Id, full);
@@ -244,9 +266,9 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (changed != Status.Refunded && reopen is not null)
         {
             var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
-            return (status, $"{changed ?? "reevaluated"}: {body}");
+            return (status, $"{changed ?? "reevaluated"}: {body}", status == 200 ? full : null);
         }
-        return (200, changed ?? (full ? "already refunded" : "not fully refunded"));
+        return (200, changed ?? (full ? "already refunded" : "not fully refunded"), full);
     }
 
     /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>

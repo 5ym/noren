@@ -85,9 +85,9 @@ public sealed class Orders(Db db)
                 : null;
         });
 
-    /// <summary>要対応の印 (Problem) を付ける。PaymentIntent があれば、返金のイベントで引けるように書いておく</summary>
+    /// <summary>要対応の印 (Problem) を付ける。決済前・入金待ちの注文だけ (返金済みのあとに遅れて届いた決済のイベントで印を付け直さない)。PaymentIntent があれば、返金のイベントで引けるように書いておく</summary>
     public void MarkProblem(long id, string problem, string? paymentIntentId) =>
-        Run("UPDATE purchase SET problem = @problem, paymentIntentId = COALESCE(paymentIntentId, @paymentIntentId) WHERE id = @id", new { id, problem, paymentIntentId });
+        Run("UPDATE purchase SET problem = @problem, paymentIntentId = COALESCE(paymentIntentId, @paymentIntentId) WHERE id = @id AND status IN ('open', 'pending')", new { id, problem, paymentIntentId });
 
     /// <summary>1 つのトランザクションで注文と明細を書く。合計はここで数える。</summary>
     public Order Create(NewOrder input)
