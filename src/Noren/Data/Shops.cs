@@ -194,6 +194,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>control の DB を開き (版の移行もここで 1 回)、店を引けるようにする</summary>
     public static Shops Open(SaasConfig config, ILogger<Shops> log) => new(new Db(config.ControlPath, Migrations.Control), config, log);
 
+    /// <summary>control の DB (取り込み。docs/saas.md の「PR 19」)</summary>
+    internal Db Control => control;
+
     /// <summary>店の管理者 (同じ control の DB)</summary>
     public Admins Admins { get; } = new(control);
 

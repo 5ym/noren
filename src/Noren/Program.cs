@@ -8,6 +8,13 @@ using Noren.Data;
 using Noren.Endpoints;
 using Noren.Services;
 
+// セルフホストの店を取り込む運用の作業 (docs/saas.md の「PR 19」)。アプリは組まず、1 時間ごとの仕事なども動かさない
+if (args is ["import-shop", .. var importArgs])
+{
+    Environment.ExitCode = ShopImport.RunCommand(importArgs, Console.Out);
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 // dotnet run (e2e) でも wwwroot の圧縮済みのファイルを読めるようにする。publish したものでは何もしない
 builder.WebHost.UseStaticWebAssets();

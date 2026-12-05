@@ -92,6 +92,18 @@ public sealed class Orders(Db db)
                 : null;
         });
 
+    /// <summary>
+    /// 取り込んだ Stripe の注文 (sessionId があり feeAmount が無い。saas の Checkout の注文はいつも feeAmount を持つ) を、
+    /// 支払い済みと返金済みの間で替える (docs/saas.md の「PR 19」。古いアカウントのイベントは届かない)。今の状態が from の行だけ。替えたら true
+    /// </summary>
+    public bool SetImportedRefunded(string code, bool refunded) =>
+        db.Tx((c, tx) => c.Execute(
+            "UPDATE purchase SET status = @to WHERE code = @code AND status = @from AND sessionId IS NOT NULL AND feeAmount IS NULL",
+            new { code, from = refunded ? Status.Paid : Status.Refunded, to = refunded ? Status.Refunded : Status.Paid }, tx) == 1);
+
+    /// <summary>取り込んだ Stripe の注文か (SetImportedRefunded で替えられる。saas でだけ意味がある)</summary>
+    public static bool Imported(Order o) => o.SessionId is not null && o.FeeAmount is null;
+
     /// <summary>1 つのトランザクションで注文と明細を書く。合計はここで数える。</summary>
     public Order Create(NewOrder input)
     {
