@@ -151,7 +151,8 @@ public static partial class AdminLogin
         {
             auth.AddOpenIdConnect(idp.Provider, o =>
             {
-                Configure(o, idp, saas, "openid profile", CallbackPath(idp.Provider));
+                // Google は招待のアドレスを照らすのに email も読む (docs/saas.md の「PR 12a」。人の鍵は sub のまま)
+                Configure(o, idp, saas, idp.Provider == Google ? "openid profile email" : "openid profile", CallbackPath(idp.Provider));
                 o.Events.OnTokenValidated = ctx =>
                 {
                     if (!Oidc.Signed(ctx))
@@ -176,7 +177,9 @@ public static partial class AdminLogin
                     }
                     var admins = sp.GetRequiredService<Admins>();
                     var userId = admins.SignedIn(idp.Provider, subject, Str(payload, "name") ?? "");
-                    var ticket = admins.IssueTicket(shopId, bind, userId);
+                    // 招待から来たログインは、招待と、IdP がそのアドレスを今も持つと言えるときのアドレスを券に載せる。受けるのは店の /login/complete
+                    var invite = items.TryGetValue("invite", out var i) ? i : null;
+                    var ticket = admins.IssueTicket(shopId, bind, userId, invite, invite is null ? null : BuyerAuth.LinkableEmail(idp.Provider, payload));
                     var to = Oidc.SafeReturn(items.TryGetValue("to", out var t) ? t : null);
                     ctx.HttpContext.Response.Redirect($"{origin}/login/complete?t={ticket}&to={Uri.EscapeDataString(to)}");
                     // ここで止める。auth には控えを作らない
@@ -294,13 +297,17 @@ public static partial class AdminLogin
                 var q = http.Request.Query;
                 var shopId = q["shop"].ToString();
                 var bind = q["bind"].ToString();
+                var invite = q["invite"].FirstOrDefault();
                 if (Provider(membership, q["provider"].FirstOrDefault()) is not { } provider || !BindShape().IsMatch(bind)
-                    || ((Shops)http.RequestServices.GetRequiredService<IShopResolver>()).OriginOf(shopId) is null)
+                    || ((Shops)http.RequestServices.GetRequiredService<IShopResolver>()).OriginOf(shopId) is null
+                    || (!string.IsNullOrEmpty(invite) && http.RequestServices.GetRequiredService<Admins>().LiveInvite(invite, shopId) is null))
                 {
                     await Text(http, 400, "ログインを始められません。店のログインの画面からやり直してください");
                     return;
                 }
                 var props = new AuthenticationProperties();
+                // 招待は生きているものだけ。state にはハッシュを入れる (docs/saas.md の「PR 12a」)
+                if (!string.IsNullOrEmpty(invite)) props.Items["invite"] = Sessions.Hash(invite);
                 props.Items["shop"] = shopId;
                 props.Items["bind"] = bind;
                 props.Items["to"] = Oidc.SafeReturn(q["to"].FirstOrDefault());
@@ -314,31 +321,42 @@ public static partial class AdminLogin
     /// <summary>店の Host の口: ログインを始める (POST /login/start) と、引換券を受ける (GET /login/complete)</summary>
     public static void MapAdminLogin(this WebApplication app, SaasConfig saas)
     {
-        app.MapPost("/login/start", async (HttpContext http, ShopContext shop, IMembership membership) =>
+        // ログインを始める (POST /login/start) と、招待を受けるログインを始める (POST /invite/start。docs/saas.md の「PR 12a」)
+        async Task<IResult> Start(HttpContext http, ShopContext shop, IMembership membership, bool invite)
         {
             if (!membership.Enabled) return Results.NotFound();
             var form = await http.Request.ReadFormAsync();
-            if (Provider(membership, form["provider"].FirstOrDefault()) is not { } provider)
+            var t = form["t"].FirstOrDefault();
+            if (Provider(membership, form["provider"].FirstOrDefault()) is not { } provider || (invite && string.IsNullOrEmpty(t)))
                 return Results.Text("ログインを始められません。ログインの画面からやり直してください", "text/plain; charset=utf-8", statusCode: 400);
             var bind = Handoff(http);
-            var to = Oidc.SafeReturn(form["to"].FirstOrDefault());
+            var to = invite ? "/" : Oidc.SafeReturn(form["to"].FirstOrDefault());
+            var extra = invite ? $"&invite={Uri.EscapeDataString(t!)}" : "";
             // POST のあとの移動は 303 (GET で auth へ)
-            http.Response.Headers.Location = $"{saas.AuthOrigin}/start?provider={provider}&shop={shop.Id}&bind={bind}&to={Uri.EscapeDataString(to)}";
+            http.Response.Headers.Location = $"{saas.AuthOrigin}/start?provider={provider}&shop={shop.Id}&bind={bind}&to={Uri.EscapeDataString(to)}{extra}";
             return Results.StatusCode(StatusCodes.Status303SeeOther);
-        }).DisableAntiforgery();
+        }
+        app.MapPost("/login/start", (HttpContext http, ShopContext shop, IMembership membership) => Start(http, shop, membership, false)).DisableAntiforgery();
+        app.MapPost("/invite/start", (HttpContext http, ShopContext shop, IMembership membership) => Start(http, shop, membership, true)).DisableAntiforgery();
 
         app.MapGet("/login/complete", (HttpContext http, ShopContext shop, Admins admins) =>
         {
             var bind = http.ReadCookie(HandoffCookie);
             http.DeleteCookie(HandoffCookie);
             http.Response.Headers.CacheControl = "no-store";
-            if (admins.Redeem(http.Request.Query["t"].FirstOrDefault(), shop.Id, bind) is not { } userId)
+            if (admins.RedeemTicket(http.Request.Query["t"].FirstOrDefault(), shop.Id, bind) is not { } ticket)
                 return Results.Text("ログインをやり直してください", "text/plain; charset=utf-8", statusCode: 403);
-            if (admins.CreateSession(shop.Id, userId) is not { } token)
+            // 招待を受けるのと控えを作るのは 1 つのトランザクション (受けるのは券と bind が通ってから)
+            var entry = admins.Enter(shop.Id, ticket);
+            if (entry.InviteRefused)
+                return Results.Text("この招待は使えません", "text/plain; charset=utf-8", statusCode: 403);
+            if (entry.Code is { } code)
+                return Results.Text($"招待を受けました。owner が承認するとログインできます。照合の番号: {code}", "text/plain; charset=utf-8", statusCode: 403);
+            if (entry.Token is not { } token)
                 return Results.Text("この店のメンバーではありません", "text/plain; charset=utf-8", statusCode: 403);
             // 前の控えが残っていれば消す (同じ端末で人を替えてログインし直したとき。メンバーでない人のログインでは消さない)
             admins.Destroy(http.ReadCookie(Sessions.Cookie));
-            http.SetCookie(Sessions.Cookie, token, Sessions.Ttl);
+            http.SetCookie(Sessions.Cookie, token, Admins.SessionTtl);
             var to = Oidc.SafeReturn(http.Request.Query["to"].FirstOrDefault());
             if (to == "/") to = admins.Find(token, shop.Id)?.Role == "admin" ? "/admin" : "/staff";
             return Results.Redirect(to);

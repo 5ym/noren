@@ -13,6 +13,8 @@ public sealed record Session
     /// <summary>admin か staff</summary>
     public string Role { get; init; } = "";
     public long ExpiresAt { get; init; }
+    /// <summary>saas: 畳む前の役が owner (メンバーの画面を開ける。docs/saas.md の「PR 12a」)。single はいつも false</summary>
+    public bool Owner { get; init; }
 }
 
 /// <summary>

@@ -162,6 +162,59 @@ public class SaasTests : E2ETest
     }
 
     [Test]
+    [DisplayName("saas: a のオーナーが staff を招待し、別のブラウザの人は承認待ちになり、照合の番号を見て承認すると /staff を開ける")]
+    public async Task Invite()
+    {
+        var a = AppHost.SaasShop("a");
+        // オーナー (偽の Google の e2e-admin)
+        Side.NextRole = "admin";
+        await Page.GotoAsync(a + "/admin");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/admin");
+        await Page.GetByRole(AriaRole.Link, new() { Name = "メンバー" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/admin/members");
+        await Page.GetByLabel("招待する人のメールアドレス").FillAsync("e2e-staff@example.test");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "招待を作る" }).ClickAsync();
+        await Expect(Page.GetByText("招待を作りました")).ToBeVisibleAsync();
+        var link = await Page.GetByLabel("招待のリンク").InputValueAsync();
+        await Assert.That(link).StartsWith(a + "/invite?t=");
+
+        // 別のブラウザで招待を受ける (偽の Google の e2e-staff。アドレスは載せない)
+        await using var other = await NewContext();
+        var guest = await other.NewPageAsync();
+        Side.NextRole = "staff";
+        try
+        {
+            await guest.GotoAsync(link);
+            await Expect(guest.GetByText("「スタッフ」として招待されています")).ToBeVisibleAsync();
+            await guest.GetByRole(AriaRole.Button, new() { Name = "Google でログインして受ける" }).ClickAsync();
+            await Expect(guest.GetByText("owner が承認するとログインできます")).ToBeVisibleAsync();
+            var code = Regex.Match(await guest.Locator("body").InnerTextAsync(), @"照合の番号: (\d{6})").Groups[1].Value;
+
+            // オーナーの画面にも同じ番号が出る。承認する
+            await Page.ReloadAsync();
+            await Expect(Page.GetByText($"E2E スタッフ (Google) が受けて承認待ち。照合の番号: {code}")).ToBeVisibleAsync();
+            await Page.GetByRole(AriaRole.Button, new() { Name = "承認" }).ClickAsync();
+            await Expect(Page.GetByText("承認しました")).ToBeVisibleAsync();
+
+            // その人はログインし直すと /staff を開ける
+            await guest.GotoAsync(a + "/staff");
+            await guest.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+            await Expect(guest).ToHaveURLAsync(a + "/staff");
+        }
+        finally
+        {
+            Side.NextRole = "admin";
+        }
+
+        // 外すとすぐ入れない (次の実行のためにも外す)
+        await Page.GetByRole(AriaRole.Button, new() { Name = "E2E スタッフ を外す" }).ClickAsync();
+        await Expect(Page.GetByText("外しました")).ToBeVisibleAsync();
+        await guest.GotoAsync(a + "/staff");
+        await Expect(guest).ToHaveURLAsync(new Regex("^" + Regex.Escape(a) + "/login[?]to="));
+    }
+
+    [Test]
     [DisplayName("saas: 買う人は auth. でメールのコードで a に入り、b は確かめてから入る")]
     public async Task BuyerLogin()
     {
