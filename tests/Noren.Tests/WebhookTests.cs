@@ -538,6 +538,23 @@ public class WebhookTests
     }
 
     [Test]
+    public async Task 返金済みのあとに決済のイベントが再送されても返金済みのまま()
+    {
+        var stripe = new FakeStripe();
+        using var s = await Ready(stripe);
+        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_resent");
+        var paid = session(new() { ["payment_intent"] = "pi_resent" });
+        await Assert.That(await s.Event(paid)).IsEqualTo((200, "delivered"));
+        stripe.Charge("ch_resent", "pi_resent", order.Amount, order.Amount);
+        await Assert.That(await s.Event(ChargeEvent("ch_resent"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
+        await s.Event(paid);
+        await s.Event(paid, "checkout.session.async_payment_succeeded");
+        var after = s.F.Orders.ById(order.Id)!;
+        await Assert.That(after.Status).IsEqualTo(Status.Refunded);
+        await Assert.That(s.Downloads.Resolve(after.Token, "o-dl", "guide.pdf")).IsEqualTo(((string?)null, 404));
+    }
+
+    [Test]
     public async Task 一部の返金は支払い済みのまま_額はStripeの今の値になる()
     {
         var stripe = new FakeStripe();

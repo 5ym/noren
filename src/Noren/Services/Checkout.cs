@@ -180,7 +180,26 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     }
 
     /// <summary>返金と不審請求。注文の状態を変え、店に知らせる。メールは送らない (返金の知らせは Stripe が客に送る)</summary>
+    /// <summary>
+    /// 返金と不審請求は 1 つずつ扱う。取り直しと書き込みの間に別のイベントが割り込むと、先に取った古い値 (返金の失敗の前の額など) が
+    /// あとから書かれて残るため。プロセスは 1 つ (docs/deploy.md) なので、プロセスの中の 1 つの錠で足りる
+    /// </summary>
+    static readonly SemaphoreSlim ChargeGate = new(1, 1);
+
     async Task<(int Status, string Body)> HandleCharge(string type, JsonNode obj, string fallbackOrigin)
+    {
+        await ChargeGate.WaitAsync();
+        try
+        {
+            return await HandleChargeInOrder(type, obj, fallbackOrigin);
+        }
+        finally
+        {
+            ChargeGate.Release();
+        }
+    }
+
+    async Task<(int Status, string Body)> HandleChargeInOrder(string type, JsonNode obj, string fallbackOrigin)
     {
         // 本文の額や状態は使わず、Stripe から今のものを取り直す (二度来る・順番が入れ替わる・返金が失敗して額が減る、のどれでも今の値になる)
         string? paymentIntent;
