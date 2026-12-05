@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Noren.Data;
+using Noren.Endpoints;
 
 namespace Noren.Services;
 
@@ -161,6 +162,8 @@ public static class Oidc
         o.ResponseMode = OpenIdConnectResponseMode.Query;
         o.UsePkce = true;
         o.CallbackPath = callbackPath;
+        // IdP からのログアウトの口 (/signout-oidc) は使わない。GET を踏ませるだけで控えを消せてしまう (docs/saas.md の「PR 9」)
+        o.RemoteSignOutPath = default;
         o.Scope.Clear();
         foreach (var s in scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)) o.Scope.Add(s);
         o.RequireHttpsMetadata = !IsLoopback(issuer);
@@ -265,7 +268,7 @@ public sealed class SessionAuthHandler(IOptionsMonitor<AuthenticationSchemeOptio
         new(new ClaimsIdentity([new Claim("sub", subject), new Claim("name", name), new Claim("role", role)], Name, "name", "role"));
 
     protected override Task<AuthenticateResult> HandleAuthenticateAsync() =>
-        Task.FromResult(sessions.Find(Request.Cookies[Sessions.Cookie]) is { } s
+        Task.FromResult(sessions.Find(Context.ReadCookie(Sessions.Cookie)) is { } s
             ? AuthenticateResult.Success(new AuthenticationTicket(Principal(s.Subject, s.Name, s.Role), Name))
             : AuthenticateResult.NoResult());
 
@@ -276,17 +279,17 @@ public sealed class SessionAuthHandler(IOptionsMonitor<AuthenticationSchemeOptio
         var role = user.FindFirstValue("role");
         if (role is not ("admin" or "staff")) throw new InvalidOperationException("ロールがありません");
         // 前のログインの控えが残っていれば消す (同じ端末で人を替えてログインし直したとき)
-        sessions.Destroy(Request.Cookies[Sessions.Cookie]);
+        sessions.Destroy(Context.ReadCookie(Sessions.Cookie));
         var session = sessions.Create(subject, name, role);
-        Response.Cookies.Append(Sessions.Cookie, session.Id, Sessions.CookieOptions(Request, Sessions.Ttl));
+        Context.SetCookie(Sessions.Cookie, session.Id, Sessions.Ttl);
         Logger.LogInformation("ログイン: {Name} ({Role})", name == "" ? subject : name, role);
         return Task.CompletedTask;
     }
 
     protected override Task HandleSignOutAsync(AuthenticationProperties? properties)
     {
-        sessions.Destroy(Request.Cookies[Sessions.Cookie]);
-        Response.Cookies.Delete(Sessions.Cookie, new CookieOptions { Path = "/" });
+        sessions.Destroy(Context.ReadCookie(Sessions.Cookie));
+        Context.DeleteCookie(Sessions.Cookie);
         return Task.CompletedTask;
     }
 }

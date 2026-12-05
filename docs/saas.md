@@ -137,7 +137,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: `BUYER_LOGIN` が無いと `/me` は 404 で control.db を作らない、リンクは別のブラウザ (`noren_login` が無い・違う) では通らない、GET では使われない、期限・使い回し、コードの 5 回 (同時に 20 本送っても 5 回まで) と 24 時間の 10 回 (送り直しても数える)、アドレスの上限 (1 時間と 24 時間。送り直しても数える。超えたあとも前のコードで入れる)、IP の上限はヘッダがあるときだけ、答えがアドレスの有無と上限で変わらない、他人の注文と 1 年より前の注文が見えない、ASCII でないアドレスを断る、店全体の上限、`noren_buyer` で `/admin` に入れない・`noren_session` で `/me` の注文が見えない
 - e2e: アドレスを入れ、偽の SMTP のメールのコードでログインし、自分の注文だけが一覧に出る。リンクでもログインできる
 
-## PR 7: 買う人の OIDC (`single`。決定)
+## PR 7: 買う人の OIDC (`single`。済み、#168)
 
 `BUYER_OIDC_ISSUER`・`BUYER_OIDC_CLIENT_ID`・`BUYER_OIDC_CLIENT_SECRET` (と、ボタンに出す名前の `BUYER_OIDC_NAME`) がそろい、`BUYER_LOGIN=email` のときだけ開く (メールで確かめる道が要るため。無ければ起動のときに警告して閉じる)。**IdP の `email` もロールも読まない** (§4: `BUYER_OIDC_*` は決してアドレスでつながない)。scope は `openid` だけ。
 
@@ -153,7 +153,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 テスト: 単体 (IdP の `email` が既にある `buyer` と同じでもつながない、ID トークンに `role: admin` があっても `noren_session` はできない、同じ `sub` は同じ `buyer`、別の `issuer` の同じ `sub` は別、つなぐとまとめる、OIDC から 10 分を過ぎた控えではつながない、`linkBuyerId` の違う控えではつながない、まとめた人の古い控えではつながない、版 2 の DB に PR 6 の INSERT で `buyer` を作れて `key` が入る、他人の `buyerKey` の注文は見えない、版 2 で前の `buyer` が残る)。e2e (偽の IdP でログイン → 買うと一覧に出る → コードでアドレスをつなぐとアドレスの注文も出る)。
 
-## PR 8: `saas` の土台 (決定)
+## PR 8: `saas` の土台 (済み、#169)
 
 `NOREN_MODE=saas` で、Host から店を決め、店ごとの DB とフォルダを読む。この PR の `saas` は検証用で、店を作る道はコード (`Shops.Create`) とテストだけ (登録は PR 12)。`single` の動きは変わらない。
 
@@ -170,6 +170,22 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 単体: 同じ slug の商品・注文・設定を持つ 2 つの店が Host ごとに分かれる、Host の判定 (大文字・port 違い・入れ子・末尾の点・base そのもの・予約語・知らない slug は店にならない。古い slug はパスとクエリを保って 301)、slug の規則と、使った slug を別の店に渡さない (名前を替えたあとも)、置き場が `id` で分かれ形の違う `id` は開かない、`ForBackground` は知らない id で例外、`ForBackground` を呼ぶ型の一覧、`saas` の設定の検査 (無い・ほかの値・分けていない設定)、今の単体と e2e (`single`) が通る
 - e2e: `saas` のアプリをもう 1 つ上げ、店 a と b に別の商品を入れる。`a.localhost` には a の商品だけが出て、b の商品のページと画像は a で 404。名前を替えた店の古い slug は新しい slug へ 301 (パスとクエリを保つ)。知らない slug・base・`auth.` は 404 で、`/api/health` は 200。`/admin` と `/me` は 404
+
+## PR 9: `saas` のクッキーと CSRF (決定)
+
+店どうしは same-site なので、`saas` ではクッキーを兄弟の店から守り、他所からの要求を Origin と Fetch Metadata で断る (§2)。`single` で変わるのは、枠の禁止・Square の 1 回きりの値・DataProtection の証明書 (任意)・`/me` の `Referrer-Policy` だけ。
+
+- **クッキー**: 名前と属性はアプリのクッキー (`noren_session`・`noren_buyer`・`noren_login`) もフォームの改ざん防止のクッキーも 1 か所で決める。`saas` (要求に店の `Origin` がある) では名前に `__Host-` を付け、`Secure`・`Path=/`・`Domain` 無し。要求が http でも `Secure` を付ける (本番は前段で https。`*.localhost` のブラウザは http でも受ける)。改ざん防止のクッキーは `__Host-noren_af` (`SameSite=Strict` のまま)。`single` は今の名前と属性のまま。OIDC のハンドラのクッキーは `saas` にまだ無い (OIDC を開ける PR 10 で同じ形にする)
+- **他所からの要求 (`saas`)**: GET と HEAD 以外は、`Origin` があれば店の正式な origin と同じときだけ、無ければ `Sec-Fetch-Site` が `same-origin` のときだけ通し、ほかは 403 (`Origin: null` も。なのでフォームのある画面は `Referrer-Policy: no-referrer` にせず、`/me` は `same-origin` にする)。外す口は 1 か所の一覧で、今は `/api/stripe/webhook` だけ (サーバーからの要求で、中は署名で守る。SES の知らせは PR 16 で足す)。置き場所は `UseShop` のすぐ後 (店の origin が要る。古い slug の 301 はその前で、状態を変えない)
+- **GET で状態を変える口 (`saas`)**: `/staff/square` (と PR 10 の `/login/complete`) へは、メソッドによらず `Sec-Fetch-Dest` が `document` でないと 403 (画像や fetch で踏ませない)。OIDC の戻り (`/login/callback`・`/me/oidc/callback`) は state・nonce・PKCE でも結ばれているので、`Sec-Fetch-Dest` があって `document` でないときだけ 403 (Fetch Metadata を送らない Safari 16.4 より前でもログインできる)。IdP からのログアウトの口 (`/signout-oidc`) は GET で控えを消せるので閉じる。パスは大文字と小文字と末尾の `/` を区別しない (ルーティングと同じ)。上と同じ所で確かめる
+- **枠の禁止 (`single` でも)**: 全部の応答 (入口の 404 と `/api/health` も) に `Content-Security-Policy: frame-ancestors 'none'` と `X-Frame-Options: DENY`。`UseForwardedHeaders` のすぐ後 (`UseShop` の前) で付ける。改ざん防止が付ける `SAMEORIGIN` は止める
+- **`/staff/square` の 1 回きりの値 (`single` でも)**: 当日販売で Square の注文を作るとき 256 ビットの乱数を作り、そのハッシュを注文に書き (店の版 5 `purchase.squareNonce`)、`REQUEST_METADATA` を `<番号>.<値>` にする。戻りは、番号の注文が当日販売の Square で、値のハッシュが合う (時間が一定の比較) ときだけ済ませる。済んだ注文への同じ戻り (再読み込み) は済んだと出すだけで、取り消し・期限切れの注文には出さない。上げる前に作った会計待ちは値が無いので戻りで済まない (会計をやり直す)
+- **DataProtection の証明書**: `DATAPROTECTION_CERT_PATH` (PEM の証明書) と `DATAPROTECTION_KEY_PATH` (PEM の RSA の秘密鍵) で鍵の束を包む (`ProtectKeysWithCertificate`)。片方だけ・読めない・証明書と鍵が合わない・RSA でないときは起動しない。`saas` では無いと起動しない。`single` は任意で、無ければ今のまま。替えるときは古いものを `DATAPROTECTION_OLD_CERTS` (`;` 区切りで、1 つが証明書と秘密鍵を 1 つにした PEM) に入れ、`UnprotectKeysWithAnyCertificate` で読むだけに使う。古いものは、それで包んだ鍵で守ったものが要るあいだ外さない (DataProtection は鍵を包み直さない。今は鍵の寿命の 90 日。長く残す秘密を置く PR では、外す前に包み直す手順を決める)。前から包まずに置いてある鍵もそのまま読める。パスワードつきの PFX は受けない。deploy.md に書く
+
+テスト:
+
+- 単体: 枠の 2 つのヘッダが店の画面・入口の 404・`/api/health` に付く (`single` と `saas`)。`saas` の POST・PUT・DELETE は、同じ origin の `Origin` か、`Origin` が無く `Sec-Fetch-Site: same-origin` なら通り、別の店の origin・`null`・`same-site`・どちらも無いものは 403。`/api/stripe/webhook` はヘッダが無くても通る。`saas` の一覧の口は `Sec-Fetch-Dest` が `image`・大文字のパス・末尾の `/` で 403、`document` で通り、無いときは `/staff/square` だけ 403。`single` は `Origin` の無い POST が今のまま通る。`saas` のクッキーは `__Host-` で http でも `Secure`、`single` は今の名前。Square は値の違う・無い戻りで済まず、合う戻りで済み、2 度目は済んだと出す。DataProtection は証明書で包んだ鍵の束に平文の鍵が無い、古い証明書を `DATAPROTECTION_OLD_CERTS` に入れれば新しい証明書でも前の値を読め、入れなければ読めない、設定の誤り (片方だけ・鍵が合わない・RSA でない・`saas` で無い) で起動しない
+- e2e: `saas` の店で無料の商品を申し込める (改ざん防止の `__Host-` のクッキーが http の `*.localhost` で通る)。`saas` の応答の `Set-Cookie` がみな `__Host-` で `Secure`。別の店の `Origin` の POST は 403。`single` の Square の e2e は `<番号>.<値>` で済む
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -219,8 +235,8 @@ DB が漏れても、生きているログインの控えを使えないよう�
 クッキー・CSRF (店どうしは same-site なので SameSite=Lax が守りにならない。Public Suffix List には申請するが、載るまでも守れる形にする):
 
 - `saas` では全部のクッキーを `__Host-` と `Secure` にする (兄弟のサブドメインからの上書きを断る)。e2e の `*.localhost` でも確かめる
-- `Origin` は今の店の正式な origin と確かめたドメインと比べる。メールのリンクも control の値で組む。`saas` では状態を変える要求で `Origin` が無く `Sec-Fetch-Site` も `same-origin` でないものを断る。外す口は 1 か所の一覧 (Stripe の Webhook・SES の知らせ・OIDC の戻り・`/api/health`)
-- 全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY` (`single` でも)。GET で状態を変える口は一覧のもの (`/staff/square`・`/login/complete`・OIDC の戻り) だけで、`Sec-Fetch-Dest` が `document` でないと断る。`/staff/square` は 1 回きりの値を注文に書いて照らす
+- `Origin` は今の店の正式な origin と確かめたドメインと比べる。メールのリンクも control の値で組む。`saas` では状態を変える要求で `Origin` が無く `Sec-Fetch-Site` も `same-origin` でないものを断る。外す口は 1 か所の一覧 (Stripe の Webhook と、後で SES の知らせ。OIDC の戻りは GET なので下の GET の一覧で守り、`/api/health` は入口が先に答える)
+- 全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY` (`single` でも)。GET で状態を変える口は一覧のもの (`/staff/square`・`/login/complete`・OIDC の戻り) だけで、`Sec-Fetch-Dest` が `document` でないと断る (OIDC の戻りは、あって `document` でないときだけ。「PR 9」)。`/staff/square` は 1 回きりの値を注文に書いて照らす
 
 独自ドメイン: Cloudflare for SaaS。
 

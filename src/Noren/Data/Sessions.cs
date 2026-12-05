@@ -21,20 +21,10 @@ public sealed record Session
 /// </summary>
 public sealed class Sessions(Db db)
 {
-    /// <summary>クッキーの名前。`__Host-` は http のときに付けられないので素の名前</summary>
+    /// <summary>クッキーの名前。saas は `__Host-` を付ける (Endpoints/Guard.cs)。single は http でも付けられるよう素の名前</summary>
     public const string Cookie = "noren_session";
     /// <summary>控えの寿命。7 日。スタッフの端末は共用されがちなので長くしすぎない</summary>
     public static readonly TimeSpan Ttl = TimeSpan.FromDays(7);
-
-    /// <summary>ログインの控えのクッキー。JS から読めず、他所からの POST や埋め込みには付かない (Lax)</summary>
-    public static CookieOptions CookieOptions(HttpRequest request, TimeSpan maxAge) => new()
-    {
-        Path = "/",
-        HttpOnly = true,
-        SameSite = SameSiteMode.Lax,
-        Secure = request.IsHttps,
-        MaxAge = maxAge,
-    };
 
     /// <summary>DB に書くトークンのハッシュ</summary>
     public static string Hash(string token) => Base64UrlEncoder.Encode(SHA256.HashData(Encoding.UTF8.GetBytes(token)));

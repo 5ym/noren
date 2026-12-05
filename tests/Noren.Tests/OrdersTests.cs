@@ -163,6 +163,43 @@ public class OrdersTests
     }
 
     [Test]
+    public async Task Squareの戻りは1回きりの値が合うときだけ済む()
+    {
+        using var f = await Shop();
+        Orders.NewOrder Square(string? nonce) => new()
+        {
+            Channel = Channel.Counter,
+            Method = "square",
+            Status = Status.Pending,
+            Items = Selection.FromProductForm(Form(), f.Products.Get("o-pin")!),
+            SquareNonce = nonce,
+        };
+        var o = f.Orders.Create(Square("right"));
+        // 値は DB にハッシュだけ
+        using (var c = f.Db.Open())
+            await Assert.That(c.ExecuteScalar<string>("SELECT squareNonce FROM purchase WHERE id = @id", new { id = o.Id })).IsNotEqualTo("right");
+        foreach (var metadata in new[] { null, "", o.Code, $"{o.Code}.", $"{o.Code}.wrong", ".right", "bad.right" })
+            await Assert.That(f.Orders.SquareReturn(metadata, "レジ")).IsNull().Because(metadata ?? "null");
+        await Assert.That(f.Orders.ById(o.Id)!.Status).IsEqualTo(Status.Pending);
+
+        var settled = f.Orders.SquareReturn($"{o.Code}.right", "レジ");
+        await Assert.That(settled!.Status).IsEqualTo(Status.Paid);
+        await Assert.That(settled.HandedBy).IsEqualTo("レジ");
+        // 再読み込みは済んだと出すだけ
+        await Assert.That(f.Orders.SquareReturn($"{o.Code}.right", "別の人")!.HandedBy).IsEqualTo("レジ");
+
+        // 取り消し・期限切れになった注文は、値が合っても済まず、渡してよいとも出さない
+        var expired = f.Orders.Create(Square("late"));
+        f.Orders.MarkUnpaid(expired.Id, Status.Expired);
+        await Assert.That(f.Orders.SquareReturn($"{expired.Code}.late", "レジ")).IsNull();
+        await Assert.That(f.Orders.ById(expired.Id)!.Status).IsEqualTo(Status.Expired);
+
+        // 値の無い (上げる前の) 会計待ちは戻りで済まない
+        var old = f.Orders.Create(Square(null));
+        await Assert.That(f.Orders.SquareReturn($"{old.Code}.x", "レジ")).IsNull();
+    }
+
+    [Test]
     public async Task 決済の結果は支払い済みを入金待ちに戻さない()
     {
         using var f = await Shop();

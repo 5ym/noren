@@ -82,6 +82,14 @@ Square の開発者ダッシュボードでアプリを作り、アプリケー�
 
 鍵は `DB_PATH` と同じフォルダの `keys/` に置く(入れ替えても開いていた画面のフォームが通る)。どれもバックアップする。
 
+鍵の束は証明書で包める(`saas` では必ず)。`DATAPROTECTION_CERT_PATH` に PEM の証明書、`DATAPROTECTION_KEY_PATH` に PEM の RSA の秘密鍵を入れる
+(Kubernetes なら `kubernetes.io/tls` の Secret をファイルでつなぐ。自己署名でよい。パスワードつきの PFX は受けない)。
+証明書と秘密鍵は鍵の束とは別にバックアップする(無くすと鍵の束を読めず、開いていた画面のフォームとログインの途中が通らなくなる)。
+替えるときは、古い証明書と秘密鍵を 1 つにした PEM(`cat tls.crt tls.key`)を `DATAPROTECTION_OLD_CERTS` に入れる(`;` 区切りで いくつでも。読むだけに使う)。
+古い鍵が期限 (90 日) を過ぎてから外す。前から包まずに置いてある鍵もそのまま読める。
+
+`saas` では、前段で Cloudflare などがフレームや Origin を書き換えないこと(他所からの `POST` は `Origin` と `Sec-Fetch-Site` で断る)。
+
 SQLite は WAL で動いている。動かしたまま写すなら、ボリュームを別のコンテナにつないで `sqlite3 noren.db ".backup out.db"`
 (アプリのイメージには sqlite3 が無い)。VolSync などのスナップショットで写すのでもよい。
 

@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 using Noren.Domain;
 
@@ -30,6 +32,8 @@ public sealed class Orders(Db db)
         public string? HandedBy { get; init; }
         /// <summary>注文のときにログインしていた買う人 (control の buyer.key。docs/saas.md の「PR 7」)</summary>
         public string? BuyerKey { get; init; }
+        /// <summary>Square の戻りを照らす 1 回きりの値 (当日販売の Square だけ)。DB にはハッシュだけを書く</summary>
+        public string? SquareNonce { get; init; }
     }
 
     static List<Order> WithItems(SqliteConnection c, IEnumerable<Order> orders)
@@ -96,8 +100,8 @@ public sealed class Orders(Db db)
         {
             var newId = c.ExecuteScalar<long>(
                 """
-                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy, buyerKey)
-                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @BuyerKey)
+                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy, buyerKey, squareNonce)
+                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @BuyerKey, @squareNonce)
                 RETURNING id
                 """,
                 new
@@ -115,6 +119,7 @@ public sealed class Orders(Db db)
                     handedAt = input.HandedBy is null ? (long?)null : now,
                     input.HandedBy,
                     input.BuyerKey,
+                    squareNonce = input.SquareNonce is { } n ? Sessions.Hash(n) : null,
                 }, tx);
             foreach (var i in input.Items)
             {
@@ -201,6 +206,30 @@ public sealed class Orders(Db db)
     /// <summary>渡したのを取り消す (読み違えたとき)。受けた代金はそのまま</summary>
     public bool Unhand(long id) =>
         Run("UPDATE purchase SET handedAt = NULL, handedBy = NULL WHERE id = @id AND handedAt IS NOT NULL", new { id }) > 0;
+
+    /// <summary>
+    /// Square POS の戻り (/staff/square)。REQUEST_METADATA は「番号.値」。番号の注文が当日販売の Square で、値のハッシュが合うときだけ、
+    /// 会計待ちなら済ませてその注文を返す (済んでいればそのまま返す)。合わなければ null (docs/saas.md の「PR 9」)
+    /// </summary>
+    public Order? SquareReturn(string? metadata, string by)
+    {
+        var dot = metadata?.IndexOf('.', StringComparison.Ordinal) ?? -1;
+        if (dot < 0) return null;
+        var code = metadata![..dot];
+        var nonce = metadata[(dot + 1)..];
+        if (!OrderCode.IsCode(code) || nonce.Length == 0) return null;
+        var order = ByCode(code);
+        if (order is null || order.Channel != Channel.Counter || order.Method != "square") return null;
+        using (var c = db.Open())
+        {
+            var hash = c.ExecuteScalar<string?>("SELECT squareNonce FROM purchase WHERE id = @id", new { id = order.Id });
+            if (hash is null || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(hash), Encoding.ASCII.GetBytes(Sessions.Hash(nonce)))) return null;
+        }
+        SettleSquare(order.Id, by);
+        // 済んだ注文への同じ戻り (再読み込み) だけ済んだと返す。取り消し・期限切れの注文は渡さない
+        var after = ById(order.Id);
+        return after?.Status == Status.Paid ? after : null;
+    }
 
     /// <summary>Square で会計が済んだ (当日販売)。会計待ちのものだけ</summary>
     public bool SettleSquare(long id, string by)
