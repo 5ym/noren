@@ -221,6 +221,9 @@ public class SaasTests
         await Assert.That(config.Scheme).IsEqualTo("https");
         await Assert.That(config.MailFromDomain).IsEqualTo("mail.test");
         await Assert.That(config.ServiceName).IsEqualTo("Noren");
+        // 偽の Stripe の向き先は localhost だけ
+        await Assert.That(() => SaasConfig.From(WithMail(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", "shop.test"), ("STRIPE_API_URL", "http://fake"))))).Throws<InvalidOperationException>().WithMessageContaining("STRIPE_API_URL");
+        await Assert.That(SaasConfig.From(WithMail(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", "localhost:5000"), ("STRIPE_API_URL", "http://fake"))))).IsNotNull();
     }
 
     /// <summary>saas の起動に要るメールの設定 (docs/saas.md の「PR 16」)。テストの環境の既定</summary>
