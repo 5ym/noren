@@ -170,16 +170,23 @@ public static partial class Side
                 }
             case "/idp/authorize":
                 {
-                    // 画面は出さない。すぐ code を持って戻す
-                    var code = Guid.NewGuid().ToString();
-                    Codes[code] = (q["nonce"].ToString(), NextRole, q["code_challenge"].ToString());
                     // 戻す先はアプリの戻り口だけ。違う redirect_uri は本物の IdP と同じく断る (送られてきた値へは飛ばさない)
                     if (q["redirect_uri"] != Callback)
                     {
                         await Json(http, new { error = "invalid_request", error_description = "bad redirect_uri" }, 400);
                         return;
                     }
-                    http.Response.Redirect($"{Callback}?code={Uri.EscapeDataString(code)}&state={Uri.EscapeDataString(q["state"].ToString())}");
+                    // state はアプリ (OpenIdConnect ハンドラ) の base64url だけを通す。戻り先に載せるのは固定の戻り口・自分で作った code・確かめた state だけ
+                    var state = StateValue().Match(q["state"].ToString());
+                    if (!state.Success)
+                    {
+                        await Json(http, new { error = "invalid_request", error_description = "bad state" }, 400);
+                        return;
+                    }
+                    // 画面は出さない。すぐ code を持って戻す
+                    var code = Guid.NewGuid().ToString("N");
+                    Codes[code] = (q["nonce"].ToString(), NextRole, q["code_challenge"].ToString());
+                    http.Response.Redirect($"{Callback}?code={code}&state={state.Value}");
                     return;
                 }
             case "/idp/token" when HttpMethods.IsPost(req.Method):
@@ -287,6 +294,9 @@ public static partial class Side
         Sessions[id] = session;
         await Text(http, session.ToJsonString(), type: "application/json");
     }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,4096}\z")]
+    private static partial Regex StateValue();
 
     [GeneratedRegex(@"^/v1/checkout/sessions/([^/]+)$")]
     private static partial Regex SessionPath();
