@@ -43,6 +43,12 @@ var buyerLogin = saas is null ? BuyerLoginConfig.FromEnvironment() : new BuyerLo
 if (saas is null) builder.Services.AddBuyerLogin(buyerLogin);
 else builder.Services.AddSaasBuyerLogin(saas, TurnstileConfig.From(Env.Get, saas), Env.Get("CLIENT_IP_HEADER"), idps);
 builder.Services.AddBuyerOidc(BuyerOidcConfig.FromEnvironment(buyerLogin));
+// 手数料の適格請求書 (saas で Stripe のキーと STRIPE_INVOICE_TAX_ID・STRIPE_INVOICE_TAX_RATE があるとき。docs/saas.md の「PR 15b」)
+if (saas?.FeeInvoice is { } feeInvoice && StripeApi.Configured)
+{
+    builder.Services.AddSingleton(sp => new FeeInvoices((Shops)sp.GetRequiredService<IShopResolver>(), sp.GetRequiredService<StripePlatform>(), feeInvoice, sp.GetRequiredService<ILogger<FeeInvoices>>()));
+    builder.Services.AddHostedService<FeeInvoiceJob>();
+}
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
 builder.Host.UseDefaultServiceProvider(o =>
 {
@@ -87,6 +93,8 @@ if (saas is not null)
         app.Logger.LogWarning("STRIPE_SECRET_KEY が空です。店のオンライン決済は動きません");
     else if (Env.Get("STRIPE_WEBHOOK_SECRET") is null)
         app.Logger.LogWarning("STRIPE_WEBHOOK_SECRET が空です。api. の Webhook は決済を受けられません");
+    if (StripeApi.Configured && saas.FeeInvoice is null)
+        app.Logger.LogWarning("STRIPE_INVOICE_TAX_ID / STRIPE_INVOICE_TAX_RATE が空です。手数料の適格請求書は出しません");
     if (!app.Services.GetRequiredService<IMembership>().Enabled)
         app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
     if (saas.PlatformAdmins.Count == 0)

@@ -161,6 +161,9 @@ public static class AppHost
             ["STRIPE_WEBHOOK_SECRET"] = Helpers.WebhookSecret,
             ["STRIPE_API_URL"] = Side.Url,
             ["PLATFORM_FEE_PERCENT"] = "10",
+            // 手数料の適格請求書 (docs/saas.md の「PR 15b」)。e2e では仕事 (起動の 1 分後) を待たず、管理画面の一覧だけを見る
+            ["STRIPE_INVOICE_TAX_ID"] = "txi_e2e",
+            ["STRIPE_INVOICE_TAX_RATE"] = "txr_e2e",
             // メールは偽の SMTP へ (本物の SES の代わり。docs/saas.md の「PR 16」)
             ["MAIL_FROM_DOMAIN"] = SaasMailDomain,
             ["SERVICE_NAME"] = "Noren E2E",

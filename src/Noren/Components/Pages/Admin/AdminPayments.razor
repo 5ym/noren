@@ -77,6 +77,38 @@
     }
 </section>
 
+@if (invoices is not null)
+{
+    <section class="stack">
+        <h2>手数料の請求書</h2>
+        <p class="small muted">プラットフォームの手数料の適格請求書と、返した手数料の返還の請求書です。手数料は決済のときにお支払い済みです。PDF を保存してください。</p>
+        @if (statements is null)
+        {
+            <Notice Tone="err">Stripe から請求書を取れませんでした</Notice>
+        }
+        else if (statements.Count == 0)
+        {
+            <p class="muted">まだありません。</p>
+        }
+        else
+        {
+            <ul class="stack">
+                @foreach (var s in statements)
+                {
+                    <li class="cluster">
+                        <span>@s.Kind @s.Label</span>
+                        <strong class="nums">@(s.Kind == "返還" ? "−" : "")@Catalog.Yen(s.Amount)</strong>
+                        @if (s.Pdf is { } pdf && pdf.StartsWith("https://", StringComparison.Ordinal))
+                        {
+                            <a href="@pdf" target="_blank" rel="noopener noreferrer">PDF</a>
+                        }
+                    </li>
+                }
+            </ul>
+        }
+    </section>
+}
+
 @code {
     [CascadingParameter] HttpContext Http { get; set; } = default!;
 
@@ -86,6 +118,9 @@
     bool? accepts;
     // 状態を Stripe に聞いたか (画面を開いたときだけ。POST では聞かない)
     bool asked;
+    FeeInvoices? invoices;
+    // 取れなければ null (「取れませんでした」)
+    List<FeeInvoices.Statement>? statements;
 
     // 店が自分の Stripe にログインして開く。テストのキーならテストの側 (PR 13 の注文のリンクと同じ)
     static string Dashboard => $"https://dashboard.stripe.com/{(Env.Get("STRIPE_SECRET_KEY")?.Contains("_test_", StringComparison.Ordinal) == true ? "test/" : "")}dashboard";
@@ -117,6 +152,19 @@
         {
             accepts = await connect.AcceptsPayments(account);
             asked = true;
+        }
+        // 手数料の請求書 (docs/saas.md の「PR 15b」)。開いたときだけ Stripe から読む
+        invoices = HttpMethods.IsGet(Http.Request.Method) ? Http.RequestServices.GetService<FeeInvoices>() : null;
+        if (invoices is not null)
+        {
+            try
+            {
+                statements = await invoices.Statements(shopId);
+            }
+            catch (Exception e) when (e is StripeException or HttpRequestException or TaskCanceledException)
+            {
+                Http.RequestServices.GetRequiredService<ILogger<FeeInvoices>>().LogWarning(e, "手数料の請求書を Stripe から取れませんでした");
+            }
         }
     }
 

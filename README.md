@@ -125,6 +125,7 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | 同じく Microsoft (Entra ID の `common`) のログイン。Google とどちらも無ければ管理画面とスタッフ画面は閉じる。[docs/deploy.md](docs/deploy.md) |
 | `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | `saas` の買う人のログイン (`auth.<SAAS_BASE_DOMAIN>` でメールのコードかリンク) の前の Cloudflare Turnstile。無ければ `/me` は閉じる。[docs/deploy.md](docs/deploy.md) |
 | `PLATFORM_FEE_PERCENT` | `saas` でプラットフォームが取る手数料の百分率 (0 以上 100 未満、小数 2 桁まで)。`saas` で `STRIPE_SECRET_KEY` を入れるときは必須。`saas` の `STRIPE_SECRET_KEY` はプラットフォームのキーで、Webhook は `api.<SAAS_BASE_DOMAIN>/stripe/webhook` (thin)。[docs/deploy.md](docs/deploy.md) |
+| `STRIPE_INVOICE_TAX_ID` / `STRIPE_INVOICE_TAX_RATE` | `saas` の手数料の適格請求書の登録番号の税 ID (`txi_…`) と、消費税 10% の税込みの税率 (`txr_…`)。2 つとも入れると、連結アカウントごとに月 1 枚の請求書を出す。[docs/deploy.md](docs/deploy.md) |
 | `MAIL_FROM_DOMAIN` / `SERVICE_NAME` | `saas` のメールの送信ドメインと、表示名に出すサービスの名前 (必須)。店のメールは「店の名前 (via `SERVICE_NAME`) <noreply@`MAIL_FROM_DOMAIN`>」、ログインのメールは `noreply@login.<MAIL_FROM_DOMAIN>`。`saas` の `SMTP_HOST`・`SMTP_USER`・`SMTP_PASSWORD` は Amazon SES の SMTP で必須 (port は 587 か 465)。[docs/deploy.md](docs/deploy.md) |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                |
 | `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く)                                                               |

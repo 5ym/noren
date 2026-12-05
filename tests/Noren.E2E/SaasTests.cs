@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Playwright;
@@ -423,6 +424,47 @@ public class SaasTests : E2ETest
         Side.PutObject($"/v1/application_fees/{fee}", new System.Text.Json.Nodes.JsonObject { ["id"] = fee, ["object"] = "application_fee", ["account"] = "acct_e2e_a", ["amount"] = 50, ["amount_refunded"] = 0, ["refunded"] = false });
         await Assert.That(await Helpers.ThinWebhook("v1.charge.refunded", "acct_e2e_a", charge)).IsEqualTo((HttpStatusCode.OK, "refunded"));
         await Assert.That(Side.GetObject($"/v1/application_fees/{fee}")["refunded"]!.GetValue<bool>()).IsTrue();
+    }
+
+    [Test]
+    [DisplayName("saas: 店の決済の画面に、手数料の請求書と返還の請求書の PDF のリンクが出る")]
+    public async Task FeeInvoices()
+    {
+        var shop = AppHost.SaasShop("a");
+        Side.PutInvoice("acct_e2e_a", new JsonObject
+        {
+            ["id"] = "in_e2e_1",
+            ["object"] = "invoice",
+            ["status"] = "paid",
+            ["total"] = 1234,
+            ["created"] = 1_764_633_600,
+            ["metadata"] = new JsonObject { ["noren_fee_month"] = "2026-11" },
+            ["invoice_pdf"] = "https://pay.stripe.test/in_e2e_1.pdf",
+        });
+        Side.PutInvoice("acct_e2e_a", new JsonObject { ["id"] = "in_e2e_draft", ["object"] = "invoice", ["status"] = "draft", ["total"] = 9999, ["created"] = 1_764_633_601 });
+        Side.PutCreditNote("acct_e2e_a", new JsonObject
+        {
+            ["id"] = "cn_e2e_1",
+            ["object"] = "credit_note",
+            ["status"] = "issued",
+            ["total"] = 234,
+            ["created"] = 1_764_633_602,
+            ["metadata"] = new JsonObject { ["noren_refund_month"] = "2026-12" },
+            ["pdf"] = "https://pay.stripe.test/cn_e2e_1.pdf",
+        });
+
+        Side.NextRole = "admin";
+        await Page.GotoAsync(shop + "/admin");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(shop + "/admin");
+        await Page.GotoAsync(shop + "/admin/payments");
+        var section = Page.Locator("section", new() { Has = Page.GetByRole(AriaRole.Heading, new() { Name = "手数料の請求書" }) });
+        await Expect(section.GetByText("請求書 2026-11")).ToBeVisibleAsync();
+        await Expect(section.GetByText("返還 2026-12")).ToBeVisibleAsync();
+        await Expect(section.GetByRole(AriaRole.Link, new() { Name = "PDF" })).ToHaveCountAsync(2);
+        await Expect(section.GetByRole(AriaRole.Link, new() { Name = "PDF" }).First).ToHaveAttributeAsync("href", "https://pay.stripe.test/cn_e2e_1.pdf");
+        // 下書きは出さない
+        await Expect(section.GetByText("9,999")).ToHaveCountAsync(0);
     }
 
     [Test]

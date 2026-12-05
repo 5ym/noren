@@ -87,6 +87,14 @@ public static partial class Side
     /// <summary>偽 Stripe の Charge (GET /v1/charges/{id} で返す)。キーはパス</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Objects = new();
 
+    /// <summary>偽 Stripe の手数料の請求書と credit note (customer_account ごと。docs/saas.md の「PR 15b」)。e2e が種を入れ、管理画面の一覧が読む</summary>
+    static readonly ConcurrentDictionary<string, JsonArray> InvoicesOf = new();
+    static readonly ConcurrentDictionary<string, JsonArray> CreditNotesOf = new();
+
+    public static void PutInvoice(string account, JsonObject invoice) => InvoicesOf.AddOrUpdate(account, _ => [invoice.DeepClone()], (_, a) => { lock (a) a.Add(invoice.DeepClone()); return a; });
+
+    public static void PutCreditNote(string account, JsonObject note) => CreditNotesOf.AddOrUpdate(account, _ => [note.DeepClone()], (_, a) => { lock (a) a.Add(note.DeepClone()); return a; });
+
     static readonly Lock Gate = new();
     static readonly List<Mail> MailBox = [];
     static readonly List<string> PostBox = [];
@@ -334,6 +342,23 @@ public static partial class Side
                     var account = body["account"]!.GetValue<string>();
                     var back = body["use_case"]!["account_onboarding"]!["return_url"]!.GetValue<string>();
                     await Json(http, new { @object = "v2.core.account_link", account, url = $"{Url}/stripe/onboard/{account}?return={Uri.EscapeDataString(back)}" });
+                    return;
+                }
+            // 手数料の請求書と credit note の一覧 (店の「決済」の画面。docs/saas.md の「PR 15b」)
+            case "/v1/invoices" or "/v1/credit_notes" when HttpMethods.IsGet(req.Method):
+                {
+                    var store = p == "/v1/invoices" ? InvoicesOf : CreditNotesOf;
+                    var status = req.Query["status"].ToString();
+                    var data = new JsonArray();
+                    if (store.TryGetValue(req.Query["customer_account"].ToString(), out var list))
+                    {
+                        lock (list)
+                        {
+                            foreach (var item in list)
+                                if (status.Length == 0 || item?["status"]?.GetValue<string>() == status) data.Add(item!.DeepClone());
+                        }
+                    }
+                    await Text(http, new JsonObject { ["object"] = "list", ["has_more"] = false, ["data"] = data }.ToJsonString(), type: "application/json");
                     return;
                 }
             // charge の返金の一覧 (手数料を返す前に、決まっていない返金が無いかを見る。docs/saas.md の「PR 15」)。偽物ではいつも決まっている

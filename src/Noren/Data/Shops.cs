@@ -58,6 +58,27 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// </summary>
     public long? FeeBp { get; init; }
 
+    /// <summary>
+    /// 手数料の請求書の登録番号の税 ID (STRIPE_INVOICE_TAX_ID、txi_…) と税率 (STRIPE_INVOICE_TAX_RATE、txr_…。docs/saas.md の「PR 15b」)。
+    /// 2 つとも無ければ null で、請求書を出さない
+    /// </summary>
+    public (string TaxId, string TaxRate)? FeeInvoice { get; init; }
+
+    [GeneratedRegex(@"^txi_[A-Za-z0-9]{1,64}\z")]
+    private static partial Regex TaxIdShape();
+
+    [GeneratedRegex(@"^txr_[A-Za-z0-9]{1,64}\z")]
+    private static partial Regex TaxRateShape();
+
+    /// <summary>STRIPE_INVOICE_TAX_ID と STRIPE_INVOICE_TAX_RATE を読む。片方だけ・形が違えば起動しない</summary>
+    public static (string, string)? ParseFeeInvoice(string? taxId, string? taxRate)
+    {
+        if (taxId is null && taxRate is null) return null;
+        if (taxId is null || !TaxIdShape().IsMatch(taxId) || taxRate is null || !TaxRateShape().IsMatch(taxRate))
+            throw new InvalidOperationException("STRIPE_INVOICE_TAX_ID (登録番号の税 ID、txi_…) と STRIPE_INVOICE_TAX_RATE (消費税の税率、txr_…) は 2 つとも入れます");
+        return (taxId, taxRate);
+    }
+
     [GeneratedRegex(@"^(?:0|[1-9][0-9]?)(?:\.([0-9]{1,2}))?\z")]
     private static partial Regex PercentShape();
 
@@ -98,6 +119,7 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
         {
             PlatformAdmins = Platform.ParseAdmins(env("PLATFORM_ADMINS")),
             FeeBp = fee,
+            FeeInvoice = ParseFeeInvoice(env("STRIPE_INVOICE_TAX_ID"), env("STRIPE_INVOICE_TAX_RATE")),
         };
         return config with { MailFromDomain = MailDomain(env, config), ServiceName = Service(env("SERVICE_NAME")) };
     }
@@ -239,6 +261,41 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         return c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", new { accountId });
     }
 
+    /// <summary>店の全部の連結アカウント (替えた前のものも。古い順)。手数料の請求書を店に見せる (docs/saas.md の「PR 15b」)</summary>
+    public List<string> StripeAccountsOf(string shopId)
+    {
+        using var c = control.Open();
+        return c.Query<TextRow>("SELECT id AS Value FROM stripe_account WHERE shopId = @shopId ORDER BY rowid", new { shopId }).Select(r => r.Value).ToList();
+    }
+
+    /// <summary>noren が作った全部の連結アカウント (手数料の請求書を出す相手)</summary>
+    public HashSet<string> AllStripeAccounts()
+    {
+        using var c = control.Open();
+        return c.Query<TextRow>("SELECT id AS Value FROM stripe_account").Select(r => r.Value).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>一番古い連結アカウントを入れた時刻 (ミリ秒)。無ければ null。手数料の請求書はこの月から扱う</summary>
+    public long? FirstStripeAccountAt()
+    {
+        using var c = control.Open();
+        return c.ExecuteScalar<long?>("SELECT min(createdAt) FROM stripe_account");
+    }
+
+    /// <summary>手数料の請求書を出し終えた月 (yyyy-MM)</summary>
+    public HashSet<string> FeeMonthsDone()
+    {
+        using var c = control.Open();
+        return c.Query<TextRow>("SELECT month AS Value FROM fee_invoice_month").Select(r => r.Value).ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>月を済みにする (二度目は何もしない)</summary>
+    public void MarkFeeMonthDone(string month)
+    {
+        using var c = control.Open();
+        c.Execute("INSERT OR IGNORE INTO fee_invoice_month (month, doneAt) VALUES (@month, @now)", new { month, now = Clock.Now() });
+    }
+
     public ShopLookup Find(HttpRequest request) =>
         Find(request.Host.Value ?? "", request.Path.ToUriComponent() + request.QueryString.ToUriComponent());
 
@@ -290,3 +347,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
 
 /// <summary>店を作る・引くときの失敗</summary>
 public sealed class ShopException(string message) : Exception(message);
+
+/// <summary>文字列 1 列の行</summary>
+sealed class TextRow
+{
+    public string Value { get; set; } = "";
+}
