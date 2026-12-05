@@ -6,7 +6,7 @@ using Noren.Data;
 namespace Noren.Services;
 
 /// <summary>
-/// プラットフォームの側の Stripe の呼び出し (saas。docs/saas.md の「PR 14」「PR 15」)。連結アカウントを作る・Account Link を作る・アカウントの状態を読む・手数料を返すだけ。
+/// プラットフォームの側の Stripe の呼び出し (saas。docs/saas.md の「PR 14」「PR 15」「PR 15b」)。連結アカウントを作る・Account Link を作る・アカウントの状態を読む・手数料を返す・手数料の請求書を出す。
 /// v2 の API (/v2/core/*) は本文が JSON。手数料 (/v1/application_fees) は v1 の form。Stripe-Version は Stripe.net の版。Stripe-Account は付けない
 /// (店の決済の呼び出しは <see cref="StripeApi.For"/> の側。この型からは決済を作らない・読まない)
 /// </summary>
@@ -96,6 +96,55 @@ public sealed class StripePlatform(IHttpClientFactory http)
         };
         req.Headers.Add("Idempotency-Key", $"noren-fee-refund-{feeId}");
         using var res = await client.SendAsync(req, ct);
+        await Read(res, ct);
+    }
+
+    /// <summary>v1 の GET (手数料の請求書。docs/saas.md の「PR 15b」)。path はクエリ込み</summary>
+    public async Task<JsonObject> Get(string path, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync(path, ct);
+        return await Read(res, ct);
+    }
+
+    /// <summary>v1 の一覧を全部のページ読む (starting_after で続ける)。query は ? の後ろ (無ければ空)</summary>
+    public async Task<List<JsonObject>> ListAll(string path, string query = "", CancellationToken ct = default)
+    {
+        var all = new List<JsonObject>();
+        string? after = null;
+        while (true)
+        {
+            var q = $"limit=100{(query.Length > 0 ? "&" + query : "")}{(after is null ? "" : "&starting_after=" + Uri.EscapeDataString(after))}";
+            var page = await Get($"{path}?{q}", ct);
+            var data = page["data"] as JsonArray ?? throw new StripeException("Stripe: 一覧に data がありません", 200);
+            foreach (var item in data)
+                if (item is JsonObject o) all.Add(o);
+            if (page["has_more"]?.GetValue<bool>() != true || data.Count == 0) return all;
+            after = (data[^1] as JsonObject).Str("id") ?? throw new StripeException("Stripe: 一覧の id がありません", 200);
+        }
+    }
+
+    /// <summary>v1 の POST (form)。鍵があれば付ける</summary>
+    public async Task<JsonObject> Post(string path, IEnumerable<KeyValuePair<string, string>> form, string? idempotencyKey = null, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var req = new HttpRequestMessage(HttpMethod.Post, path) { Content = new FormUrlEncodedContent(form) };
+        if (idempotencyKey is not null) req.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var res = await client.SendAsync(req, ct);
+        return await Read(res, ct);
+    }
+
+    /// <summary>
+    /// 連結アカウントに customer の構成を足す (請求書の宛先にするため。docs/saas.md の「PR 15b」)。
+    /// 毎回同じ本文なので、二度呼んでも変わらない
+    /// </summary>
+    public async Task AddCustomerConfiguration(string accountId, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.PostAsync($"v2/core/accounts/{Uri.EscapeDataString(accountId)}", JsonContent.Create(new JsonObject
+        {
+            ["configuration"] = new JsonObject { ["customer"] = new JsonObject() },
+        }), ct);
         await Read(res, ct);
     }
 

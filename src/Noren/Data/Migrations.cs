@@ -204,6 +204,16 @@ public static class Migrations
             );
             CREATE INDEX stripe_account_shop ON stripe_account(shopId, createdAt);
             """),
+        // 版 8: 手数料の請求書を出し終えた (アカウント, 月) (docs/saas.md の「PR 15b」)。請求書と credit note は Stripe だけが持ち、ここは済んだ印だけ
+        new("""
+            CREATE TABLE fee_invoice (
+              account TEXT NOT NULL,
+              month TEXT NOT NULL,
+              live INTEGER NOT NULL,
+              doneAt INTEGER NOT NULL,
+              PRIMARY KEY (account, month, live)
+            );
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>
