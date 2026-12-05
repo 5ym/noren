@@ -18,7 +18,7 @@ public abstract class E2ETest
     /// <summary>ブラウザとは Cookie を共有しない API の口 (Webhook を叩くなど)</summary>
     protected IAPIRequestContext Request { get; private set; } = null!;
 
-    IBrowserContext context = null!;
+    IBrowserContext? context;
 
     /// <summary>明るい・暗いのどちらで開くか (a11y で両方を見る)</summary>
     protected virtual ColorScheme Scheme => ColorScheme.Light;
@@ -55,8 +55,9 @@ public abstract class E2ETest
             var name = string.Concat(test.Metadata.TestName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
             await Page.ScreenshotAsync(new() { Path = Path.Combine(dir, $"{name}.png"), FullPage = true });
         }
-        await context.CloseAsync();
-        await Request.DisposeAsync();
+        // Open が途中で落ちたときも、元の失敗を隠さないように null を許す
+        if (context is not null) await context.CloseAsync();
+        if (Request is not null) await Request.DisposeAsync();
     }
 }
 

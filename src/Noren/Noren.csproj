@@ -33,7 +33,8 @@
     <ReadLinesFromFile File="$(_ZxingStamp)" Condition="Exists('$(_ZxingStamp)')">
       <Output TaskParameter="Lines" PropertyName="_ZxingVerified" />
     </ReadLinesFromFile>
-    <CallTarget Targets="_DownloadZxingWasm" Condition="'$(_ZxingVerified)' != '$(ZxingWasmIntegrity)'" />
+    <!-- 印があっても、取り出したファイルが消えていれば取り直す -->
+    <CallTarget Targets="_DownloadZxingWasm" Condition="'$(_ZxingVerified)' != '$(ZxingWasmIntegrity)' Or !Exists('$(_ZxingDir)package/dist/iife/reader/index.js') Or !Exists('$(_ZxingDir)package/dist/reader/zxing_reader.wasm')" />
     <ItemGroup>
       <None Include="$(_ZxingDir)package/dist/iife/reader/index.js" Link="zxing/iife/reader/index.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
       <None Include="$(_ZxingDir)package/dist/reader/zxing_reader.wasm" Link="zxing/reader/zxing_reader.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
