@@ -150,6 +150,8 @@ public static class AppHost
             ["MICROSOFT_CLIENT_ID"] = Side.ClientId,
             ["MICROSOFT_CLIENT_SECRET"] = Side.ClientSecret,
             ["MICROSOFT_ISSUER"] = Side.MsAuthority,
+            // プラットフォームの管理者は偽の Google の e2e-admin (docs/saas.md の「PR 12b」)
+            ["PLATFORM_ADMINS"] = "google:e2e-admin",
             // 買う人のログインの Turnstile も偽の siteverify に向ける (docs/saas.md の「PR 11a」)
             ["TURNSTILE_SITE_KEY"] = "e2e-site-key",
             ["TURNSTILE_SECRET_KEY"] = Side.TurnstileSecret,

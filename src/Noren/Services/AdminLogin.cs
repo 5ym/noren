@@ -311,8 +311,7 @@ public static partial class AdminLogin
                 // プラットフォームの管理者のログイン (docs/saas.md の「PR 12b」)。店を見ない
                 if (q["platform"] == "1")
                 {
-                    if (Provider(membership, q["provider"].FirstOrDefault()) is not { } p || !BindShape().IsMatch(bind)
-                        || !((Shops)http.RequestServices.GetRequiredService<IShopResolver>()).Platform.Enabled)
+                    if (Provider(membership, q["provider"].FirstOrDefault()) is not { } p || !BindShape().IsMatch(bind))
                     {
                         await Text(http, 400, "ログインを始められません。管理の画面からやり直してください");
                         return;

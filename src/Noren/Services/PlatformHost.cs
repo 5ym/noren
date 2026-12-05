@@ -54,7 +54,7 @@ public static class PlatformHost
         var shops = (Shops)sp.GetRequiredService<IShopResolver>();
         var platform = shops.Platform;
         var membership = sp.GetRequiredService<IMembership>();
-        if (!platform.Enabled || !membership.Enabled)
+        if (!membership.Enabled)
         {
             await Text(http, 404, "Not Found");
             return;
@@ -101,9 +101,13 @@ public static class PlatformHost
                 }
                 var bind = http.ReadCookie(AdminLogin.HandoffCookie);
                 http.DeleteCookie(AdminLogin.HandoffCookie);
-                if (platform.SignIn(req.Query["t"].FirstOrDefault(), bind) is not { } session)
+                var signedIn = platform.SignIn(req.Query["t"].FirstOrDefault(), bind);
+                if (signedIn.Token is not { } session)
                 {
-                    await Text(http, 403, "ログインできません (プラットフォームの管理者でないか、ログインをやり直してください)");
+                    // 券と bind が通った本人にだけ、PLATFORM_ADMINS に入れる値を見せる (最初の管理者が自分の値を知る道)
+                    await Text(http, 403, signedIn.Key is { } key
+                        ? $"プラットフォームの管理者ではありません。この人を管理者にするには、PLATFORM_ADMINS に {key} を入れて起動し直してください"
+                        : "ログインをやり直してください");
                     return;
                 }
                 platform.Destroy(token);

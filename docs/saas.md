@@ -329,18 +329,18 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 プラットフォームの管理者が `app.<SAAS_BASE_DOMAIN>` の 1 つの画面で新しい店を作り、その最初の owner を招く (登録は招待だけ)。owner の戻し方は作らない (下の「owner を失ったら」)。`single` は変わらない。control の版は 6 のまま (表も列も足さない)。
 
-- **設定**: `PLATFORM_ADMINS` (`saas` だけ)。`,` 区切りの `<provider>:<subject>` (`admin_user` の鍵と同じ。Google は `google:<sub>`、Microsoft は `microsoft:<tid>:<oid>`)。画面から足す道は作らない。形が違う (provider が `google`・`microsoft` でない・subject が空) と起動しない。空なら `app.` は 404
+- **設定**: `PLATFORM_ADMINS` (`saas` だけ)。`,` 区切りの `<provider>:<subject>` (`admin_user` の鍵と同じ。Google は `google:<sub>`、Microsoft は `microsoft:<tid>:<oid>`)。画面から足す道は作らない。形が違う (provider が `google`・`microsoft` でない・subject が空) と起動しない。空なら誰も入れない (`app.` は開くが、ログインはみな 403)。`app.` の 403 は、その人の `<provider>:<subject>` を「これを `PLATFORM_ADMINS` に入れると入れます」と出す (最初の管理者が自分の値を知る道。券と bind が通った本人にだけ出す)
 - **`app.` の枝**: `auth.` と同じく店の入口 (`UseShop`) より前の別の枝で、店のデータも店のクッキーも読まない。口は `GET /`・`POST /login/start`・`GET /login/complete`・`POST /logout`・`POST /shop` で、ほかは 404。POST は `Origin` が `app.` の origin のとき (無ければ `Sec-Fetch-Site: same-origin`) だけ通す (PR 9 と同じ確かめ方)。`/login/complete` は PR 9 の OIDC の戻りと同じ扱い (`Sec-Fetch-Dest` があって `document` でないとき 403)。クッキーは `__Host-` で `Secure`
 - **ログイン**: 店と同じ窓口 (PR 10a) を使う。`POST /login/start` は `__Host-noren_handoff` を付けて auth の `/start?platform=1&bind=…&provider=…` へ。auth は `platform=1` なら `shop` を見ず、券の種類を `platform` (`shopId` は空) にして `app.` の `/login/complete` へ送る。`app.` は券を 1 本の `DELETE … RETURNING` で消してから確かめ (期限・種類 `platform`・bind のハッシュ)、人の `<provider>:<subject>` が `PLATFORM_ADMINS` にあるときだけ control の `session` (種類 `platform`・`shopId` は空) を作る。無ければ 403 で控えを作らない。控えは管理者と同じ 12 時間で延ばさず、引くたびに `PLATFORM_ADMINS` にいるかを見る (外せば次の要求から通らない)。店の控えと券は `app.` で、`platform` の控えと券は店で通らない (種類で引く)
-- **画面** (`GET /` の 1 つ): 「新しい店」の欄 (slug) だけ。`POST /shop` は 1 つのトランザクションで、店を作り (PR 8 の slug の決まり。使った slug・予約語・形の違うものは断る)、その店に **最初の owner の招待** を作り、`audit` に書く。リンク `<店の origin>/invite?t=` をその応答で一度だけ出す。メールは送らない (運用者が頼んだ本人に直に渡す)
+- **画面** (`GET /` の 1 つ): 「新しい店」の欄 (slug) だけ。`POST /shop` は 1 つのトランザクションで、店を作り (PR 8 の slug の決まり。使った slug・予約語・形の違うものは断る)、その店に **最初の owner の招待** を作り、`audit` に書く (`platform.shop`)。ただし slug が今の正式な slug の店で、その店にメンバーが 0 人なら、店を作らずにその店の招待を全部消して最初の owner の招待を作り直す (`audit` は `platform.invite`。リンクを失くした・ボタンを 2 度押した・期限が切れたときも同じ slug でやり直せる。別の店に slug を渡すのではないので PR 8 の決まりのまま。古いリンクは使えなくなる)。リンク `<店の origin>/invite?t=` をその応答で一度だけ出す。メールは送らない (運用者が頼んだ本人に直に渡す)
 - **最初の owner の招待** は PR 12a の `invite` の行で、役は `owner`、宛先は空の文字列 (店の owner が作る招待は `Buyers.Normalize` を通るアドレスしか持たないので、空は最初の owner の招待だけ)。期限は 7 日・1 回きり。受け方は PR 12a のまま (確認の画面 → IdP → `/login/complete`) で、次だけ違う: 店にまだメンバーが 1 人もいないときだけ、受けた人をすぐ owner にして招待を消す (承認は無い。リンクを持つことが登録の資格)。メンバーがいれば、この招待は使えない (403「この招待は使えません」)。店の `/invite` の画面は「この店の owner として招待されています。ログインすると owner になります」と出す。PR 12a のアプリへ戻しても、この招待は承認待ちになるだけで、承認できる owner がいないので誰も入れない
-- **リンクを使わずに期限が切れたら**、その店は使わず、別の slug で店を作り直す (作り直す道を足さない)
+- **リンクを失くしたか期限が切れたら**、同じ slug でもう一度「新しい店」を押す (上のとおり、owner のいない店ならリンクを出し直す)
 - **owner を失ったら**: owner の戻し方は作らない。店は owner を 2 人以上にしておく (メンバーの画面で招待して役を owner にする)。owner が全員ログインできなくなった店は戻せず、新しい店を作る。deploy.md と、最初の owner の招待の確認の画面に書く
 - **記録**: `POST /shop` は同じトランザクションで `audit` に 1 行 (`shopId` はその店、`userId` はプラットフォームの管理者、`action` は `platform.shop`、`detail` は slug)。最初の owner が受けたときは PR 12a の `invite.join`。消す道は作らない
 
 テスト:
 
-- 単体: `PLATFORM_ADMINS` の形 (違えば起動しない・空なら `app.` は 404)。`PLATFORM_ADMINS` にいない人は 403 で控えを作らない。外すと次の要求から通らない。12 時間で切れる。`platform` の券・控えは店で、店の券・控えは `app.` で通らない。別の店の origin からの `app.` の POST は 403。`app.` の知らない口は 404。`POST /shop` は使った slug (古い slug も)・予約語・形の違う slug を断り何も書かず、控えの無い・切れた人は 403。最初の owner の招待: Microsoft でも受けた人がすぐ owner になり、招待は消える。2 度目は使えない。メンバーのいる店では使えない。7 日で切れる。店の owner が作る招待は今のまま (宛先の無い招待は作れない)。`audit` に `platform.shop` と `invite.join`。`single` の今のテストが通る
+- 単体: `PLATFORM_ADMINS` の形 (違えば起動しない・空なら誰も入れず、403 に自分の鍵が出る)。`PLATFORM_ADMINS` にいない人は 403 で控えを作らない。外すと次の要求から通らない。12 時間で切れる。`platform` の券・控えは店で、店の券・控えは `app.` で通らない。別の店の origin からの `app.` の POST は 403。`app.` の知らない口は 404。`POST /shop` は使った slug (古い slug も・メンバーのいる店の slug も)・予約語・形の違う slug を断り何も書かず、メンバーのいない店の slug なら店を作らずに招待を出し直し古いリンクは使えない、控えの無い・切れた人は 403。最初の owner の招待: Microsoft でも受けた人がすぐ owner になり、招待は消える。2 度目は使えない。メンバーのいる店では使えない。7 日で切れる。店の owner が作る招待は今のまま (宛先の無い招待は作れない)。`audit` に `platform.shop` と `invite.join`。`single` の今のテストが通る
 - e2e: `app.localhost` でプラットフォームの管理者 (偽の Google) が店 `d` を作る → 別のブラウザで招待のリンク → 偽の Google の別の人 → その人が `d` の `/admin/members` を開ける (owner)
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)

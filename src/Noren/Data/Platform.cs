@@ -11,9 +11,6 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     /// <summary>プラットフォームの管理者の控えと券の種類 (control の session.kind と login_ticket.kind)</summary>
     public const string Kind = "platform";
 
-    /// <summary>PLATFORM_ADMINS に誰かいるか。いなければ app. は 404</summary>
-    public bool Enabled => admins.Count > 0;
-
     /// <summary>
     /// PLATFORM_ADMINS を読む。, 区切りの &lt;provider&gt;:&lt;subject&gt; (admin_user の鍵と同じ。Google は google:&lt;sub&gt;、Microsoft は microsoft:&lt;tid&gt;:&lt;oid&gt;)。
     /// 形が違えば起動しない。空なら誰もいない
@@ -50,31 +47,41 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     }
 
     /// <summary>
-    /// 引換券を使い、PLATFORM_ADMINS にいる人なら控えを作ってトークンを返す。券は先に消してから確かめる (外れた券も二度と使えない)。
-    /// 期限内・種類 platform・bind のクッキーのハッシュが合い、人が PLATFORM_ADMINS にいるときだけ
+    /// 券を使った結果。Token は控え。Key は券と bind が通った人の &lt;provider&gt;:&lt;subject&gt;
+    /// (PLATFORM_ADMINS にいなければ Token は null で、本人に入れる値を見せる。最初の管理者が自分の値を知る道)
     /// </summary>
-    public string? SignIn(string? ticket, string? bind)
+    public sealed record SignInResult(string? Token, string? Key);
+
+    /// <summary>
+    /// 引換券を使い、PLATFORM_ADMINS にいる人なら控えを作る。券は先に消してから確かめる (外れた券も二度と使えない)。
+    /// 期限内・種類 platform・bind のクッキーのハッシュが合うときだけ。いない人には鍵だけを返し、控えは作らない
+    /// </summary>
+    public SignInResult SignIn(string? ticket, string? bind)
     {
-        if (string.IsNullOrEmpty(ticket) || string.IsNullOrEmpty(bind)) return null;
+        var none = new SignInResult(null, null);
+        if (string.IsNullOrEmpty(ticket) || string.IsNullOrEmpty(bind)) return none;
         return control.Tx((c, tx) =>
         {
             var row = c.Query<TicketRow>(
                 "DELETE FROM login_ticket WHERE tokenHash = @h RETURNING kind AS Kind, bindHash AS BindHash, userId AS UserId, expiresAt AS ExpiresAt",
                 new { h = Sessions.Hash(ticket) }, tx).SingleOrDefault();
             var now = Clock.Now();
-            if (row is null || row.ExpiresAt <= now || row.Kind != Kind || !Admins.FixedEquals(row.BindHash, Sessions.Hash(bind))) return null;
-            if (!IsAdmin(c, tx, row.UserId)) return null;
+            if (row is null || row.ExpiresAt <= now || row.Kind != Kind || !Admins.FixedEquals(row.BindHash, Sessions.Hash(bind))) return none;
+            var key = KeyOf(c, tx, row.UserId);
+            if (key is null || !admins.Contains(key)) return new SignInResult(null, key);
             var token = Rand.Token();
             c.Execute("DELETE FROM session WHERE expiresAt <= @now", new { now }, tx);
             c.Execute(
                 "INSERT INTO session (tokenHash, kind, shopId, userId, createdAt, expiresAt) VALUES (@h, 'platform', '', @userId, @now, @expiresAt)",
                 new { h = Sessions.Hash(token), userId = row.UserId, now, expiresAt = now + (long)Admins.SessionTtl.TotalMilliseconds }, tx);
-            return token;
+            return new SignInResult(token, key);
         });
     }
 
-    bool IsAdmin(SqliteConnection c, SqliteTransaction? tx, long userId) =>
-        c.ExecuteScalar<string?>("SELECT provider || ':' || subject FROM admin_user WHERE id = @userId", new { userId }, tx) is { } key && admins.Contains(key);
+    static string? KeyOf(SqliteConnection c, SqliteTransaction? tx, long userId) =>
+        c.ExecuteScalar<string?>("SELECT provider || ':' || subject FROM admin_user WHERE id = @userId", new { userId }, tx);
+
+    bool IsAdmin(SqliteConnection c, SqliteTransaction? tx, long userId) => KeyOf(c, tx, userId) is { } key && admins.Contains(key);
 
     /// <summary>控えの人 (名前)。12 時間を過ぎた・PLATFORM_ADMINS から外した人は null</summary>
     public string? Find(string? token)
@@ -125,7 +132,17 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
         var s = slug?.Trim() ?? "";
         if (!Shops.ValidSlug(s)) return new Result(Outcome.Invalid, Message: "その slug は使えません (小文字の英数字と -、予約語は不可)");
         if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @s", new { s }, tx) > 0)
-            return new Result(Outcome.Invalid, Message: "その slug はもう使われています");
+        {
+            // 今の正式な slug の店にまだ誰もいなければ、店を作らずに最初の owner の招待を出し直す
+            // (リンクを失くした・ボタンを 2 度押した・期限が切れたとき。古いリンクは使えなくなる)
+            if (c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @s", new { s }, tx) is not { } empty
+                || c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @empty", new { empty }, tx) > 0)
+                return new Result(Outcome.Invalid, Message: "その slug はもう使われています");
+            c.Execute("DELETE FROM invite WHERE shopId = @empty", new { empty }, tx);
+            var again = Admins.FirstOwnerInviteIn(c, tx, empty, me);
+            Admins.Audit(c, tx, empty, me, "platform.invite", new { slug = s });
+            return new Result(Outcome.Done, $"{origin(s)}/invite?t={again}");
+        }
         var shopId = Shops.CreateIn(c, tx, s);
         var invite = Admins.FirstOwnerInviteIn(c, tx, shopId, me);
         Admins.Audit(c, tx, shopId, me, "platform.shop", new { slug = s });
