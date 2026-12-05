@@ -80,7 +80,11 @@ if (saas is not null)
 {
     // control の DB をここで開く (版の移行に失敗すれば起動が止まる)
     app.Services.GetRequiredService<IShopResolver>();
-    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。オンライン決済とメールの送信は、それぞれを店ごとにする PR まで閉じています (メールは標準出力に出します)");
+    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。メールの送信は店ごとにする PR まで閉じています (メールは標準出力に出します)");
+    if (!StripeApi.Configured)
+        app.Logger.LogWarning("STRIPE_SECRET_KEY が空です。店のオンライン決済は動きません");
+    else if (Env.Get("STRIPE_WEBHOOK_SECRET") is null)
+        app.Logger.LogWarning("STRIPE_WEBHOOK_SECRET が空です。api. の Webhook は決済を受けられません");
     if (!app.Services.GetRequiredService<IMembership>().Enabled)
         app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
     if (saas.PlatformAdmins.Count == 0)
@@ -125,6 +129,8 @@ app.UseFrameDeny();
 if (saas is not null) app.UseAuthHost(saas);
 // プラットフォームの管理者の画面 (app.<SAAS_BASE_DOMAIN>。docs/saas.md の「PR 12b」)。店の入口より前の別の枝
 if (saas is not null) app.UsePlatformHost(saas);
+// Stripe の Webhook の送り先 (api.<SAAS_BASE_DOMAIN>。docs/saas.md の「PR 13」)。店の入口より前の別の枝で、店はイベントの context から引く
+if (saas is not null) app.UseApiHost(saas);
 // Host から店を決める。認証と門番は店のデータを使うので、それより前
 app.UseShop();
 // saas の、他所からの状態の変更を断る (店の origin が要るので入口の後)

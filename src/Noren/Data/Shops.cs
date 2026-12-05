@@ -14,7 +14,7 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// <summary>店ごとに分けていない設定。saas では受けない (それぞれを店ごとにする PR で開ける)</summary>
     public static readonly IReadOnlyList<string> Unsplit =
     [
-        "PUBLIC_URL", "OIDC_ISSUER", "BUYER_LOGIN", "BUYER_OIDC_ISSUER", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
+        "PUBLIC_URL", "OIDC_ISSUER", "BUYER_LOGIN", "BUYER_OIDC_ISSUER",
         "SQUARE_APPLICATION_ID", "SQUARE_CALLBACK_URL", "SMTP_HOST", "MAIL_FROM", "SHOP_MAIL_TO", "NOTIFY_WEBHOOK_URL",
     ];
 
@@ -37,8 +37,29 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// <summary>プラットフォームの管理者の画面の origin</summary>
     public string AppOrigin => $"{Scheme}://{AppHost}";
 
+    /// <summary>Stripe の Webhook の Host (port 込み。docs/saas.md の「PR 13」)</summary>
+    public string ApiHost => "api." + BaseDomain;
+
     /// <summary>プラットフォームの管理者 (PLATFORM_ADMINS の &lt;provider&gt;:&lt;subject&gt;)。空なら誰も入れない (app. は開くが、ログインはみな 403)</summary>
     public IReadOnlySet<string> PlatformAdmins { get; init; } = new HashSet<string>();
+
+    /// <summary>
+    /// プラットフォームの手数料 (PLATFORM_FEE_PERCENT を整数の万分率にしたもの。docs/saas.md の「PR 13」)。
+    /// STRIPE_SECRET_KEY があるときだけ要る。無ければ null (決済が無いので使わない)
+    /// </summary>
+    public long? FeeBp { get; init; }
+
+    [GeneratedRegex(@"^(?:0|[1-9][0-9]?)(?:\.([0-9]{1,2}))?\z")]
+    private static partial Regex PercentShape();
+
+    /// <summary>「0 以上 100 未満、小数 2 桁まで」の百分率を、浮動小数を通さずに万分率にする。形が違えば null</summary>
+    public static long? ParseFeePercent(string? value)
+    {
+        if (value is null || PercentShape().Match(value) is not { Success: true } m) return null;
+        var whole = long.Parse(value.Split('.')[0], System.Globalization.CultureInfo.InvariantCulture);
+        var frac = m.Groups[1].Success ? long.Parse(m.Groups[1].Value.PadRight(2, '0'), System.Globalization.CultureInfo.InvariantCulture) : 0;
+        return whole * 100 + frac;
+    }
 
     public static SaasConfig? FromEnvironment() => From(Env.Get);
 
@@ -59,10 +80,15 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
         var set = Unsplit.Where(n => env(n) is not null).ToList();
         if (set.Count > 0)
             throw new InvalidOperationException($"NOREN_MODE=saas では、店ごとに分けていない設定を使えません: {string.Join(", ", set)}");
+        long? fee = null;
+        if (env("STRIPE_SECRET_KEY") is not null)
+            fee = ParseFeePercent(env("PLATFORM_FEE_PERCENT"))
+                ?? throw new InvalidOperationException("NOREN_MODE=saas で STRIPE_SECRET_KEY を入れるときは、PLATFORM_FEE_PERCENT (手数料の百分率。0 以上 100 未満、小数 2 桁まで。12.5 など) が要ります");
         var dataDir = Path.GetDirectoryName(Path.GetFullPath(env("DB_PATH") ?? "data/noren.db"))!;
         return new(domain, env("CONTROL_DB_PATH") ?? Path.Combine(dataDir, "control.db"), env("SHOPS_DIR") ?? Path.Combine(dataDir, "shops"))
         {
             PlatformAdmins = Platform.ParseAdmins(env("PLATFORM_ADMINS")),
+            FeeBp = fee,
         };
     }
 }
@@ -143,6 +169,34 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         if (string.IsNullOrEmpty(shopId)) return null;
         using var c = control.Open();
         return c.ExecuteScalar<string?>("SELECT slug FROM shop WHERE id = @shopId", new { shopId }) is { } slug ? Origin(slug) : null;
+    }
+
+    /// <summary>
+    /// 店の連結アカウントを足す (docs/saas.md の「PR 13」)。行は消さず、店の今のアカウントは一番新しい行。
+    /// 入れるのはプラットフォームが作った id だけ (作る道は PR 14。今はコードとテストだけ)
+    /// </summary>
+    public void AddStripeAccount(string shopId, string accountId)
+    {
+        using var c = control.Open();
+        c.Execute("INSERT INTO stripe_account (id, shopId, createdAt) VALUES (@accountId, @shopId, @now)", new { accountId, shopId, now = Clock.Now() });
+    }
+
+    /// <summary>プラットフォームの手数料の万分率 (キーが無ければ 0。決済が無いので使わない)</summary>
+    public long FeeBp => config.FeeBp ?? 0;
+
+    /// <summary>店の今の連結アカウント (一番新しい行)。無ければ null</summary>
+    public string? StripeAccountOf(string shopId)
+    {
+        using var c = control.Open();
+        return c.ExecuteScalar<string?>(
+            "SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY createdAt DESC, rowid DESC LIMIT 1", new { shopId });
+    }
+
+    /// <summary>連結アカウントの店 (古いアカウントも)。知らないアカウントは null</summary>
+    public string? ShopOfStripeAccount(string accountId)
+    {
+        using var c = control.Open();
+        return c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", new { accountId });
     }
 
     public ShopLookup Find(HttpRequest request) =>

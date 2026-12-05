@@ -1,3 +1,4 @@
+using System.Net;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -150,6 +151,27 @@ public static partial class Helpers
                 ["stripe-signature"] = StripeSignature(payload, secret),
             },
         });
+    }
+
+    /// <summary>saas の api. の送り先に、Stripe の thin のイベントを正しい署名付きで送る (docs/saas.md の「PR 13」)</summary>
+    public static async Task<(HttpStatusCode Status, string Body)> ThinWebhook(string type, string context, string objectId)
+    {
+        var payload = new JsonObject
+        {
+            ["id"] = $"evt_{Guid.NewGuid():N}",
+            ["object"] = "v2.core.event",
+            ["type"] = type,
+            ["livemode"] = false,
+            ["created"] = DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture),
+            ["context"] = context,
+            ["related_object"] = new JsonObject { ["id"] = objectId, ["type"] = "checkout_session", ["url"] = $"/v1/checkout/sessions/{objectId}" },
+        }.ToJsonString();
+        using var http = new HttpClient();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "http://127.0.0.1:4176/stripe/webhook") { Content = new StringContent(payload, Encoding.UTF8, "application/json") };
+        req.Headers.Host = "api." + AppHost.SaasBase;
+        req.Headers.Add("Stripe-Signature", StripeSignature(payload, WebhookSecret));
+        using var res = await http.SendAsync(req);
+        return (res.StatusCode, await res.Content.ReadAsStringAsync());
     }
 
     /// <summary>いま開いている商品ページで「購入する」を押し、偽の決済画面に着いたら Session を返す</summary>

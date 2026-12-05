@@ -19,8 +19,11 @@ public static class PublicEndpoints
     public static void MapPublic(this WebApplication app)
     {
         // Stripe のダッシュボードの Webhook 先。扱うイベントは Services/Checkout.cs の Webhook
-        app.MapPost("/api/stripe/webhook", async (HttpContext http, Webhook webhook) =>
+        app.MapPost("/api/stripe/webhook", async (HttpContext http) =>
         {
+            // saas の Webhook は api. の 1 つの送り先で受ける (Services/ApiHost.cs)。店の Host のこの口は 404 (送り先を登録しまちがえたら Stripe の画面で失敗と分かる)
+            if (ShopContext.Of(http)?.Origin is not null) return Text(404, "Not Found");
+            var webhook = http.RequestServices.GetRequiredService<Webhook>();
             // Kestrel の本文の上限はアップロードのために外してある。Webhook の本文は数十 KB なので、
             // 署名を確かめる前に読む量をここで 1 MB に縛る (超えると Kestrel が 413 を返す)
             if (http.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit) limit.MaxRequestBodySize = WebhookMaxBytes;

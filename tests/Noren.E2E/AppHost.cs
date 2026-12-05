@@ -156,6 +156,11 @@ public static class AppHost
             ["TURNSTILE_SITE_KEY"] = "e2e-site-key",
             ["TURNSTILE_SECRET_KEY"] = Side.TurnstileSecret,
             ["TURNSTILE_VERIFY_URL"] = Side.TurnstileVerify,
+            // プラットフォームの Stripe のキーも偽の Stripe に向ける。店は連結アカウント (docs/saas.md の「PR 13」)
+            ["STRIPE_SECRET_KEY"] = "sk_test_dummy",
+            ["STRIPE_WEBHOOK_SECRET"] = Helpers.WebhookSecret,
+            ["STRIPE_API_URL"] = Side.Url,
+            ["PLATFORM_FEE_PERCENT"] = "10",
         }) saasStart.Environment[k] = v;
         // saas のメールは標準出力に出るだけ (PR 16 まで)。ログインのコードをそこから読む
         saasStart.RedirectStandardOutput = true;

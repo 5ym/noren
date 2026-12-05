@@ -85,7 +85,15 @@ public static class ShopServices
         services.AddScoped<Webhook>();
         services.AddHttpClient();
         services.AddSingleton<Notifier>();
-        services.AddSingleton<StripeApi>();
+        // saas は呼び出しに店の連結アカウントが要る (docs/saas.md の「PR 13」)
+        services.AddSingleton(sp => new StripeApi(sp.GetRequiredService<IHttpClientFactory>(), connected: sp.GetRequiredService<IShopResolver>() is Shops));
+        services.AddScoped(sp =>
+        {
+            var root = sp.GetRequiredService<StripeApi>();
+            if (sp.GetRequiredService<IShopResolver>() is not Shops shops) return new ShopStripe(root, saas: false, feeBp: 0);
+            var account = StripeApi.Configured ? shops.StripeAccountOf(sp.GetRequiredService<ShopContext>().Id) : null;
+            return new ShopStripe(account is null ? null : root.For(account), saas: true, shops.FeeBp);
+        });
         // 差出人に店の問い合わせ先を使うので、店ごと
         services.AddScoped<IMailSender, SmtpSender>();
         return services;

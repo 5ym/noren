@@ -23,6 +23,21 @@
 前段に Cloudflare などの WAF を置くなら、Stripe からの Webhook の POST をチャレンジしないこと
 (弾かれると、決済は通ったのにメールが出ない)。
 
+### `saas` の Stripe Connect
+
+`saas` の決済は、プラットフォームの Stripe のキーと店ごとの連結アカウントで行う (direct charges。[docs/saas.md](saas.md) の「PR 13」)。連結アカウントを作る道は PR 14 で、それまでは検証の環境でコードから入れる。プラットフォームの運営者が 1 回だけ設定する:
+
+| どこ | 何を |
+| ---- | ---- |
+| Connect を始める | プラットフォームとして登録する (店はフルのダッシュボードを持ち、手数料と損失は店) |
+| 開発者 → API キー | プラットフォームのシークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、Checkout Sessions・PaymentIntents・Charges・Refunds の読み取り (連結アカウントの呼び出し (`Stripe-Account`) にも効くことを確かめる) |
+| 開発者 → Webhook (イベントの送り先) | 送り先 `https://api.<SAAS_BASE_DOMAIN>/stripe/webhook`、ペイロードは **thin**、イベントの出どころは **連結アカウント** (`events_from: @accounts`)、イベントは `v1.checkout.session.completed`・`v1.checkout.session.async_payment_succeeded`・`v1.checkout.session.async_payment_failed`・`v1.checkout.session.expired`・`v1.charge.refunded`・`v1.refund.updated`。署名シークレットを `STRIPE_WEBHOOK_SECRET` に |
+| `PLATFORM_FEE_PERCENT` | 手数料の百分率 (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める)。注文を作るときの率で注文ごとに決まる。全額の返金で手数料を返すのは PR 15 から |
+
+- 店の Host の `/api/stripe/webhook` は `saas` では 404 (送り先をまちがえると Stripe の画面に失敗が出る)
+- 金額や手数料の合わない決済は納品せずにログ (`手数料が注文と違います`・`金額が注文と違います`) だけを出す。`saas` には店への通知がまだ無いので、運用者がログを見る
+- 戻すとき: PR 12 のアプリは `saas` で `STRIPE_SECRET_KEY` があると起動しないので、キーを外してから戻す。その間 `api.` は 404 で、Stripe は 3 日再送する。3 日を過ぎたら、Stripe のダッシュボードのイベントからまだ終わっていない決済のイベントを送り直す
+
 ## 管理者とスタッフのログイン(OIDC)
 
 どの IdP でも、やることは同じ:

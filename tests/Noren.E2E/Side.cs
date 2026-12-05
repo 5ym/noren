@@ -316,7 +316,8 @@ public static partial class Side
         }
         if (SessionPath().Match(p) is { Success: true } sm && HttpMethods.IsGet(req.Method))
         {
-            if (Sessions.TryGetValue(sm.Groups[1].Value, out var s))
+            // 連結アカウントの Session は、そのアカウント (Stripe-Account) でしか読めない (direct charges)
+            if (Sessions.TryGetValue(sm.Groups[1].Value, out var s) && s["account"]?.GetValue<string>() == req.Headers["Stripe-Account"].FirstOrDefault())
             {
                 string json;
                 lock (s) json = s.ToJsonString();
@@ -332,11 +333,13 @@ public static partial class Side
         }
         if (PaymentIntentPath().Match(p) is { Success: true } pm && HttpMethods.IsGet(req.Method))
         {
-            // コンビニ払いの払込期限。3 日後
+            // コンビニ払いの払込期限。3 日後。手数料はその PaymentIntent の Session を作ったときの値
+            var owner = Sessions.Values.FirstOrDefault(x => x["payment_intent"]?.GetValue<string>() == pm.Groups[1].Value);
             await Json(http, new
             {
                 id = pm.Groups[1].Value,
                 @object = "payment_intent",
+                application_fee_amount = owner?["application_fee_amount"]?.GetValue<long>(),
                 next_action = new { type = "konbini_display_details", konbini_display_details = new { expires_at = Now + 3 * 86400 } },
             });
             return;
@@ -381,6 +384,9 @@ public static partial class Side
             ["success_url"] = form["success_url"].ToString().Replace("{CHECKOUT_SESSION_ID}", id, StringComparison.Ordinal),
             ["cancel_url"] = form["cancel_url"].ToString(),
             ["line_items"] = names,
+            // saas: 連結アカウント (Stripe-Account) と手数料 (docs/saas.md の「PR 13」)。偽の PaymentIntent が返す
+            ["account"] = http.Request.Headers["Stripe-Account"].FirstOrDefault(),
+            ["application_fee_amount"] = form.TryGetValue("payment_intent_data[application_fee_amount]", out var fee) ? long.Parse(fee!, System.Globalization.CultureInfo.InvariantCulture) : null,
         };
         Sessions[id] = session;
         await Text(http, session.ToJsonString(), type: "application/json");

@@ -5,6 +5,7 @@
 @inject NavigationManager Nav
 @inject IServiceProvider Services
 @inject ShopContext Shop
+@inject ShopStripe Pay
 
 @if (product is null)
 {
@@ -107,8 +108,8 @@
                     else
                     {
                         @* 予約の欄 (メール・お名前) は Checkout では要らないので、確かめずに送る *@
-                        <button type="submit" name="act" value="checkout" class="btn primary big full" formnovalidate disabled="@(!StripeApi.Configured)">購入する</button>
-                        @if (!StripeApi.Configured)
+                        <button type="submit" name="act" value="checkout" class="btn primary big full" formnovalidate disabled="@(!Pay.Available)">購入する</button>
+                        @if (!Pay.Available)
                         {
                             <p class="small muted">オンラインでのお支払いは準備中です。</p>
                         }

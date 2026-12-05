@@ -343,6 +343,34 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: `PLATFORM_ADMINS` の形 (違えば起動しない・空なら誰も入れず、403 に自分の鍵が出る)。`PLATFORM_ADMINS` にいない人は 403 で控えを作らない。外すと次の要求から通らない。12 時間で切れる。`platform` の券・控えは店で、店の券・控えは `app.` で通らない。別の店の origin からの `app.` の POST は 403。`app.` の知らない口は 404。`POST /shop` は使った slug (古い slug も・メンバーのいる店の slug も)・予約語・形の違う slug を断り何も書かず、メンバーのいない店の slug なら店を作らずに招待を出し直し古いリンクは使えない、控えの無い・切れた人は 403。最初の owner の招待: Microsoft でも受けた人がすぐ owner になり、招待は消える。2 度目は使えない。メンバーのいる店では使えない。7 日で切れる。店の owner が作る招待は今のまま (宛先の無い招待は作れない)。`audit` に `platform.shop`・`platform.invite`・`invite.join`。`single` の今のテストが通る
 - e2e: `app.localhost` でプラットフォームの管理者 (偽の Google) が店 `d` を作る → 別のブラウザで招待のリンク → 偽の Google の別の人 → その人が `d` の `/admin/members` を開ける (owner)
 
+## PR 13: Stripe Connect の決済 (`saas`)
+
+`saas` の店で、プラットフォームの Stripe のキーと店の連結アカウントで Checkout を出す (direct charges)。連結アカウントを作る道は PR 14 で、この PR ではコードとテストだけが行を入れる (PR 8 の店と同じ)。手数料の返金は PR 15。`single` は変わらない (今のキーとスナップショットのイベント)。
+
+- **設定**: `saas` でも `STRIPE_SECRET_KEY` (プラットフォームのキー) と `STRIPE_WEBHOOK_SECRET` (下の送り先の署名の秘密) を受ける (`Unsplit` から外す)。`saas` で `STRIPE_SECRET_KEY` があるときは `PLATFORM_FEE_PERCENT` (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める) が要り、無い・形が違うと起動しない。読んだら整数の万分率 (`bp`) にして持つ (浮動小数で切り捨てない)
+- **control の版 7**: `stripe_account` (`id` 主キー (`acct_…`)・`shopId`・`createdAt`、`(shopId, createdAt)` の索引)。行は消さない。店の今のアカウントは、その店の行で `createdAt` が一番新しいもの (同じなら `rowid`)。古いアカウントの行は、そのアカウントのイベントから店を引くためだけに残る
+- **店の版 6**: `purchase.feeAmount` (INTEGER、NULL 可)。`saas` の Checkout の注文にだけ書く (`single`・0 円・当日払いは NULL)
+- **呼び出しの型**: 連結アカウントへの呼び出しは、アカウントの id を必ず持つ値 (`StripeApi.For(account)`) からだけ組み、`Stripe-Account` を付ける。`saas` では id の無い呼び出しは例外 (プラットフォームのアカウントで決済を作らない・読まない)。`single` は今のまま付けない。Webhook の中の Stripe の呼び出し (Session・charge・refund・PaymentIntent・`sessions?payment_intent=`・返金を書いたあとの charge の確かめ) は全部 `For(context)`。プラットフォームの側の呼び出しは、この PR には無い (使う PR 14 で足す)
+- **Checkout** (`saas`): 店の今のアカウントで Session を作り、手数料 `fee = 金額 × bp / 10000` (整数の切り捨て) を注文の `feeAmount` に書いてから作る (Session ID を書く順は今のまま)。`fee > 0` なら `payment_intent_data[application_fee_amount]` に付け、0 なら付けない。`metadata[origin]` は付けない (店の origin は control から組む)。今のアカウントが無い店とキーの無いときは、購入のボタンを出さない (今の `StripeApi.Configured` が偽のときと同じ)。Stripe が断った (アカウントがまだ決済できない。PR 14 まではこれで止まる) ときは、今の「決済画面を作れませんでした」と同じ (注文を消す)
+- **`/thanks`** (`saas`): Stripe に聞かない。今の店の DB で Session ID の注文を引き、無ければ 404、支払い済みなら注文ページのリンク、ほかは「お支払いの確認が取れ次第」(URL から誰でも Stripe を呼ばせない。別の店の Session は引けない。Stripe に聞かないので宛先のアドレスは出さない)
+- **Webhook の送り先**: `api.<SAAS_BASE_DOMAIN>` の `POST /stripe/webhook` の 1 つ。`auth.`・`app.` と同じく店の入口より前の別の枝で、ほかの口は 404。本文の上限 (1 MB・413) は今の口と同じ。Stripe の送り先 (event destination) は `event_payload: thin`・`events_from: ["@accounts"]` で、イベントは `v1.checkout.session.completed`・`…async_payment_succeeded`・`…async_payment_failed`・`…expired`・`v1.charge.refunded`・`v1.refund.updated` (deploy.md に書く。制限付きキーには Checkout Sessions・PaymentIntents・Charges・Refunds の読み取りと Checkout Sessions の書き込み)。店の Host の `/api/stripe/webhook` は `saas` では何もせず 404 (送り先を店の Host に登録しまちがえたら Stripe の画面で失敗と分かる)
+- **イベントの扱い** (本文で信じるのは署名の通った `type`・`livemode`・`context`・`related_object.id` だけ):
+  1. 署名 (今と同じ `EventUtility.ValidateSignature`)。違えば 400
+  2. `type` の先頭の `v1.` を外して今の扱うイベントの一覧と比べる。知らない `type`、`livemode` がキー (`sk_live_`・`rk_live_` なら本番) と違う、`context` が `stripe_account` に無い、のどれかなら 200 で捨てる
+  3. `context` の行の店を `ForBackground(shopId, "stripe webhook")` で開き、`HttpContext.Items` に置いてから店のサービス (`Webhook` など) を取る (口の引数では受けない。ほかの店の注文は引けない)。`api.` の `/api/health` は今のとおり入口が答える
+  4. `related_object.id` の今の状態を `For(context)` で取り直す (Session・charge。refund は取り直して `charge` を読み、無ければ今と同じく 200 で捨てる)。展開 (`expand`) はしない (今の処理と同じ形のまま渡す)。取れなければ 500 (再送)
+  5. 取り直したものを今の `single` と同じ処理 (Session ID で引く・金額・返金) に渡す。納品のリンクは店の正式な origin (`metadata[origin]` は読まない。店は自分のキーで書き換えられる)。`api.` の口は `ForBackground` を呼んでよい型の一覧に足す
+- **納品する前にそろえるもの**: (1) Session ID で注文を引く、(2) `currency` が `jpy` で `amount_total` が注文の金額 (ここまで今のまま)、(3) `saas` では、支払いの済んだ Session (入金待ちの記録も) で PaymentIntent を `For(context)` で 1 回取り (コンビニの期限もこの 1 回から読む。**取れなければ 500 で再送**させ、手数料を無いものとして読まない)、`application_fee_amount` (無ければ 0) が `feeAmount` (無ければ 0) と同じ。(3) が違えば金額の違いと同じく 200 で止め、納品しない (ログ。運用者がログを見る)。§5 の (4) (`application` がプラットフォーム) は見ない: 注文は noren がプラットフォームのキーで作った Session の ID でしか引けず、その Session の PaymentIntent はみなプラットフォームが作ったもの (店が自分で作った Checkout や Payment Links は注文に当たらず 200 で捨てる。`saas` ではよくあることなのでログは情報の段で、エラーにしない) なので、(1) が (4) を含む。設定 (`ca_…`) を 1 つ減らす (§5 の (4) はこの PR で外した)
+- 店への通知 (`NOTIFY_WEBHOOK_URL`) は `saas` では今も無い (ログだけ)。客へのメールは PR 16 まで標準出力。全額の返金で手数料を返すのは PR 15 (それまでは返さない。この PR の連結アカウントはコードとテストだけで作る)
+- 管理画面の注文の Stripe へのリンクは今のまま (`https://dashboard.stripe.com/[test/]payments/<PaymentIntent>`。店が自分の Stripe のダッシュボードにログインして開く。`test/` はプラットフォームのキーで決める)
+- 返金のイベントの錠 (`RefundGate`) はプロセスに 1 つのままで、全部の店の返金を 1 つずつ扱う (今は足りる)
+- 戻すとき: PR 12 のアプリは `saas` で `STRIPE_SECRET_KEY` があると起動しないので、キーを外してから戻す (`api.` は 404 になり、Stripe が 3 日再送する。3 日を過ぎたイベントは Stripe のダッシュボードのイベントから送り直す。deploy.md に書く)
+
+テスト:
+
+- 単体: `saas` の Checkout が `Stripe-Account`・`application_fee_amount` を送り `feeAmount` を書く (切り捨て。0 なら送らない)、`metadata[origin]` を送らない、アカウントの無い店はボタンが無く Checkout も作らない、`saas` で `For` を通らない呼び出しは例外、`PLATFORM_FEE_PERCENT` の形 (無い・範囲外・小数 3 桁で起動しない。`12.34` が 1234 bp)、今のアカウントは新しい行、`/thanks` は Stripe を呼ばず別の店の Session は 404。Webhook: 別の店の `context` では注文を引けない (同じ Session ID の注文を 2 つの店に作っても、`context` の店だけが進む)、知らない `context`・`livemode` 違い・知らない `type` は 200 で何もしない、本文に何を書いても取り直した Session で決まる、取り直せなければ 500、`application_fee_amount` が違えば納品しない (手数料 0 で無いのは通る)、PaymentIntent を取れなければ 500 で再送で納品する、`paymentIntentId` が書かれる、古いアカウントの `context` でも店を引ける、`refund.updated` は refund から charge を引いて全額で止まる、返金の取り消しで評価し直せる、店の Host の Webhook は 404 で何もしない、納品のリンクは `metadata[origin]` でなく店の origin、署名違いは 400。`single` の今のテストが通る
+- e2e: 偽の Stripe に `Stripe-Account` と thin のイベントを足す。`a.localhost` の商品を買う → 偽の Stripe の決済 → `api.localhost` に thin のイベント → 注文のページが支払い済み。b の店の注文は変わらない
+
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
 ここから下は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。
@@ -440,7 +468,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - `StripeApi` を型で 2 つに分ける: 連結アカウントの側は `Stripe-Account` (v2 は `Stripe-Context`) が必須で無ければ例外、プラットフォームの側 (`application_fees`・`/v2/core/*`) は付けない
 - 手数料は注文を作るときに `feeAmount` に書く。0 円と当日払いからは取らない
 - Webhook は `api.` の 1 つの送り先。本文は信じない (第 1 段の決まり)。`context` で店を引き Stripe から読み直す。知らない `context` は 200 で捨て、読めなければ 500
-- **納品する前に 4 つをそろえる**: (1) Session ID、(2) `amount_total`、(3) `application_fee_amount` が `feeAmount`、(4) PaymentIntent の `application` がプラットフォーム (店は自分で 1 円の Checkout を作れるため)。(4) を満たさないものは黙って 200。失効と未入金は (1) だけ。返金と不審請求は (4) で捨てない
+- **納品する前にそろえる** (「PR 13」): (1) Session ID、(2) `amount_total`、(3) `application_fee_amount` が `feeAmount`。§5 の下書きにあった (4) (`application` がプラットフォーム) は (1) が含むので外した。失効と未入金は (1) だけ
 - `livemode` がキーと違うイベントは捨てる。`saas` では `metadata[origin]` と `NOTIFY_WEBHOOK_URL` を読まない。店の Host の `/api/stripe/webhook` は何もせず 200。手数料は全額の返金なら返す (`POST /v1/application_fees/<id>/refunds`、1 回だけ。店がダッシュボードで返すので `refund_application_fee` は付かない)
 - 月ごとの適格請求書 (登録番号・税率ごとの税・返した手数料): **まず Stripe の application fee と Invoicing・Tax で出せるかを確かめる。** noren の台帳 (`fee_ledger`) は Stripe でできない所だけ、その PR の設計レビューで決める。noren で計算するなら税の端数は 1 枚につき税率ごとに 1 回、写しは 7 年残す
 
