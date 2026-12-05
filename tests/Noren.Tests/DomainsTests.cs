@@ -18,6 +18,8 @@ public class DomainsTests
         public List<string> Calls { get; } = [];
         /// <summary>作ったときの状態</summary>
         public string NewStatus { get; set; } = "active";
+        /// <summary>要求を受けたとき、答える前に呼ぶ (その間に起きることを差し込む)</summary>
+        public Action<HttpRequestMessage>? OnRequest { get; set; }
         int next;
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
@@ -32,6 +34,7 @@ public class DomainsTests
             var uri = request.RequestUri!;
             var body = request.Content is null ? null : JsonNode.Parse(await request.Content.ReadAsStringAsync(ct));
             lock (Calls) Calls.Add($"{request.Method} {uri.AbsolutePath}");
+            OnRequest?.Invoke(request);
             if (uri.AbsolutePath == "/dns-query")
             {
                 var name = System.Web.HttpUtility.ParseQueryString(uri.Query)["name"]!;
@@ -259,6 +262,27 @@ public class DomainsTests
         await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM shop_domain")).IsEqualTo(0);
         await Assert.That(w.P.Shops.OriginOf(w.P.A)).IsEqualTo("https://a.shop.test");
         await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.domain.release'")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task 放す間に外されて別の店が同じ名前を足したら_その店の行は消さない()
+    {
+        using var w = new World();
+        await w.Domains.Add(w.Owner, w.P.A, "shop.example.com");
+        var user = w.P.Admins.SignedIn(AdminLogin.Google, "user-1", "運営");
+        var bind = Rand.Token();
+        var token = w.P.Shops.Platform.SignIn(w.P.Shops.Platform.IssueTicket(Sessions.Hash(bind), user), bind).Token!;
+        // 放す口が Cloudflare を引く間に、A の owner が外し、B が同じ名前を足す
+        w.Cf.OnRequest = _ =>
+        {
+            w.Cf.OnRequest = null;
+            w.P.Exec("DELETE FROM shop_domain WHERE hostname = 'shop.example.com'");
+            w.P.Exec($"INSERT INTO shop_domain (hostname, shopId, token, createdAt) VALUES ('shop.example.com', '{w.P.B}', 'b-token', 1)");
+        };
+
+        await Assert.That((await w.Domains.Release(token, "shop.example.com")).Outcome).IsEqualTo(Platform.Outcome.Invalid);
+        await Assert.That(w.P.Shops.Domains.ShopOf("shop.example.com")).IsEqualTo(w.P.B);
+        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.domain.release'")).IsEqualTo(0);
     }
 
     [Test]
