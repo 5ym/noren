@@ -171,7 +171,7 @@ else if (done is not null)
                 default: Fail(403, "できませんでした。画面を開き直してください"); break;
             }
         }
-        catch (Exception e) when (e is CloudflareException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+        catch (Exception e) when (CustomDomains.Transient(e))
         {
             Http.RequestServices.GetRequiredService<ILogger<CustomDomains>>().LogError(e, "独自ドメインの操作に失敗しました");
             Fail(502, "Cloudflare とのやり取りに失敗しました。しばらくしてからお試しください");

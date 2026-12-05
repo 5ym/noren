@@ -134,6 +134,7 @@ public class DomainsTests
             await Assert.That(Data.Domains.ValidName(bad)).IsFalse().Because(bad);
         await Assert.That(Cloudflare.Unquote("\"abc\" \"def\"")).IsEqualTo("abcdef");
         await Assert.That(Cloudflare.Unquote("abc")).IsEqualTo("abc");
+        await Assert.That(Cloudflare.Unquote(@"""a\\b\""c""")).IsEqualTo(@"a\b""c");
     }
 
     [Test]

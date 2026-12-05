@@ -51,7 +51,7 @@ public sealed class CloudflareException(string message) : Exception(message);
 /// Cloudflare for SaaS の Custom Hostnames と、DNS over HTTPS の TXT を読む (docs/saas.md の「PR 18」)。
 /// 確かめは Cloudflare に任せ、ssl は http の DV (CNAME が向けば Cloudflare が済ませる)
 /// </summary>
-public sealed class Cloudflare(CustomDomainConfig config, IHttpClientFactory http)
+public sealed partial class Cloudflare(CustomDomainConfig config, IHttpClientFactory http)
 {
     HttpClient Client()
     {
@@ -128,11 +128,18 @@ public sealed class Cloudflare(CustomDomainConfig config, IHttpClientFactory htt
         return answers.Where(a => a?["type"]?.GetValue<int>() == 16).Select(a => Unquote(a.Str("data") ?? "")).ToList();
     }
 
+    /// <summary>引用符で囲んだ文字列 (中の \ は次の 1 文字を逃がす)</summary>
+    [System.Text.RegularExpressions.GeneratedRegex(@"""((?:[^""\\]|\\.)*)""")]
+    private static partial System.Text.RegularExpressions.Regex Quoted();
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\\(.)")]
+    private static partial System.Text.RegularExpressions.Regex BackslashEscape();
+
     /// <summary>"abc" "def" → abcdef。引用符の無いものはそのまま</summary>
     public static string Unquote(string data)
     {
-        var parts = System.Text.RegularExpressions.Regex.Matches(data, "\"((?:[^\"\\\\]|\\\\.)*)\"");
-        return parts.Count == 0 ? data : string.Concat(parts.Select(m => m.Groups[1].Value.Replace("\\\"", "\"", StringComparison.Ordinal)));
+        var parts = Quoted().Matches(data);
+        return parts.Count == 0 ? data : string.Concat(parts.Select(m => BackslashEscape().Replace(m.Groups[1].Value, "$1")));
     }
 }
 
@@ -174,7 +181,8 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
         return (rows, live, failed);
     }
 
-    static bool Transient(Exception e) => e is CloudflareException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException;
+    /// <summary>Cloudflare と DNS over HTTPS のやり取りの失敗 (画面は「失敗しました」と出して続ける)</summary>
+    public static bool Transient(Exception e) => e is CloudflareException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException or InvalidOperationException;
 
     /// <summary>
     /// Cloudflare を整える: 無ければ作り、moved・deleted なら PATCH して確かめ直させる。整えたあと行が消えていれば (同時に外した)、作ったものを消す。

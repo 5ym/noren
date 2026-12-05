@@ -154,7 +154,7 @@ public static class PlatformHost
                     {
                         result = await domains.Release(token, form["hostname"].FirstOrDefault(), http.RequestAborted);
                     }
-                    catch (Exception e) when (e is CloudflareException or HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+                    catch (Exception e) when (CustomDomains.Transient(e))
                     {
                         sp.GetRequiredService<ILogger<CustomDomains>>().LogError(e, "ドメインを放せませんでした");
                         result = new(Platform.Outcome.Invalid, Message: "Cloudflare とのやり取りに失敗しました。しばらくしてからお試しください");
