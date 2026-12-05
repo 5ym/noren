@@ -167,6 +167,49 @@ public class ImagesTests
     }
 
     [Test]
+    public async Task 同時に足した画像は別の番号になり上書きしない()
+    {
+        using var f = new Fixture();
+        f.Products.Create("img", "画像", "100", null);
+        f.Products.Create("dl", "品", "500", null);
+        var p = new Products(f.Db, Path.Combine(f.Dir, "products")) { MaxBytes = 1000 };
+        // ファイルのアップロードが錠を持っている間に 2 枚足す。番号を錠の外で決めると両方 01 になる
+        var gate = new TaskCompletionSource();
+        var upload = p.SaveFile("dl", "a.zip", new Held(gate.Task), default, 7);
+        var first = p.SaveImage("img", "image/png", 7, Png(), default);
+        var second = p.SaveImage("img", "image/png", 2, new MemoryStream([1, 2]), default);
+        gate.SetResult();
+        await Task.WhenAll(upload, first, second);
+        await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.png");
+        await Assert.That(new FileInfo(p.ImagePath("img", "01.png")).Length).IsEqualTo(7L);
+    }
+
+    /// <summary>gate が開くまで読み終わらないストリーム</summary>
+    sealed class Held(Task gate) : Stream
+    {
+        bool done;
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken ct = default)
+        {
+            await gate;
+            if (done) return 0;
+            done = true;
+            Png().ToArray().CopyTo(buffer);
+            return 7;
+        }
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken ct) => ReadAsync(buffer.AsMemory(offset, count), ct).AsTask();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    [Test]
     public async Task 配信のcontent_typeは名前から_形式に合わない名前は配らない()
     {
         await Assert.That(Products.ImageMime("01.jpg")).IsEqualTo("image/jpeg");
