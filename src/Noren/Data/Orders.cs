@@ -225,7 +225,9 @@ public sealed class Orders(Db db)
             var hash = c.ExecuteScalar<string?>("SELECT squareNonce FROM purchase WHERE id = @id", new { id = order.Id });
             if (hash is null || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(hash), Encoding.ASCII.GetBytes(Sessions.Hash(nonce)))) return null;
         }
-        return SettleSquare(order.Id, by) ? ById(order.Id) : order;
+        if (SettleSquare(order.Id, by)) return ById(order.Id);
+        // 済んだ注文への同じ戻り (再読み込み) だけ済んだと返す。取り消し・期限切れの注文は渡さない
+        return order.Status == Status.Paid ? order : null;
     }
 
     /// <summary>Square で会計が済んだ (当日販売)。会計待ちのものだけ</summary>

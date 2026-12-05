@@ -145,12 +145,13 @@ public class GuardTests
     public async Task saasのGETで状態を変える口は画面の読み込みだけ()
     {
         await using var app = await App.Start(saas: true);
-        foreach (var path in new[] { "/staff/square", "/STAFF/Square", "/staff/square/", "/login/callback", "/me/oidc/callback" })
+        foreach (var path in new[] { "/staff/square", "/STAFF/Square", "/staff/square/", "/login/callback", "/me/oidc/callback", "/Login/Callback/" })
         {
             using (var image = await app.Send(HttpMethod.Get, path, headers: ("Sec-Fetch-Dest", "image")))
                 await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.Forbidden).Because(path);
+            // Fetch Metadata の無い古いブラウザ: Square の戻りは断り、OIDC の戻りは state と PKCE に任せて通す
             using (var none = await app.Send(HttpMethod.Get, path))
-                await Assert.That(none.StatusCode).IsEqualTo(HttpStatusCode.Forbidden).Because(path);
+                await Assert.That(none.StatusCode).IsEqualTo(path.Contains("square", StringComparison.OrdinalIgnoreCase) ? HttpStatusCode.Forbidden : HttpStatusCode.OK).Because(path);
             using var doc = await app.Send(HttpMethod.Get, path, headers: ("Sec-Fetch-Dest", "document"));
             await Assert.That(doc.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(path);
         }

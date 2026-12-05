@@ -60,7 +60,13 @@ public static class Guard
     public static readonly IReadOnlyList<string> CrossOriginAllowed = ["/api/stripe/webhook"];
 
     /// <summary>GET で状態を変える口。saas はトップレベルの画面の読み込み (Sec-Fetch-Dest: document) だけ通す</summary>
-    public static readonly IReadOnlyList<string> StateChangingGets = ["/staff/square", Oidc.CallbackPath, BuyerOidc.CallbackPath];
+    public static readonly IReadOnlyList<string> StateChangingGets = ["/staff/square"];
+
+    /// <summary>
+    /// GET で状態を変える OIDC の戻り。Sec-Fetch-Dest があって document でないときだけ断る。
+    /// 戻りは state・nonce・PKCE でも結ばれているので、Fetch Metadata を送らない古いブラウザ (Safari 16.4 より前) のために、無いときは通す
+    /// </summary>
+    public static readonly IReadOnlyList<string> OidcCallbacks = [Oidc.CallbackPath, BuyerOidc.CallbackPath];
 
     /// <summary>ルーティングと同じく、大文字と小文字と末尾の / を区別しない</summary>
     static bool In(IReadOnlyList<string> paths, PathString path) =>
@@ -90,7 +96,8 @@ public static class Guard
         {
             if (ShopContext.Of(http)?.Origin is not { } origin) return next(http);
             var req = http.Request;
-            if (In(StateChangingGets, req.Path) && req.Headers["Sec-Fetch-Dest"] != "document")
+            var dest = req.Headers["Sec-Fetch-Dest"];
+            if ((In(StateChangingGets, req.Path) && dest != "document") || (In(OidcCallbacks, req.Path) && dest.Count > 0 && dest != "document"))
                 return Forbid(http, "このページは、ブラウザで直接開いたときだけ使えます");
             if (!HttpMethods.IsGet(req.Method) && !HttpMethods.IsHead(req.Method) && !In(CrossOriginAllowed, req.Path))
             {

@@ -162,6 +162,8 @@ public static class Oidc
         o.ResponseMode = OpenIdConnectResponseMode.Query;
         o.UsePkce = true;
         o.CallbackPath = callbackPath;
+        // IdP からのログアウトの口 (/signout-oidc) は使わない。GET を踏ませるだけで控えを消せてしまう (docs/saas.md の「PR 9」)
+        o.RemoteSignOutPath = default;
         o.Scope.Clear();
         foreach (var s in scope.Split(' ', StringSplitOptions.RemoveEmptyEntries)) o.Scope.Add(s);
         o.RequireHttpsMetadata = !IsLoopback(issuer);

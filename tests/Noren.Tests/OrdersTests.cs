@@ -188,6 +188,12 @@ public class OrdersTests
         // 再読み込みは済んだと出すだけ
         await Assert.That(f.Orders.SquareReturn($"{o.Code}.right", "別の人")!.HandedBy).IsEqualTo("レジ");
 
+        // 取り消し・期限切れになった注文は、値が合っても済まず、渡してよいとも出さない
+        var expired = f.Orders.Create(Square("late"));
+        f.Orders.MarkUnpaid(expired.Id, Status.Expired);
+        await Assert.That(f.Orders.SquareReturn($"{expired.Code}.late", "レジ")).IsNull();
+        await Assert.That(f.Orders.ById(expired.Id)!.Status).IsEqualTo(Status.Expired);
+
         // 値の無い (上げる前の) 会計待ちは戻りで済まない
         var old = f.Orders.Create(Square(null));
         await Assert.That(f.Orders.SquareReturn($"{old.Code}.x", "レジ")).IsNull();
