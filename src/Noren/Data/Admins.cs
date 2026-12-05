@@ -251,7 +251,7 @@ public sealed class Admins(Db control)
     /// 書き込みと同じトランザクションの中で、控えの人が今の店の owner かを確かめる (門番の読みのあとに降ろされた owner を通さない)。
     /// owner なら人の id
     /// </summary>
-    static long? OwnerIn(SqliteConnection c, SqliteTransaction tx, string? token, string shopId)
+    internal static long? OwnerIn(SqliteConnection c, SqliteTransaction tx, string? token, string shopId)
     {
         if (string.IsNullOrEmpty(token)) return null;
         var now = Clock.Now();

@@ -49,6 +49,14 @@ if (saas?.FeeInvoice is { } feeInvoice && StripeApi.Configured)
     builder.Services.AddSingleton(sp => new FeeInvoices((Shops)sp.GetRequiredService<IShopResolver>(), sp.GetRequiredService<StripePlatform>(), feeInvoice, sp.GetRequiredService<ILogger<FeeInvoices>>()));
     builder.Services.AddHostedService<FeeInvoiceJob>();
 }
+// 店の独自ドメイン (saas で Cloudflare の設定がそろったとき。docs/saas.md の「PR 18」)
+if (saas is not null && CustomDomainConfig.From(Env.Get, saas) is { } customDomains)
+{
+    builder.Services.AddSingleton(customDomains);
+    builder.Services.AddSingleton<Cloudflare>();
+    builder.Services.AddSingleton(sp => new CustomDomains((Shops)sp.GetRequiredService<IShopResolver>(), sp.GetRequiredService<Cloudflare>(), customDomains, sp.GetRequiredService<ILogger<CustomDomains>>()));
+    builder.Services.AddHostedService<CustomDomainJob>();
+}
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
 builder.Host.UseDefaultServiceProvider(o =>
 {

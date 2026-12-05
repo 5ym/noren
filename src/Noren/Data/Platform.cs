@@ -169,6 +169,19 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
         return new Result(Outcome.Done, Message: paused ? $"{s} を止めました" : $"{s} を戻しました");
     });
 
+    /// <summary>
+    /// 店のドメインを放す (docs/saas.md の「PR 18」の「戻れないとき」。Cloudflare は呼ぶ側が先に消した)。
+    /// 行を消し、正式なドメインならサブドメインに戻す
+    /// </summary>
+    public Result ReleaseDomain(string? token, string hostname) => AsAdmin(token, (c, tx, me) =>
+    {
+        if (c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @hostname", new { hostname }, tx) is not { } shopId
+            || !Domains.RemoveIn(c, tx, hostname, shopId))
+            return new Result(Outcome.Invalid, Message: "そのドメインはどの店にもありません");
+        Admins.Audit(c, tx, shopId, me, "platform.domain.release", new { hostname });
+        return new Result(Outcome.Done, Message: $"{hostname} を放しました");
+    });
+
     sealed class TicketRow
     {
         public string Kind { get; set; } = "";

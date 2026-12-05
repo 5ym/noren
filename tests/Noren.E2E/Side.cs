@@ -198,6 +198,56 @@ public static partial class Side
         return http.Response.WriteAsJsonAsync(value);
     }
 
+    /// <summary>偽の Cloudflare の API の根 (CLOUDFLARE_API_URL) と、ゾーンの Custom Hostnames の口</summary>
+    public static readonly string CloudflareApi = $"{Url}/cf";
+    const string CloudflareRoot = "/cf/zones/zone-e2e/custom_hostnames";
+
+    /// <summary>偽の DNS over HTTPS (DNS_JSON_URL) と、そこが答える TXT (名前 → 値)</summary>
+    public static readonly string DnsJson = $"{Url}/dns-query";
+    public static readonly ConcurrentDictionary<string, string> Txt = new();
+
+    /// <summary>偽の Cloudflare が持つ Custom Hostname (名前 → id)</summary>
+    static readonly ConcurrentDictionary<string, string> CustomHostnames = new();
+
+    static object Hostname(string name, string id) => new { id, hostname = name, status = "active", ssl = new { status = "active", method = "http", type = "dv" }, verification_errors = Array.Empty<string>() };
+
+    static async Task CustomHostname(HttpContext http, string rest)
+    {
+        if (http.Request.Headers.Authorization != "Bearer cf-e2e")
+        {
+            await Json(http, new { success = false }, 403);
+            return;
+        }
+        var method = http.Request.Method;
+        if (rest == "" && HttpMethods.IsGet(method))
+        {
+            var exact = http.Request.Query["hostname.exact"].ToString();
+            var found = CustomHostnames.TryGetValue(exact, out var id) ? new[] { Hostname(exact, id) } : [];
+            await Json(http, new { success = true, result = found });
+            return;
+        }
+        if (rest == "" && HttpMethods.IsPost(method))
+        {
+            var name = JsonNode.Parse(await Body(http.Request))!["hostname"]!.GetValue<string>();
+            var id = Guid.NewGuid().ToString();
+            if (!CustomHostnames.TryAdd(name, id))
+            {
+                await Json(http, new { success = false, errors = new[] { new { code = 1406, message = "Duplicate custom hostname found." } } }, 409);
+                return;
+            }
+            await Json(http, new { success = true, result = Hostname(name, id) });
+            return;
+        }
+        var target = CustomHostnames.FirstOrDefault(kv => "/" + kv.Value == rest);
+        if (target.Key is null)
+        {
+            await Json(http, new { success = false }, 404);
+            return;
+        }
+        if (HttpMethods.IsDelete(method)) CustomHostnames.TryRemove(target.Key, out _);
+        await Json(http, new { success = true, result = Hostname(target.Key, target.Value) });
+    }
+
     static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
 
     static async Task Handle(HttpContext http)
@@ -209,6 +259,21 @@ public static partial class Side
         if (ms) p = "/idp" + p[MsRoot.Length..];
         var issuer = ms ? MsAuthority : Issuer;
         var q = req.Query;
+        // ---- 偽の Cloudflare の Custom Hostnames と DNS over HTTPS (docs/saas.md の「PR 18」)。作ったものはすぐ有効 ----
+        if (p.StartsWith(CloudflareRoot, StringComparison.Ordinal))
+        {
+            await CustomHostname(http, p[CloudflareRoot.Length..]);
+            return;
+        }
+        if (p == "/dns-query")
+        {
+            var name = q["name"].ToString();
+            // 本物と同じ大文字の名前 (Json は camelCase にするので JsonObject で組む)
+            var answers = new JsonArray();
+            if (Txt.TryGetValue(name, out var value)) answers.Add(new JsonObject { ["name"] = name, ["type"] = 16, ["TTL"] = 60, ["data"] = $"\"{value}\"" });
+            await Text(http, new JsonObject { ["Status"] = 0, ["Answer"] = answers }.ToJsonString(), type: "application/dns-json");
+            return;
+        }
         switch (p)
         {
             // ---- 偽 IdP: 認可コードフロー + PKCE を最小限に。画面は出さず、決めたロールで通す ----

@@ -230,6 +230,19 @@ public static class Migrations
             CREATE INDEX report_ip ON report(ip, createdAt);
             CREATE INDEX report_created ON report(createdAt);
             """),
+        // 版 10: 店の独自ドメイン (docs/saas.md の「PR 18」)。shop.domain は正式なドメイン (NULL ならサブドメイン)。
+        // shop_domain は店とドメインの結び付きと持ち主の確認の TXT の値。Cloudflare の状態は写さない
+        new("""
+            ALTER TABLE shop ADD COLUMN domain TEXT;
+            CREATE TABLE shop_domain (
+              hostname TEXT PRIMARY KEY,
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              token TEXT NOT NULL,
+              createdAt INTEGER NOT NULL,
+              verifiedAt INTEGER
+            );
+            CREATE INDEX shop_domain_shop ON shop_domain(shopId);
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>

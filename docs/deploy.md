@@ -137,6 +137,20 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 - `PLATFORM_NOTIFY_WEBHOOK_URL` (任意) に運営者の chat の incoming webhook (`{"text": …}` を受けるもの。Matrix の hookshot・Mattermost・Slack) を入れると、報告を受けるたびに種類と slug だけを流す (本文とアドレスは流さない。全体で 1 時間 100 通まで)。店ごとの `NOTIFY_WEBHOOK_URL` は `saas` では今も使えない
 - プライバシーポリシーに、報告のアドレス・本文・IP を残すことを書く (残す期間は要確認)
 
+### `saas` の店の独自ドメイン (Cloudflare for SaaS)
+
+[docs/saas.md](saas.md) の「PR 18」。店の owner が管理画面の「ドメイン」で足し、CNAME と TXT (`_noren.<ドメイン>`) を置いて「正式にする」。
+
+1. `SAAS_BASE_DOMAIN` のゾーンで Cloudflare for SaaS を有効にし、fallback origin (店の CNAME の向け先。Tunnel に向く proxied の記録) を作る。その名前を `CUSTOM_DOMAIN_TARGET` に
+2. ゾーンの ID を `CLOUDFLARE_ZONE_ID`、そのゾーンの **SSL and Certificates の書き込み** だけの API トークンを `CLOUDFLARE_API_TOKEN` に (3 つのうち一部だけでは起動しない)
+3. Tunnel の公開ホスト名に、独自ドメインの Host をアプリへ通す道を足す (fallback origin に来た要求を Host のまま渡す)
+
+- 持ち主の確認は noren の TXT を DNS over HTTPS (`cloudflare-dns.com`) で読む。Cloudflare の状態は写さず、画面を開いたときと 1 時間ごとの仕事で読む (`moved`・`deleted` は PATCH で確かめ直させる)
+- 正式なドメインが壊れて owner が入れないとき・他の店が足したまま確かめていないときは、`app.` の「店のドメインを放す」に host を入れる
+- Custom Hostname は数で課金される (店に 3 つまで)
+- `CLOUDFLARE_API_URL`・`DNS_JSON_URL` は手元と e2e の偽のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない
+- 要確認: Tunnel が fallback origin 経由の独自ドメインの Host をそのままアプリへ渡すか。Cloudflare の一覧の `hostname.exact` の絞り込みが本物で効くか
+
 ## メール(SMTP)
 
 送信用の SMTP なら何でもよい(Microsoft 365 / Google Workspace の SMTP リレー、Amazon SES、Postmark、自前の Postfix など)。

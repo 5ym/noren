@@ -555,6 +555,27 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 設定の形。上限のアドレスの数で `Reserve` を断り (数えたアドレスは続けて申し込める)、払う注文と会場の販売は数えない。月の境目は日本時間。Content-Length が無いと 411、上限を超えると 413 で、どちらも何も残らない。同じ名前の置き換えは古い大きさを引く。画像も上限で断る。`single` は数えず Content-Length も要らない
 - e2e: 無し (単体で足りる)
 
+## PR 18: 独自ドメイン (`saas`)
+
+店の owner が自分のドメイン (`shop.example.com` など) を店の正式な URL にできる。Cloudflare for SaaS の Custom Hostnames に任せ、Cloudflare の状態 (有効か・証明書) は noren に写さず、画面を開いたときと正式にするときに Cloudflare から読む。noren が持つのは、店とドメインの結び付き・持ち主の確認の値・どれを正式にしたかだけ。
+
+- **設定**: `CLOUDFLARE_API_TOKEN` (SSL and Certificates の書き込み)・`CLOUDFLARE_ZONE_ID`・`CUSTOM_DOMAIN_TARGET` (店が CNAME を向ける先。Cloudflare の fallback origin の名前) の 3 つがそろえば開く。一部だけなら起動しない。`CLOUDFLARE_API_URL` と `DNS_JSON_URL` (既定は Cloudflare の DNS over HTTPS の JSON、`https://cloudflare-dns.com/dns-query`) は偽のためだけ (`SAAS_BASE_DOMAIN` が localhost のときだけ替えられる)
+- **control の版 10**: `shop_domain` (`hostname` 主キー・`shopId`・`token`・`createdAt`・`verifiedAt`) と `shop.domain` (正式なドメイン。NULL ならサブドメイン)。`token` は行ごとの 128 ビットの乱数
+- **持ち主の確認は noren の TXT** (`_noren.<ドメイン>` に `token`)。Cloudflare は CNAME が向いていれば有効にするので、Cloudflare の `active` だけでは「その店の」ドメインと言えない (先に足した別の店や、外したあとに残った CNAME で取られる)。行を消せば `token` も消えるので、古い TXT は次の行に効かない
+- **足す** (owner だけ。画面は `/admin/domain`、`audit` に残す): 小文字の ASCII の host (ラベルは英数字と `-` で、端は `-` でない。ラベルは 63 文字まで・点を含み、最後のラベルは数字だけでない・253 文字まで。日本語のドメインは `xn--` の形で入れる) で、`SAAS_BASE_DOMAIN`・`MAIL_FROM_DOMAIN`・`CUSTOM_DOMAIN_TARGET` とその下は断る。別の店の行があれば断る。店に 3 つまで (Cloudflare は数で課金)。行が無ければ書き、そのあと Cloudflare を「整える」: 名前で引いて、無ければ作り (`POST /zones/{zone}/custom_hostnames`、`ssl: {method: "http", type: "dv"}`)、`moved`・`deleted` なら同じ `ssl` で `PATCH` して確かめ直させる (Cloudflare は時間切れのあと自分では確かめ直さない)。自分の店の行を足し直すと、行はそのままで整える。整えたあと行が消えていれば (同時に外した)、作ったものを消す (整えるのはどこでも同じ 1 つ)。apex は Cloudflare の apex の扱いが要るので、画面ではサブドメインを勧める (noren は確かめない)
+- **見せる**: 画面を開いたときに Cloudflare から名前で引き (取れなくても画面は出す) (`hostname.exact`)、有効か・証明書・`verification_errors` と、置く 2 つの記録 (CNAME と TXT) を出す
+- **正式にする** (owner): 先に Cloudflare を整え、そのときに `status` と `ssl.status` がどちらも `active` で、DNS over HTTPS で TXT が `token` と合えば (引用符を外し、分かれた文字列はつなぐ)、1 つのトランザクションで、行がまだ店のもので `token` も同じなら `verifiedAt` と `shop.domain` を書く。TXT は毎回見るので、消さずに残すと画面に書く。サブドメインと前の正式なドメインはここへ 301 (前のドメインは Cloudflare に残るので、古いリンクと QR が生きる)。クッキーは Host ごとなので、みなログインし直す。TXT を足した直後は DNS の否定のキャッシュで数分通らないことがあると画面に書く
+- **外す** (owner): Cloudflare から消し (無ければ済み)、そのあと 1 つのトランザクションで行を消し、正式なドメインならサブドメインに戻す。Cloudflare で消せなければ何も変えない
+- **整え直す仕事**: 1 時間ごとに、行のあるドメインをみな整える (無ければ作り、`moved`・`deleted` なら `PATCH`)。正式なドメインの DNS が一度壊れて直ったとき、owner が入れなくても (ログインの戻り先がそのドメイン) 誰も押さずに戻り、前の正式なドメインの 301 も切れない
+- **入口**: Host (port を外す) が店の `shop.domain` ならその店、`verifiedAt` のある別の行ならその店の正式な origin へ 301、確かめていない行は店にしない。入口の 301 はどれも `no-store` (「PR 8」の古い slug と同じ。戻したときにブラウザが古い行き先を覚えていない)。店の origin は control の `shop.domain` か slug から組む (1 か所)。手元と e2e では `http://<ドメイン>:<SAAS_BASE_DOMAIN の port>`
+- **戻れないとき**: 正式なドメインの DNS が壊れると、ログインの戻り先も壊れたドメインになり owner は入れない。他の店が先に足して確かめないままのドメインもある。どちらも運用者に頼み、プラットフォームの管理者が `app.` でドメイン (host を入れる) を放す: 外すと同じこと (Cloudflare から消し、行を消し、正式ならサブドメインに戻す) を店に代わってする。`audit` に残す
+- 受け入れること: TXT は確かめるときに 1 回見るだけなので、正式なドメインの登録が切れて他人の手に渡ると、ログインの券とクッキーはそちらへ行く (独自ドメインに付きもの)
+
+テスト:
+
+- 単体: 設定の形。足す名前の決まり (日本語のままは断る)・3 つまで・別の店の行・自分の行の足し直し・Cloudflare に残ったものを使う・`moved` は PATCH で確かめ直させる (足す・正式にする・仕事)。`active` でない・TXT が無い・違う・外したあとの古い TXT では正式にできない。入口 (正式なドメイン・サブドメインと前のドメインから 301・確かめていない行と外したドメインは店にしない)。放す。仕事は行のあるドメインを整える。owner でなければ何もしない
+- e2e: 偽の Cloudflare と偽の DNS で owner が足して正式にし、ブラウザがそのドメインで店を開いてログインでき、サブドメインから 301 する (e2e のドメインは `*.localhost`。手元では `SAAS_BASE_DOMAIN` の port 込みで比べるので、`localhost` の下の名前も足せる)
+
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
 ここから下は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。
@@ -603,13 +624,11 @@ DB が漏れても、生きているログインの控えを使えないよう�
 クッキー・CSRF (店どうしは same-site なので SameSite=Lax が守りにならない。Public Suffix List には申請するが、載るまでも守れる形にする):
 
 - `saas` では全部のクッキーを `__Host-` と `Secure` にする (兄弟のサブドメインからの上書きを断る)。e2e の `*.localhost` でも確かめる
-- `Origin` は今の店の正式な origin と確かめたドメインと比べる。メールのリンクも control の値で組む。`saas` では状態を変える要求で `Origin` が無く `Sec-Fetch-Site` も `same-origin` でないものを断る。外す口は 1 か所の一覧 (Stripe の Webhook と、後で SES の知らせ。OIDC の戻りは GET なので下の GET の一覧で守り、`/api/health` は入口が先に答える)
+- `Origin` は今の店の正式な origin と比べる (正式でない Host は先に 301)。メールのリンクも control の値で組む。`saas` では状態を変える要求で `Origin` が無く `Sec-Fetch-Site` も `same-origin` でないものを断る。外す口は 1 か所の一覧 (Stripe の Webhook と、後で SES の知らせ。OIDC の戻りは GET なので下の GET の一覧で守り、`/api/health` は入口が先に答える)
 - 全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY` (`single` でも)。GET で状態を変える口は一覧のもの (`/staff/square`・`/login/complete`・OIDC の戻り) だけで、`Sec-Fetch-Dest` が `document` でないと断る (OIDC の戻りと `/login/complete` は、あって `document` でないときだけ。「PR 9」「PR 10a」)。`/staff/square` は 1 回きりの値を注文に書いて照らす
 
-独自ドメイン: Cloudflare for SaaS。
+独自ドメイン: Cloudflare for SaaS (「PR 18」)。`SAAS_BASE_DOMAIN` は他と共有しない専用の登録ドメインの apex。
 
-- 持ち主の確認は毎回新しい **TXT だけ** (HTTP の方法は、DNS に残った CNAME を別の店が乗っ取れる)。`SAAS_BASE_DOMAIN` と `MAIL_FROM_DOMAIN` の配下・他の店のものは断る
-- 替えたら古いものは残して 301、外す・店を消すときは Custom Hostname も消す。`SAAS_BASE_DOMAIN` は他と共有しない専用の登録ドメインの apex。店の独自ドメインはサブドメインだけ
 
 ## 3. 店の管理者のログイン
 
@@ -708,7 +727,7 @@ v2 にして残る穴 (作る前に確かめる):
 15. 全額の返金で手数料を返す (上の「PR 15」)。適格請求書は 15b (Stripe の Invoicing と、決まった 1 つの税率 (10%・税込み)。持ち主の決定)
 16. メール: SES の SMTP・差出人と表示名・送信のサブドメイン・届かなかったアドレスは SES に (上の「PR 16」)
 17. 店を止める・報告と問い合わせ (上の「PR 17a」)。特商法の表記と最終確認は 17b、上限は 17c (上の「PR 17b」「PR 17c」)
-18. 独自ドメイン (Cloudflare for SaaS、TXT だけ)
+18. 独自ドメイン (Cloudflare for SaaS。上の「PR 18」)
 19. `import-shop` と手順 (古いアカウントの返金の扱いを含む)
 20. 全部の店の注文の一覧 (`account.`)・月額 (Stripe Billing)・R2 (要るものから)
 21. 一般の OIDC (店が自分の IdP を登録する)

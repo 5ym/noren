@@ -26,6 +26,10 @@ public static class AppHost
     /// <summary>saas の店の origin</summary>
     public static string SaasShop(string slug) => $"http://{slug}.{SaasBase}";
 
+    /// <summary>店の独自ドメインの e2e のドメインと origin (docs/saas.md の「PR 18」)。*.localhost なので Chromium は 127.0.0.1 に引き、安全な origin として扱う</summary>
+    public const string CustomDomain = "shop.e2e.localhost";
+    public static readonly string CustomOrigin = $"http://{CustomDomain}:4176";
+
     /// <summary>リポジトリの直下 (Noren.slnx のあるところ)</summary>
     public static readonly string Root = FindRoot();
 
@@ -172,6 +176,12 @@ public static class AppHost
             ["SMTP_STARTTLS"] = "false",
             ["SMTP_USER"] = "shop",
             ["SMTP_PASSWORD"] = "secret",
+            // 独自ドメインは偽の Cloudflare と偽の DNS over HTTPS へ (docs/saas.md の「PR 18」)
+            ["CLOUDFLARE_API_TOKEN"] = "cf-e2e",
+            ["CLOUDFLARE_ZONE_ID"] = "zone-e2e",
+            ["CUSTOM_DOMAIN_TARGET"] = "shops.saas.test",
+            ["CLOUDFLARE_API_URL"] = Side.CloudflareApi,
+            ["DNS_JSON_URL"] = Side.DnsJson,
         }) saasStart.Environment[k] = v;
         saas = Process.Start(saasStart) ?? throw new InvalidOperationException("dotnet run (saas) を起動できません");
         await WaitHealthy(saas, "http://127.0.0.1:4176");
