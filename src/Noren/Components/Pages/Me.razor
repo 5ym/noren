@@ -43,7 +43,7 @@
     }
     else if (buyer is not null)
     {
-        <p class="muted small">@(buyer.Email ?? OidcConfig.Name) でログインしています</p>
+        <p class="muted small">@(buyer.Email ?? (saas ? $"{Buyers.ProviderName(buyer.Provider)} のアカウント" : OidcConfig.Name)) でログインしています</p>
         @if (orders.Count == 0)
         {
             <p>ご注文はありません。</p>
@@ -61,7 +61,20 @@
                 }
             </ul>
         }
-        @if (Buyers.CanLink(buyer))
+        @if (saas && Buyers.CanLink(buyer))
+        {
+            @* saas のアドレスの欄は auth. に (docs/saas.md の「PR 11b」)。10 分は auth の控えの時刻から *@
+            <form method="post" action="/me/start">
+                <input type="hidden" name="link" value="1" />
+                <button type="submit" class="btn primary">メールアドレスをつなぐ</button>
+            </form>
+            <p class="muted small">つなぐと、そのアドレスのご注文もここに出ます。</p>
+        }
+        else if (saas && buyer.Email is null)
+        {
+            <p class="muted small">メールアドレスをつなぐには、ログアウトしてからもう一度ログインしてください (10 分のうちにつなげます)。</p>
+        }
+        else if (Buyers.CanLink(buyer))
         {
             <h2>@OidcConfig.Name のアカウントにメールアドレスをつなぐ</h2>
             <p class="muted small">つなぐと、そのアドレスのご注文もここに出ます。</p>

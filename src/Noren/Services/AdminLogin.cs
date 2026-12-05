@@ -151,32 +151,7 @@ public static partial class AdminLogin
         {
             auth.AddOpenIdConnect(idp.Provider, o =>
             {
-                Oidc.Protocol(o, idp.Issuer, idp.ClientId, idp.ClientSecret, "openid profile", CallbackPath(idp.Provider));
-                // 会場の共用の端末のため、毎回アカウントを選ばせる (auth は控えを持たない。前の人の IdP のセッションで入らない)
-                o.Prompt = "select_account";
-                if (idp.Provider == Google)
-                {
-                    // Google の ID トークンの iss は https の無い書き方のこともある
-                    if (idp.Issuer == AdminIdp.GoogleIssuer) o.TokenValidationParameters.ValidIssuers = [AdminIdp.GoogleIssuer, "accounts.google.com"];
-                }
-                else
-                {
-                    Common(o, idp.Issuer);
-                }
-                // auth の Host のクッキー。兄弟の店から上書きされないよう __Host- で、要求が http でも Secure
-                o.CorrelationCookie.Name = "__Host-noren_corr.";
-                o.NonceCookie.Name = "__Host-noren_nonce.";
-                foreach (var cookie in new[] { o.CorrelationCookie, o.NonceCookie })
-                {
-                    cookie.Path = "/";
-                    cookie.SecurePolicy = CookieSecurePolicy.Always;
-                }
-                // 戻り先は設定から組む (Host から組まない)。コードの引き換えのときもこの値を使う
-                o.Events.OnRedirectToIdentityProvider = ctx =>
-                {
-                    ctx.ProtocolMessage.RedirectUri = saas.AuthOrigin + CallbackPath(idp.Provider);
-                    return Task.CompletedTask;
-                };
+                Configure(o, idp, saas, "openid profile", CallbackPath(idp.Provider));
                 o.Events.OnTokenValidated = ctx =>
                 {
                     if (!Oidc.Signed(ctx))
@@ -217,6 +192,40 @@ public static partial class AdminLogin
             });
         }
         return services;
+    }
+
+    /// <summary>
+    /// auth. の IdP のハンドラの組み立て (管理者と買う人で同じ。docs/saas.md の「PR 10a」「PR 10b」「PR 11b」)。
+    /// プロトコルと署名・発行元の確かめ方・毎回アカウントを選ばせる・__Host- のクッキー・戻り先を設定から組む。誰を通すか (Events.OnTokenValidated) は呼ぶ側
+    /// </summary>
+    internal static void Configure(OpenIdConnectOptions o, AdminIdp idp, SaasConfig saas, string scope, string callbackPath)
+    {
+        Oidc.Protocol(o, idp.Issuer, idp.ClientId, idp.ClientSecret, scope, callbackPath);
+        // 会場の共用の端末のため、毎回アカウントを選ばせる (前の人の IdP のセッションで入らない)
+        o.Prompt = "select_account";
+        if (idp.Provider == Google)
+        {
+            // Google の ID トークンの iss は https の無い書き方のこともある
+            if (idp.Issuer == AdminIdp.GoogleIssuer) o.TokenValidationParameters.ValidIssuers = [AdminIdp.GoogleIssuer, "accounts.google.com"];
+        }
+        else
+        {
+            Common(o, idp.Issuer);
+        }
+        // auth の Host のクッキー。兄弟の店から上書きされないよう __Host- で、要求が http でも Secure
+        o.CorrelationCookie.Name = "__Host-noren_corr.";
+        o.NonceCookie.Name = "__Host-noren_nonce.";
+        foreach (var cookie in new[] { o.CorrelationCookie, o.NonceCookie })
+        {
+            cookie.Path = "/";
+            cookie.SecurePolicy = CookieSecurePolicy.Always;
+        }
+        // 戻り先は設定から組む (Host から組まない)。コードの引き換えのときもこの値を使う
+        o.Events.OnRedirectToIdentityProvider = ctx =>
+        {
+            ctx.ProtocolMessage.RedirectUri = saas.AuthOrigin + callbackPath;
+            return Task.CompletedTask;
+        };
     }
 
     /// <summary>

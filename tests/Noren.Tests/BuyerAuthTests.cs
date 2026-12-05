@@ -63,12 +63,15 @@ public class BuyerAuthTests
         public required HttpClient Client { get; init; }
         public required FakeMail Mail { get; init; }
         public required FakeSiteverify Siteverify { get; init; }
+        /// <summary>偽の Google と偽の Microsoft (買う人の IdP。Start(idps: true) のときだけ)</summary>
+        public OidcLoginTests.FakeIdp? Google { get; init; }
+        public OidcLoginTests.FakeIdp? Ms { get; init; }
         public Buyers Buyers => P.Shops.Buyers;
         /// <summary>Host ごとのクッキー (Set-Cookie をそのまま覚える)</summary>
         public Dictionary<string, Dictionary<string, string>> Jar { get; } = [];
         public List<string> SetCookies { get; } = [];
 
-        public static async Task<App> Start(bool turnstile = true)
+        public static async Task<App> Start(bool turnstile = true, bool idps = false)
         {
             var p = new AdminLoginTests.Platform();
             var mail = new FakeMail();
@@ -82,7 +85,15 @@ public class BuyerAuthTests
             b.Services.AddNorenOidc(single);
             b.Services.AddAdminLogin(p.Config, single);
             var config = turnstile ? new TurnstileConfig("site-key", "secret", "https://verify.test/siteverify") : null;
-            b.Services.AddSaasBuyerLogin(p.Config, config, null);
+            OidcLoginTests.FakeIdp? google = null, ms = null;
+            if (idps)
+            {
+                google = await OidcLoginTests.FakeIdp.Start();
+                ms = await OidcLoginTests.FakeIdp.Start(microsoft: true);
+            }
+            b.Services.AddSaasBuyerLogin(p.Config, config, null,
+                google is null ? null : new AdminIdp(AdminLogin.Google, google.Issuer, OidcLoginTests.ClientId, OidcLoginTests.ClientSecret),
+                ms is null ? null : new AdminIdp(AdminLogin.Microsoft, ms.Issuer, OidcLoginTests.ClientId, OidcLoginTests.ClientSecret));
             if (config is not null)
             {
                 // 後に入れたものが使われる
@@ -100,19 +111,21 @@ public class BuyerAuthTests
             web.MapBuyerHandoff(p.Config);
             web.MapGet("/admin/{**rest}", () => "admin page");
             await web.StartAsync();
-            return new App { P = p, Web = web, Mail = mail, Siteverify = verify, Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) };
+            return new App { P = p, Web = web, Mail = mail, Siteverify = verify, Google = google, Ms = ms, Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) };
         }
 
         public async Task<HttpResponseMessage> Send(HttpMethod method, string url, Action<HttpRequestMessage>? edit = null)
         {
             var u = new Uri(url);
-            using var req = new HttpRequestMessage(method, new Uri(Web.Urls.First() + u.PathAndQuery));
-            req.Headers.Host = u.Host;
-            if (Jar.TryGetValue(u.Host, out var jar) && jar.Count > 0)
+            // 偽の IdP はそのまま、店と auth は 127.0.0.1 へ (Host ヘッダを付けて)
+            var local = u.Host.EndsWith(Base, StringComparison.Ordinal);
+            using var req = new HttpRequestMessage(method, local ? new Uri(Web.Urls.First() + u.PathAndQuery) : u);
+            if (local) req.Headers.Host = u.Host;
+            if (local && Jar.TryGetValue(u.Host, out var jar) && jar.Count > 0)
                 req.Headers.Add("Cookie", string.Join("; ", jar.Select(kv => $"{kv.Key}={kv.Value}")));
             edit?.Invoke(req);
             var res = await Client.SendAsync(req);
-            if (res.Headers.TryGetValues("Set-Cookie", out var cookies))
+            if (local && res.Headers.TryGetValues("Set-Cookie", out var cookies))
             {
                 var j = Jar.TryGetValue(u.Host, out var found) ? found : Jar[u.Host] = [];
                 foreach (var c in cookies)
@@ -185,6 +198,8 @@ public class BuyerAuthTests
             Client.Dispose();
             await Web.DisposeAsync();
             P.Dispose();
+            if (Google is not null) await Google.DisposeAsync();
+            if (Ms is not null) await Ms.DisposeAsync();
         }
     }
 

@@ -40,16 +40,16 @@ public static class AppHost
 
     /// <summary>
     /// saas のアプリが標準出力に出した、最後のログインのメールのコード (出るまで待つ)。
-    /// 宛先はログに出ないので、saas のテストは 1 つずつ流す (NotInParallel)
+    /// 宛先はログに出ないので、saas のテストは 1 つずつ流す (NotInParallel)。marker があれば、それを含むメールだけ
     /// </summary>
-    public static async Task<string> SaasMailCode()
+    public static async Task<string> SaasMailCode(string? marker = null)
     {
         var until = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < until)
         {
             lock (SaasLines)
             {
-                var code = SaasLines.Select(l => System.Text.RegularExpressions.Regex.Match(l, @"コード: (\d{6})")).LastOrDefault(m => m.Success);
+                var code = SaasLines.Where(l => marker is null || l.Contains(marker, StringComparison.Ordinal)).Select(l => System.Text.RegularExpressions.Regex.Match(l, @"コード: (\d{6})")).LastOrDefault(m => m.Success);
                 if (code is not null) return code.Groups[1].Value;
             }
             await Task.Delay(200);
