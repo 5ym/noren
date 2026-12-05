@@ -104,7 +104,7 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 
 - `TURNSTILE_VERIFY_URL` は手元と e2e の偽の siteverify のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない。手元で本物を試すなら Cloudflare のテスト用のキーを使う
 - `CLIENT_IP_HEADER` があれば、その IP を siteverify にも渡し、IP ごとの上限もかける
-- `saas` のメールは PR 16 (SES) まで送らないので、本物の客にはまだ使えない (検証の環境だけ)。中身 (コードとリンク) は `SAAS_BASE_DOMAIN` が `localhost` のときだけ標準出力に出す
+- ログインのメールは下の「`saas` のメール (Amazon SES)」から送る。ログインのメールはプラットフォーム全体で 1 時間 1000 通まで (超えると全部の店のログインのメールがその 1 時間止まる。答えはいつも「送りました」)
 - 上の管理者の Google・Microsoft の登録があれば、買う人も同じクライアントで Google・Microsoft のボタンから入れる ([docs/saas.md](saas.md) の「PR 11b」)。戻り先の `/oidc/buyer-google`・`/oidc/buyer-microsoft` をクライアントに足しておく (足さないと IdP が戻り先の違いで断る)。アドレスでつなぐのは Google の確かめた `@gmail.com` か `hd` の合うアドレスだけで、Microsoft の人はアドレスの無い人になり、10 分のうちにメールのコードでつなげる
 - 一度ログインすると `auth.` に 30 日の控えが残り、ほかの店では「(店の host) に知らせてログインする」を押すだけで入れる。店でログアウトすると、その控えと、そこから入った店の控えも消える
 
@@ -115,6 +115,22 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 - 587 番は STARTTLS、465 番は最初から TLS。認証は AUTH LOGIN(`SMTP_USER` / `SMTP_PASSWORD`)。
   `SMTP_USER` を空にすると認証しない(IP で許可するリレー向け)
 - 差出人(`MAIL_FROM`)のドメインには SPF・DKIM・DMARC を設定しておく。届かない・迷惑メールに入るのはたいていここ
+
+### `saas` のメール (Amazon SES)
+
+`saas` のメールは、プラットフォームの送信ドメインから Amazon SES の SMTP で送る ([docs/saas.md](saas.md) の「PR 16」)。店のメールは「店の名前 (via `SERVICE_NAME`) <noreply@`MAIL_FROM_DOMAIN`>」で Reply-To が店の問い合わせ先、ログインのメールは「`SERVICE_NAME` <noreply@login.`MAIL_FROM_DOMAIN`>」。店への注文の控えは送らない (注文は管理画面にある)。プラットフォームの運営者が 1 回だけ設定する:
+
+1. SES (東京など 1 つのリージョン) で、ドメインの ID を 2 つ作る: `MAIL_FROM_DOMAIN` と `login.<MAIL_FROM_DOMAIN>`。どちらも Easy DKIM の CNAME を DNS に入れる (2 組)。Return-Path は SES の既定のままでよい (DMARC は DKIM で揃う)。`MAIL_FROM_DOMAIN` に DMARC のレコードを入れる。`MAIL_FROM_DOMAIN` は `SAAS_BASE_DOMAIN` と同じでもその下でもないドメインにする (起動しない)
+2. 本番のアクセス (サンドボックスを出る) を申し込む。1 日の上限は、注文のメールの見込みに 24000 通 (ログインのメールの上限) を足したより大きくしておく
+3. アカウントの抑止リストは **バウンスだけ** にする (`aws sesv2 put-account-suppression-attributes --suppressed-reasons BOUNCE`)。苦情を入れると、1 つの店のメールを迷惑と押した人が、どの店のログインのコードも受け取れなくなる
+4. 「SMTP の設定」で SMTP の資格情報を作る。IAM のユーザーには `ses:SendRawEmail` を上の 2 つの ID だけに許す。エンドポイント (`email-smtp.<region>.amazonaws.com`) を `SMTP_HOST`、資格情報を `SMTP_USER` / `SMTP_PASSWORD` に。`SMTP_PORT` は 587 (既定。STARTTLS) か 465
+5. `MAIL_FROM_DOMAIN` と `SERVICE_NAME` (1〜64 文字) を入れる。どれかが無いと `saas` は起動しない (`SAAS_BASE_DOMAIN` が `localhost` のときだけ、`SMTP_*` が無ければ標準出力に出し、`SMTP_STARTTLS=false` を受ける)
+6. 任意: 2 つの ID に別々の configuration set を既定として付ける (送った数・バウンス・苦情を分けて見る。noren は configuration set を選ばない)
+
+- 届かなかったアドレスは SES が抑止リストに入れ、noren は何も持たない。抑止リストのアドレスへのメールは SES が受けてから捨てるので、客から「ログインのコードが届かない」「注文のメールが来ない」と言われたら、SES のコンソールか `aws sesv2 delete-suppressed-destination --email-address <アドレス>` で外す
+- SES が断った (上限・1 秒の通数を超えた) ときは、決済の注文のメールは Webhook の 500 で Stripe が再送し、申し込みと予約のメールはログだけ (注文は残り、客は注文のページを持つ)、ログインのメールは送れない (客は送り直す)。失敗のログには SES の答えの文を出さない (宛先が入ることがある)。段階と番号だけ
+- 1 通は 40 MB まで。添付は 20 MB まで (base64 で約 27 MB) なので収まる
+- `saas` の申し込みと予約は、ログインしてアドレスのある買う人だけ (確かめていないアドレスに送らない)。買う人のログイン (Turnstile) が無ければ、申し込みと予約のボタンは出ない
 
 ## Square POS(当日販売、任意)
 

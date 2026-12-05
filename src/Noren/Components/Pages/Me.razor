@@ -167,7 +167,8 @@
 
     async Task Send()
     {
-        if (buyers is null) return;
+        // 店ごとの送り手で送るのは single だけ (saas のログインのメールは auth. から。docs/saas.md の「PR 16」)
+        if (buyers is null || Shop.Origin is not null) return;
         // 答えはいつも同じ (アドレスの有無も上限も漏らさない)
         message = "メールを送りました。届いたコードを入れるか、メールのリンクを開いてください。";
         askCode = true;

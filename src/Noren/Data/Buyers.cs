@@ -42,6 +42,8 @@ public sealed class Buyers(Db control)
     const int PerAddressDaily = 10;
     const int PerIpHourly = 20;
     const int ShopHourly = 100;
+    /// <summary>saas のログインのメールのプラットフォーム全体の上限 (SES の送信の上限を注文のメールと分け合うため。docs/saas.md の「PR 16」)</summary>
+    const int PlatformHourly = 1000;
     const long Hour = 60 * 60 * 1000;
     const long Day = 24 * Hour;
 
@@ -88,7 +90,9 @@ public sealed class Buyers(Db control)
             // 店全体の上限は店ごとに数える (saas で 1 つの店への濫用が、ほかの店のログインを止めないため。single は shopId の無い行どうし)
             var total = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS @shopId", new { since, shopId }, tx);
             var perIp = ip is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE ip = @ip AND createdAt > @since", new { ip, since }, tx);
-            if (perAddress >= PerAddressHourly || perAddressDay >= PerAddressDaily || total >= ShopHourly || perIp >= PerIpHourly) return false;
+            // saas (店のある確認) は店を問わずにも数える。行は 24 時間で消えるので索引は要らない
+            var platform = shopId is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS NOT NULL", new { since }, tx);
+            if (perAddress >= PerAddressHourly || perAddressDay >= PerAddressDaily || total >= ShopHourly || perIp >= PerIpHourly || platform >= PlatformHourly) return false;
             c.Execute(
                 """
                 INSERT INTO login_challenge (id, email, bindHash, codeHash, linkHash, ip, failures, createdAt, expiresAt, linkBuyerId, shopId, handoffHash)
@@ -580,7 +584,7 @@ public static class BuyerServices
 
     /// <summary>
     /// saas の買う人のログイン (docs/saas.md の「PR 11a」)。Turnstile があるときだけ開き、control の DB は店と同じもの。
-    /// auth のメールはプラットフォームから送る (PR 16 まではログインに出すだけ)
+    /// auth のメールはプラットフォームから送る (SES。docs/saas.md の「PR 16」)
     /// </summary>
     public static IServiceCollection AddSaasBuyerLogin(this IServiceCollection services, SaasConfig saas, TurnstileConfig? turnstile, string? ipHeader, params AdminIdp?[] idps)
     {

@@ -214,10 +214,57 @@ public class SaasTests
         foreach (var bad in new[] { "https://shop.test", "shop.test\n", "shop.test/", "Shop.test", "shop.test.", ".shop.test", "shop..test" })
             await Assert.That(() => SaasConfig.From(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", bad)))).Throws<InvalidOperationException>().Because(bad);
         foreach (var name in SaasConfig.Unsplit)
-            await Assert.That(() => SaasConfig.From(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", "shop.test"), (name, "x")))).Throws<InvalidOperationException>().Because(name);
-        var config = SaasConfig.From(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", "shop.test"), ("DB_PATH", "/data/noren.db")))!;
+            await Assert.That(() => SaasConfig.From(WithMail(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", "shop.test"), (name, "x"))))).Throws<InvalidOperationException>().WithMessageContaining(name).Because(name);
+        var config = SaasConfig.From(WithMail(Env(("NOREN_MODE", "saas"), ("SAAS_BASE_DOMAIN", "shop.test"), ("DB_PATH", "/data/noren.db"))))!;
         await Assert.That(config.ShopsDir).IsEqualTo(Path.GetFullPath("/data/shops"));
         await Assert.That(config.ControlPath).IsEqualTo(Path.GetFullPath("/data/control.db"));
         await Assert.That(config.Scheme).IsEqualTo("https");
+        await Assert.That(config.MailFromDomain).IsEqualTo("mail.test");
+        await Assert.That(config.ServiceName).IsEqualTo("Noren");
+    }
+
+    /// <summary>saas の起動に要るメールの設定 (docs/saas.md の「PR 16」)。テストの環境の既定</summary>
+    internal static string? MailEnv(string name) => name switch
+    {
+        "MAIL_FROM_DOMAIN" => "mail.test",
+        "SERVICE_NAME" => "Noren",
+        "SMTP_HOST" => "email-smtp.test",
+        "SMTP_USER" => "user",
+        "SMTP_PASSWORD" => "secret",
+        _ => null,
+    };
+
+    static Func<string, string?> WithMail(Func<string, string?> env) => name => env(name) ?? MailEnv(name);
+
+    [Test]
+    public async Task saasのメールの設定()
+    {
+        // 上書きする値 (null は「無い」)
+        static Func<string, string?> Env(string domain, params (string Key, string? Value)[] values) => name =>
+            name switch
+            {
+                "NOREN_MODE" => "saas",
+                "SAAS_BASE_DOMAIN" => domain,
+                _ => values.Any(v => v.Key == name) ? values.First(v => v.Key == name).Value : MailEnv(name),
+            };
+
+        await Assert.That(SaasConfig.From(Env("shop.test"))).IsNotNull();
+        foreach (var name in new[] { "MAIL_FROM_DOMAIN", "SERVICE_NAME", "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD" })
+            await Assert.That(() => SaasConfig.From(Env("shop.test", (name, null)))).Throws<InvalidOperationException>().Because(name);
+        foreach (var bad in new[] { "Mail.test", "mail.test:25", "mail.test.", "https://mail.test", "shop.test", "mail.shop.test" })
+            await Assert.That(() => SaasConfig.From(Env("shop.test", ("MAIL_FROM_DOMAIN", bad)))).Throws<InvalidOperationException>().Because(bad);
+        // SAAS_BASE_DOMAIN が送信ドメインの下なのはよい
+        await Assert.That(SaasConfig.From(Env("shop.mail.test"))).IsNotNull();
+        foreach (var bad in new[] { " ", new string('a', 65), "a\nb" })
+            await Assert.That(() => SaasConfig.From(Env("shop.test", ("SERVICE_NAME", bad)))).Throws<InvalidOperationException>();
+        await Assert.That(() => SaasConfig.From(Env("shop.test", ("SMTP_STARTTLS", "false")))).Throws<InvalidOperationException>();
+        await Assert.That(() => SaasConfig.From(Env("shop.test", ("SMTP_PORT", "2465")))).Throws<InvalidOperationException>();
+        await Assert.That(SaasConfig.From(Env("shop.test", ("SMTP_PORT", "465")))).IsNotNull();
+        // MAIL_FROM は今も受けない
+        await Assert.That(() => SaasConfig.From(Env("shop.test", ("MAIL_FROM", "a@mail.test")))).Throws<InvalidOperationException>();
+        // localhost は SMTP_* が無くてよく (標準出力)、平文と任意の port を受ける
+        var local = SaasConfig.From(Env("localhost:4176", ("SMTP_HOST", null), ("SMTP_USER", null), ("SMTP_PASSWORD", null)))!;
+        await Assert.That(local.Local).IsTrue();
+        await Assert.That(SaasConfig.From(Env("localhost:4176", ("SMTP_STARTTLS", "false"), ("SMTP_PORT", "4175")))).IsNotNull();
     }
 }

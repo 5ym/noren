@@ -35,26 +35,26 @@ public static class AppHost
     static Process? app;
     static Process? saas;
 
-    /// <summary>saas のアプリの標準出力の行</summary>
-    static readonly List<string> SaasLines = [];
+
+    /// <summary>saas のアプリの MAIL_FROM_DOMAIN。ログインのメールは noreply@login.ここ、店のメールは noreply@ここ (docs/saas.md の「PR 16」)</summary>
+    public const string SaasMailDomain = "mail.test";
 
     /// <summary>
-    /// saas のアプリが標準出力に出した、最後のログインのメールのコード (出るまで待つ)。
-    /// 宛先はログに出ないので、saas のテストは 1 つずつ流す (NotInParallel)。marker があれば、それを含むメールだけ
+    /// saas のアプリが偽の SMTP に送った、最後のログインのメールのコード (届くまで待つ)。
+    /// 差出人は noreply@login.&lt;MAIL_FROM_DOMAIN&gt; だけを見る。marker があれば、それを含むメールだけ
     /// </summary>
     public static async Task<string> SaasMailCode(string? marker = null)
     {
         var until = DateTime.UtcNow.AddSeconds(15);
         while (DateTime.UtcNow < until)
         {
-            lock (SaasLines)
-            {
-                var code = SaasLines.Where(l => marker is null || l.Contains(marker, StringComparison.Ordinal)).Select(l => System.Text.RegularExpressions.Regex.Match(l, @"コード: (\d{6})")).LastOrDefault(m => m.Success);
-                if (code is not null) return code.Groups[1].Value;
-            }
+            var code = Side.Mails()
+                .Where(m => m.From == $"noreply@login.{SaasMailDomain}" && (marker is null || m.Text.Contains(marker, StringComparison.Ordinal)))
+                .Select(m => System.Text.RegularExpressions.Regex.Match(m.Text, @"コード: (\d{6})")).LastOrDefault(m => m.Success);
+            if (code is not null) return code.Groups[1].Value;
             await Task.Delay(200);
         }
-        throw new TimeoutException("ログインのメールが標準出力に出ない");
+        throw new TimeoutException("ログインのメールが偽の SMTP に届かない");
     }
 
     static string FindRoot()
@@ -161,17 +161,16 @@ public static class AppHost
             ["STRIPE_WEBHOOK_SECRET"] = Helpers.WebhookSecret,
             ["STRIPE_API_URL"] = Side.Url,
             ["PLATFORM_FEE_PERCENT"] = "10",
+            // メールは偽の SMTP へ (本物の SES の代わり。docs/saas.md の「PR 16」)
+            ["MAIL_FROM_DOMAIN"] = SaasMailDomain,
+            ["SERVICE_NAME"] = "Noren E2E",
+            ["SMTP_HOST"] = "127.0.0.1",
+            ["SMTP_PORT"] = Side.SmtpPort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["SMTP_STARTTLS"] = "false",
+            ["SMTP_USER"] = "shop",
+            ["SMTP_PASSWORD"] = "secret",
         }) saasStart.Environment[k] = v;
-        // saas のメールは標準出力に出るだけ (PR 16 まで)。ログインのコードをそこから読む
-        saasStart.RedirectStandardOutput = true;
         saas = Process.Start(saasStart) ?? throw new InvalidOperationException("dotnet run (saas) を起動できません");
-        saas.OutputDataReceived += (_, e) =>
-        {
-            if (e.Data is null) return;
-            Console.WriteLine(e.Data);
-            lock (SaasLines) SaasLines.Add(e.Data);
-        };
-        saas.BeginOutputReadLine();
         await WaitHealthy(saas, "http://127.0.0.1:4176");
 
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();

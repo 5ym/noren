@@ -148,4 +148,54 @@ public class SmtpTests
                 new MailMessage("c@d", "s", "t")))
             .Throws<Exception>().WithMessageContaining("535");
     }
+
+    [Test]
+    public async Task saasは答えの文を出さず_番号だけを投げる()
+    {
+        using var server = new FakeServer();
+        await Assert.That(() => Smtp.Send(
+                new SmtpOptions { Host = "127.0.0.1", Port = server.Port, User = "x", Password = "wrong", From = "a@b", StartTls = false, Redact = true },
+                new MailMessage("c@d", "s", "t")))
+            .Throws<Exception>().WithMessage("SMTP AUTH LOGIN (password): 535");
+    }
+
+    [Test]
+    public async Task 表示名はASCIIでも語にし_ReplyToを付け_件名の改行は空白()
+    {
+        var mime = Smtp.BuildMime("noreply@mail.test", new MailMessage("buyer@example.test", "【店】\r\n商品\n名", "本文"), DateTimeOffset.UnixEpoch, "id",
+            fromName: "Evil \"<x@evil.test>\", (via Noren)", replyTo: "shop@example.test");
+        var from = mime.Split("\r\n").First(l => l.StartsWith("From: ", StringComparison.Ordinal));
+        await Assert.That(from).StartsWith("From: =?UTF-8?B?");
+        await Assert.That(from).EndsWith(" <noreply@mail.test>");
+        await Assert.That(DecodeWords(from[6..from.LastIndexOf(" <", StringComparison.Ordinal)])).IsEqualTo("Evil \"<x@evil.test>\", (via Noren)");
+        await Assert.That(mime).Contains("\r\nReply-To: <shop@example.test>\r\n");
+        var subject = mime.Split("\r\n").First(l => l.StartsWith("Subject: ", StringComparison.Ordinal));
+        await Assert.That(DecodeWords(subject[9..])).IsEqualTo("【店】 商品 名");
+    }
+
+    [Test]
+    public async Task 件名に改行があっても送り_ReplyToの改行は断る()
+    {
+        using var server = new FakeServer();
+        await Smtp.Send(new SmtpOptions { Host = "127.0.0.1", Port = server.Port, From = "a@b.test", StartTls = false }, new MailMessage("c@d.test", "a\nb", "t"));
+        await server.Serving;
+        await Assert.That(server.Data.ToString()).Contains("Subject: a b\r\n");
+        await Assert.That(() => Smtp.Send(new SmtpOptions { Host = "127.0.0.1", Port = 1, From = "a@b.test", ReplyTo = "x@y.test\r\nBcc: z@z.test" }, new MailMessage("c@d.test", "s", "t")))
+            .Throws<ArgumentException>();
+    }
+
+    [Test]
+    public async Task saasの差出人の名前とReplyTo()
+    {
+        await Assert.That(SaasMail.ShopName("見本の店", "Noren")).IsEqualTo("見本の店 (via Noren)");
+        // 名前が消えればサービスの名前だけ
+        await Assert.That(SaasMail.ShopName("<@>", "Noren")).IsEqualTo("Noren");
+        // 制御・向きの文字・区切り・@<> を除く
+        await Assert.That(SaasMail.Clean($"a{(char)0x202E}b{(char)0x200B}c{(char)0x2028}d{(char)13}{(char)10}e@f<g>")).IsEqualTo("abcdefg");
+        // 64 文字まで (サロゲートペアを割らない)
+        await Assert.That(SaasMail.Clean(string.Concat(Enumerable.Repeat("🎫", 70)))).IsEqualTo(string.Concat(Enumerable.Repeat("🎫", 64)));
+        await Assert.That(SaasMail.ReplyTo("Shop@Example.test")).IsEqualTo("shop@example.test");
+        foreach (var bad in new[] { "", "a,b@x.test", "a>(@x.test", "a\"b@x.test", "info@例え.jp", "a@b" })
+            await Assert.That(SaasMail.ReplyTo(bad)).IsNull().Because(bad);
+    }
 }

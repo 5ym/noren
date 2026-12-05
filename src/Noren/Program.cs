@@ -80,7 +80,9 @@ if (saas is not null)
 {
     // control の DB をここで開く (版の移行に失敗すれば起動が止まる)
     app.Services.GetRequiredService<IShopResolver>();
-    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。メールの送信は店ごとにする PR まで閉じています (メールは標準出力に出します)");
+    app.Logger.LogWarning("NOREN_MODE=saas は検証用です (本物の客を受けるのは docs/saas.md の PR 17 のあと)");
+    if (Env.Get("SMTP_HOST") is null)
+        app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します (SAAS_BASE_DOMAIN が localhost のときだけ)");
     if (!StripeApi.Configured)
         app.Logger.LogWarning("STRIPE_SECRET_KEY が空です。店のオンライン決済は動きません");
     else if (Env.Get("STRIPE_WEBHOOK_SECRET") is null)
@@ -91,8 +93,6 @@ if (saas is not null)
         app.Logger.LogWarning("PLATFORM_ADMINS が空です。プラットフォームの管理の画面 (app.) には誰も入れません (ログインすると 403 に入れる値が出ます)");
     if (!app.Services.GetRequiredService<BuyerLoginConfig>().Enabled)
         app.Logger.LogWarning("TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY が揃っていません。買う人のログイン (/me) は開けません");
-    else if (saas.Scheme != "http")
-        app.Logger.LogWarning("買う人のログインを開きましたが、saas のメールは PR 16 まで送りません。ログインのメールは届きません (検証の環境だけで使ってください)");
     if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
         app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店ごとの上限だけ)");
 }

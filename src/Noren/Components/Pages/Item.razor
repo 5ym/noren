@@ -102,8 +102,15 @@
                     }
                     @if (free)
                     {
-                        @Contact
-                        <button type="submit" name="act" value="reserve" class="btn primary big full">申し込む</button>
+                        @if (CanReserve)
+                        {
+                            @Contact
+                            <button type="submit" name="act" value="reserve" class="btn primary big full">申し込む</button>
+                        }
+                        else
+                        {
+                            @ReserveLogin
+                        }
                     }
                     else
                     {
@@ -113,14 +120,21 @@
                         {
                             <p class="small muted">オンラインでのお支払いは準備中です。</p>
                         }
-                        @if (p.PayOnSite)
+                        @if (p.PayOnSite && ReserveShown)
                         {
                             <details class="fold" open="@reserving">
                                 <summary>当日払いで予約する(会場で現金)</summary>
                                 <div class="stack fold-in">
-                                    <p class="small">メールアドレスとお名前だけで予約できます。@(p.Kind == Kind.Ticket ? "入場" : "受け取り")のときに現金でお支払いください。</p>
-                                    @Contact
-                                    <button type="submit" name="act" value="reserve" class="btn full">当日払いで予約する</button>
+                                    <p class="small">@(Saas ? "ログインして、お名前だけで予約できます。" : "メールアドレスとお名前だけで予約できます。")@(p.Kind == Kind.Ticket ? "入場" : "受け取り")のときに現金でお支払いください。</p>
+                                    @if (CanReserve)
+                                    {
+                                        @Contact
+                                        <button type="submit" name="act" value="reserve" class="btn full">当日払いで予約する</button>
+                                    }
+                                    else
+                                    {
+                                        @ReserveLogin
+                                    }
                                 </div>
                             </details>
                         }
@@ -216,7 +230,26 @@
         }
         // 他の商品。一覧に戻らずに次を見られるように、最大 4 つ
         others = Products.List().Where(x => x.Slug != Slug).Take(4).ToList();
+        buyers = Services.GetService<Buyers>();
+        // 画面に要るのは saas だけ (single は送ったときに引く)
+        if (Saas) buyer = buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id);
+        // saas は買う人のアドレスを画面に載せるので、残さない (docs/saas.md の「PR 16」)
+        if (Saas) Http.Response.Headers.CacheControl = "no-store";
     }
+
+    Buyers? buyers;
+    Buyer? buyer;
+
+    /// <summary>saas (店に正式な origin がある)</summary>
+    bool Saas => Shop.Origin is not null;
+
+    /// <summary>
+    /// 申し込み・予約ができるか。saas はログインしていてアドレスのある買う人だけ (確かめていないアドレスにメールを送らない。docs/saas.md の「PR 16」)
+    /// </summary>
+    bool CanReserve => !Saas || buyer?.Email is not null;
+
+    /// <summary>予約の欄を出すか。saas で買う人のログインが閉じていれば出さない</summary>
+    bool ReserveShown => !Saas || buyers is not null;
 
     /// <summary>送り直したときに入力を戻す (数量と連絡先を打ち直させない)</summary>
     string Value(string name, string fallback) =>
@@ -227,7 +260,7 @@
     string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
 
     /// <summary>ログインしている買う人の key。注文をその人に結ぶ (docs/saas.md の「PR 7」)</summary>
-    string? BuyerKey() => Services.GetService<Buyers>()?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id)?.Key;
+    string? BuyerKey() => Saas ? buyer?.Key : buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id)?.Key;
 
     async Task Submit()
     {
@@ -249,7 +282,11 @@
             var origin = Site.Origin(Http.Request);
             if (act == "reserve")
             {
-                var order = await Checkout.Reserve(product, items, Selection.Contact(Form), origin, BuyerKey());
+                // saas はフォームのアドレスを読まず、ログインしている買う人の確かめたアドレスにする
+                var contact = !Saas ? Selection.Contact(Form)
+                    : buyer?.Email is { } email ? (email, Selection.Name(Form))
+                    : throw new SelectionException("ログインしてから申し込んでください");
+                var order = await Checkout.Reserve(product, items, contact, origin, BuyerKey());
                 target = $"/orders/{order.Token}?new=1";
             }
             else
@@ -266,11 +303,36 @@
         Nav.NavigateTo(target);
     }
 
+    /// <summary>saas で申し込めない人へ。ログインが閉じていれば準備中、ログインしていなければ /me へ、アドレスが無ければつなぐよう</summary>
+    RenderFragment ReserveLogin => @<div class="stack">
+        @if (buyers is null)
+        {
+            <p class="small muted">申し込みは準備中です。</p>
+        }
+        else if (buyer is null)
+        {
+            <a class="btn primary full" href="/me">ログインして申し込む</a>
+            <p class="small muted">ログインしたら、この画面に戻って申し込んでください。</p>
+        }
+        else
+        {
+            <a class="btn primary full" href="/me">メールアドレスをつないでください</a>
+            <p class="small muted">控えをメールで送るので、メールアドレスのあるアカウントで申し込めます。</p>
+        }
+    </div>;
+
     RenderFragment Contact => @<div class="contact stack">
-        <label class="field">
-            <span class="label">メールアドレス(注文ページのリンクを送ります)</span>
-            <input name="email" type="email" autocomplete="email" required maxlength="200" value="@Value("email", "")" />
-        </label>
+        @if (Saas)
+        {
+            <p class="small">控えは @buyer!.Email に送ります。</p>
+        }
+        else
+        {
+            <label class="field">
+                <span class="label">メールアドレス(注文ページのリンクを送ります)</span>
+                <input name="email" type="email" autocomplete="email" required maxlength="200" value="@Value("email", "")" />
+            </label>
+        }
         <label class="field">
             <span class="label">お名前</span>
             <input name="name" autocomplete="name" required maxlength="100" value="@Value("name", "")" />

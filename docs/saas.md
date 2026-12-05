@@ -226,7 +226,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 ## PR 11a: 買う人を `auth.` に載せる (メール・Turnstile・30 日の控え・初めての店の確認)
 
-`saas` で `/me` を開ける。ログインは `auth.<SAAS_BASE_DOMAIN>` で PR 6 のメールの確認をそのまま使い、PR 10a の引換券で店へ渡す。IdP (Google・Microsoft) とアドレスでつなぐ表 (§4) は PR 11b、Apple は後。`single` は変わらない。`saas` のメールは PR 16 まで標準出力なので、本物の客には使えない (検証の環境だけ)。
+`saas` で `/me` を開ける。ログインは `auth.<SAAS_BASE_DOMAIN>` で PR 6 のメールの確認をそのまま使い、PR 10a の引換券で店へ渡す。IdP (Google・Microsoft) とアドレスでつなぐ表 (§4) は PR 11b、Apple は後。`single` は変わらない。`saas` のメールは PR 16 から SES で送る。
 
 - **設定**: `TURNSTILE_SITE_KEY`・`TURNSTILE_SECRET_KEY` (`saas` だけが読む)。両方無ければ買う人のログインは閉じ (店の `/me` と auth の `/buyer*` は 404)、起動のときに警告する。片方だけなら起動しない。`TURNSTILE_VERIFY_URL` は偽の検証のためだけで、`SAAS_BASE_DOMAIN` が `localhost` のときしか受けない (既定は `https://challenges.cloudflare.com/turnstile/v0/siteverify`)。運用者は Cloudflare で Turnstile のウィジェットを作り、ホスト名に `auth.<SAAS_BASE_DOMAIN>` を入れる (deploy.md)
 - **control の版 5** (足すだけ): `login_challenge` に `shopId`・`handoffHash`、`login_ticket` と `session` に `authHash` (`session(authHash)` に索引)、`buyer_consent` (`buyerId`・`shopId` が主キー・`createdAt`)・`provision_log` (`id`・`buyerId`・`shopId`・`createdAt`。書くときに 3 年より前の行を消す)。`login_ticket.userId` は種類が `buyer` なら `buyer` の id
@@ -361,7 +361,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
   4. `related_object.id` の今の状態を `For(context)` で取り直す (Session・charge。refund は取り直して `charge` を読み、無ければ今と同じく 200 で捨てる)。展開 (`expand`) はしない (今の処理と同じ形のまま渡す)。取れなければ 500 (再送)
   5. 取り直したものを今の `single` と同じ処理 (Session ID で引く・金額・返金) に渡す。納品のリンクは店の正式な origin (`metadata[origin]` は読まない。店は自分のキーで書き換えられる)。`api.` の口は `ForBackground` を呼んでよい型の一覧に足す
 - **納品する前にそろえるもの**: (1) Session ID で注文を引く、(2) `currency` が `jpy` で `amount_total` が注文の金額 (ここまで今のまま)、(3) `saas` では、支払いの済んだ Session (入金待ちの記録も) で PaymentIntent を `For(context)` で 1 回取り (コンビニの期限もこの 1 回から読む。**取れなければ 500 で再送**させ、手数料を無いものとして読まない)、`application_fee_amount` (無ければ 0) が `feeAmount` (無ければ 0) と同じ。(3) が違えば金額の違いと同じく 200 で止め、納品しない (ログ。運用者がログを見る)。§5 の (4) (`application` がプラットフォーム) は見ない: 注文は noren がプラットフォームのキーで作った Session の ID でしか引けず、その Session の PaymentIntent はみなプラットフォームが作ったもの (店が自分で作った Checkout や Payment Links は注文に当たらず 200 で捨てる。`saas` ではよくあることなのでログは情報の段で、エラーにしない) なので、(1) が (4) を含む。設定 (`ca_…`) を 1 つ減らす (§5 の (4) はこの PR で外した)
-- 店への通知 (`NOTIFY_WEBHOOK_URL`) は `saas` では今も無い (ログだけ)。客へのメールは PR 16 まで標準出力。全額の返金で手数料を返すのは PR 15 (それまでは返さない。この PR の連結アカウントはコードとテストだけで作る)
+- 店への通知 (`NOTIFY_WEBHOOK_URL`) は `saas` では今も無い (ログだけ)。客へのメールは PR 16 で SES から送る。全額の返金で手数料を返すのは PR 15 (それまでは返さない。この PR の連結アカウントはコードとテストだけで作る)
 - 管理画面の注文の Stripe へのリンクは今のまま (`https://dashboard.stripe.com/[test/]payments/<PaymentIntent>`。店が自分の Stripe のダッシュボードにログインして開く。`test/` はプラットフォームのキーで決める)
 - 返金のイベントの錠 (`RefundGate`) はプロセスに 1 つのままで、全部の店の返金を 1 つずつ扱う (今は足りる)
 - 戻すとき: PR 12 のアプリは `saas` で `STRIPE_SECRET_KEY` があると起動しないので、キーを外してから戻す (`api.` は 404 になり、Stripe が 3 日再送する。3 日を過ぎたイベントは Stripe のダッシュボードのイベントから送り直す。deploy.md に書く)
@@ -391,7 +391,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 ## PR 15: 全額の返金で手数料を返す (`saas`)
 
-決めたことの 10 (全額の返金なら手数料を返す) だけをする。適格請求書は持ち主と専門家が決めてから別の PR にする (下)。`single` は変わらない。
+決めたことの 10 (全額の返金なら手数料を返す) だけをする。適格請求書は別の PR にする (下)。`single` は変わらない。
 
 - **いつ**: `saas` の返金のイベント (`v1.charge.refunded`・`v1.refund.updated`) で、PR 4 の引き方 (`paymentIntentId`、無ければ Session) で引いた noren の注文があり、その `feeAmount` が 0 より大きく、取り直した charge が全額の返金で、**その charge の返金 (`GET /v1/refunds?charge=<id>`、連結アカウントの側) に `pending`・`requires_action` が 1 つも無い**とき (一覧に続きがある `has_more` も決まっていないとみなす) (コンビニ・振込の返金は客が口座を入れるまで決まらず、失敗すると注文は戻り店がお金を持つ。決まっていない間は返さず 200 で、決まると来る `refund.updated` でまたここを通る)。注文を「返金済み」にするのと同じ道の続きで、注文が既に「返金済み」でも毎回する (再送で続きをやり直すため)。一部の返金では返さない
 - **何を**: 取り直した charge の `application_fee` (id。`feeAmount` があるのに無ければ、ログを出して 200) を、プラットフォームの側 (`StripePlatform`、`Stripe-Account` を付けない) で `GET /v1/application_fees/<id>` し、`refunded` が偽なら `POST /v1/application_fees/<id>/refunds` (額を付けない = 残りを全部) を `Idempotency-Key: noren-fee-refund-<id>` で呼ぶ。**noren には何も書かない** (返したかは Stripe の `refunded` が持つ。二度来ても、間に割り込んでも、Stripe の状態と鍵で 1 回になる)
@@ -401,12 +401,41 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 管理画面・注文の画面には出さない (店は自分の Stripe のダッシュボードで手数料の返金を見られる)
 - 運用者がすること (deploy.md): 制限付きキーなら Application Fees の読み取りと書き込み (refunds) を足す
 
-適格請求書 (月ごとの手数料の請求書・登録番号・税率ごとの税・返した手数料) は、この PR では作らない。Stripe の Invoicing・Tax で出せるかと、出し方 (誰に・いつ・何を載せるか) は持ち主が専門家と決める。
+適格請求書 (月ごとの手数料の請求書・登録番号・税率ごとの税・返した手数料) は、この PR では作らない。持ち主の決定 (2026-12-05) で、Stripe の Invoicing と Tax で出す (店ごとに月 1 枚の手数料の請求書など。登録番号などは設定の値。noren の状態は最小にし、Stripe の持つものを写さない)。作り方は PR 15b で決める。
 
 テスト:
 
 - 単体: 全額の返金で `application_fees/<id>` を取り、`refunded` が偽なら `refunds` を鍵つきで呼ぶ (`Stripe-Account` は付けない)。`refunded` が真なら呼ばない。一部の返金・手数料 0 の注文・注文の無い charge では呼ばない。返金が `pending` の間は返さず 200、`succeeded` になった `refund.updated` で返す。`account` が `context` と違う・手数料が 404 なら返さず 200。取れない・返せないときは 500 で、注文は「返金済み」のまま、再送で返す。返金の取り消しでは何もしない。`single` の返金は手数料に触れない
 - e2e: 偽の Stripe に application fee を足す。a の店で買って払い、全額の返金のイベント → 注文が「返金済み」で、偽の Stripe の手数料が返っている
+
+## PR 16: `saas` のメールを SES で送る
+
+`saas` の店のメール (客への注文の控え) と auth のログインのメールを、Amazon SES の SMTP の口からプラットフォームの送信ドメインで送る。**確かめていないアドレスには送らない。** `single` は変わらない (今の SMTP と `MAIL_FROM`。件名の改行だけ下のとおり)。control と店の DB の版は変えない。
+
+- **送り方**: SES の SMTP の口 (`email-smtp.<region>.amazonaws.com`) に今の `Smtp.Send` で渡し、依存を足さない (SDK・自前の署名と比べた表は PR に)。`saas` の `SMTP_PORT` は 587 (STARTTLS) か 465 (最初から TLS) だけを受ける (`localhost` のときは任意)。`saas` でも `SMTP_HOST`・`SMTP_PORT`・`SMTP_USER`・`SMTP_PASSWORD` を受ける (`Unsplit` から `SMTP_HOST` を外す。`MAIL_FROM`・`SHOP_MAIL_TO` は受けないまま)
+- **設定** (`saas`): `MAIL_FROM_DOMAIN` (小文字の host で port は無く、`SAAS_BASE_DOMAIN` の host と同じでもその下でもない。店の slug が送信のサブドメインを名乗れないため) と `SERVICE_NAME` (表示名に出すサービスの名前。1〜64 文字で制御文字は無い) と `SMTP_HOST`・`SMTP_USER`・`SMTP_PASSWORD` が要り、無い・形が違うと起動しない。ただし `SAAS_BASE_DOMAIN` の host が `localhost` のときだけ、`SMTP_*` は無くてよく (今のように標準出力に出す)、`SMTP_STARTTLS=false` を受ける (ほかでは起動しない。SES の鍵を平文で送らない)
+- **差出人** (`saas`。アドレスは設定だけから組み、店の値を入れない。From は表示名とアドレスを別々に `Smtp` へ渡し、文字列に組んで読み直さない):
+  - 店のメール: `<店の名前> (via <SERVICE_NAME>) <noreply@<MAIL_FROM_DOMAIN>>`。Reply-To は店の問い合わせ先で、`Buyers.Normalize` を通り `<>"(),;:[]\` を含まないときだけ `<addr>` で付ける
+  - ログインのメール: `<SERVICE_NAME> <noreply@login.<MAIL_FROM_DOMAIN>>` (送信のサブドメインを分け、受け取る側の評判を分ける。§4。SES のアカウントごと止まるのは防げないので、上の「確かめていないアドレスには送らない」で守る)
+  - 表示名は Unicode の Cc・Cf・Zl・Zp (制御・向きの文字・行と段落の区切り) と `@`・`<`・`>` を除き、店の名前は 64 文字までにして、ASCII でも必ず RFC 2047 の encoded-word にする (店の名前の `"`・`<`・`,` でアドレスを偽らせない。名前にアドレスらしいものを見せない)
+  - configuration set は noren で選ばない (運用者が SES で 2 つの ID の既定にする)
+- **確かめていないアドレスに送らない** (`saas`。プラットフォームの名前で他人のアドレスへ送らせると、苦情で SES のアカウントごと止まり全部の店のメールが止まるため):
+  - ログインのメールは今のとおり Turnstile と上限のあとで送る
+  - 決済の注文 (Checkout) のメールは今のとおり (お金を払わないと送れない。店が自分で払えば手数料だけで送れるが、店は招待だけで、店ごとの上限は PR 17)
+  - 申し込みと予約 (`Reserve`。今はログイン無しの口) は、`saas` ではログインしていてアドレスのある買う人だけができる。アドレスの欄は出さず (名前の欄は残す)、注文のアドレスはその人の確かめたアドレス (POST のときの控えから引く) にして、今のとおり控えを送る。ほかの人には申し込みのボタンの代わりに「ログインして申し込む」(`/me` へ。ログインしたら商品の画面へ自分で戻る。アドレスの無い人には「メールアドレスをつないでください」) を出し、POST も断る。買う人のログインが閉じていれば (Turnstile が無い) 申し込みのボタンを出さない (キーの無いときの購入のボタンと同じ)。申し込みでは、他人のアドレスでその人の上限を使い切る・一覧に混ぜることもできなくなる
+- **店への控え** (`saas`): 送らない (宛先の店の問い合わせ先は店の管理者が自由に書け、確かめていない。注文は管理画面にある。確かめた宛先と一緒に PR 17 で決める)。Reply-To は客が自分で返信するだけなので、確かめずに付ける
+- **ログ** (`saas`): SMTP の失敗のログと例外には、SES の答えの文 (宛先のアドレスが入ることがある) を入れず、段階と番号だけを出す
+- **件名の改行** (`single` でも): `Smtp` は件名の CR・LF を空白にする (店や商品の名前に改行が入っても注文のメールが止まらない)。宛先・差出人の改行は今のとおり断る
+- **届かなかったアドレス**: SES のアカウントの抑止リストに任せ、noren は何も持たない。理由は**バウンスだけ** (苦情を入れると、1 つの店のメールを迷惑と押した人が、どの店のログインのコードも受け取れなくなるため。deploy.md)。`mail_suppression`・EventBridge の受け口・送る箱 (`mail_outbox`・`mail_due`) は作らない。送れなければ今のとおり、決済の注文のメールは Webhook の 500 で Stripe が再送し、申し込みと予約はログだけで送り直さず (注文は残る)、ログインのメールは失敗しても上限に数える
+- **量**: ログインのメールはプラットフォーム全体で 1 時間 1000 通まで (control の `login_challenge` を店を問わず数える。行は 24 時間で消えるので索引は足さない。超えたら確認を作らず、答えは今のとおり「送りました」)。SES の送信の上限 (1 日と 1 秒の通数) は注文のメールと分け合うので、Turnstile を解かせて店を替え続けても注文のメールの分を使い切らせないため (超えると全部の店のログインのメールが 1 時間止まる。受け入れる)。本番の SES の 1 日の上限は、注文のメールの見込みに 24000 通を足したより大きくしておく (deploy.md)。SES が断ったときは上と同じ。店ごとの通数の上限は PR 17
+- 店の SMTP の持ち込み・「この店を報告する」・よく知られた名前の確認は作らない (PR 17 と後のプラン)
+- `Me.razor` の店ごとの送り手でのメールは `single` だけ (`saas` の `/me` はコードを送らない。今もフォームを出さないが、送る所でも `saas` を断る)
+- deploy.md: SES の手順 (2 つのドメインの ID とそれぞれの Easy DKIM・DMARC (DKIM で揃う。Return-Path は SES の既定のまま)・本番のアクセス・アカウントの抑止リストはバウンスだけ・SMTP の資格情報 (2 つの ID だけに送れる IAM)・任意の configuration set・抑止リストに入ったアドレスは、客から「コードが届かない」と言われたら SES のコンソールか `aws sesv2 delete-suppressed-destination` で外す・1 通は 40 MB まで (添付は今の 20 MB で収まる))
+
+テスト:
+
+- 単体: 設定 (`MAIL_FROM_DOMAIN`・`SERVICE_NAME` が無い・形が違う・`MAIL_FROM_DOMAIN` が `SAAS_BASE_DOMAIN` と同じかその下、`SMTP_HOST` が無い (`localhost` では通る)、`SMTP_STARTTLS=false` は `localhost` だけ、`MAIL_FROM` は今も断る)。店のメールの From と Reply-To (`"`・`<`・改行を含む店の名前でもアドレスは設定のまま。問い合わせ先の形が違えば Reply-To が無い。店への控えは無い)。ログインのメールの From (店の要求の中で送っても `login.`)。申し込みは、ログインしていない・アドレスの無い人は POST も断り、ログインした人はアドレスの欄が無くその人のアドレスへ送る (フォームの `email` は読まない)。買う人のログインが閉じていればボタンが無い。`SMTP_USER`・`SMTP_PASSWORD` が無いと起動しない (`localhost` は通る)。`SMTP_PORT` は 587・465 だけ。ログインのメールの全体の 1 時間 1000 通 (別の店の確認も数える。`single` は数えない)。件名の改行は空白。`single` の From と申し込みのメールは今のまま
+- e2e: `saas` のアプリを偽の SMTP につなぐ。ログインのコードは偽の SMTP のメールから読み、From が `noreply@login.<MAIL_FROM_DOMAIN>`。ログインした人が店で無料の商品を申し込むと、客への控えの From が `noreply@<MAIL_FROM_DOMAIN>` で Reply-To が店の問い合わせ先。ログインしていなければ申し込みのボタンの代わりに「ログインして申し込む」
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -433,7 +462,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 方向: 店ごとの SQLite (`SHOPS_DIR/<shopId>/`) と、店をまたぐものだけの共通の SQLite (`CONTROL_DB_PATH`)。セルフホストの DB がそのまま店 1 つ分。足りなくなったら PostgreSQL (Npgsql) へ。
 
-- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`mail_due`・`usage`・`audit`。形の変更は第 1 段の決まり
+- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`usage`・`audit`。形の変更は第 1 段の決まり
 - **一度使った slug は別の店に渡さない** (印刷した QR と古いリンクが他人の店へ行くため)。`shop_domain` は UNIQUE で、正式なものは店に 1 つ
 - `stripe_account` の id は UNIQUE で行を消さない (古いアカウントのイベントからも店を引くため)。入れるのはプラットフォームが作った id だけ。control の `session` は id をトークンのハッシュで持ち、**ハッシュ・今の店・種類 (管理か買う人か) の 3 つで引く**。役は控えに写さず毎回 `member` から引く
 - `single` は買う人のログインを開いたときだけ `DB_PATH` の横に `control.db` を作る。DataProtection の鍵 (店の SMTP のパスワードを包む) は Secret の証明書で包む。証明書も別にバックアップし、替えるときは古いものを `UnprotectKeysWithAnyCertificate` に残す
@@ -507,7 +536,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - Webhook は `api.` の 1 つの送り先。本文は信じない (第 1 段の決まり)。`context` で店を引き Stripe から読み直す。知らない `context` は 200 で捨て、読めなければ 500
 - **納品する前にそろえる** (「PR 13」): (1) Session ID、(2) `amount_total`、(3) `application_fee_amount` が `feeAmount`。§5 の下書きにあった (4) (`application` がプラットフォーム) は (1) が含むので外した。失効と未入金は (1) だけ
 - `livemode` がキーと違うイベントは捨てる。`saas` では `metadata[origin]` と `NOTIFY_WEBHOOK_URL` を読まない。店の Host の `/api/stripe/webhook` は何もせず 404 (「PR 13」)。手数料は全額の返金なら返す (`POST /v1/application_fees/<id>/refunds`、1 回だけ。店がダッシュボードで返すので `refund_application_fee` は付かない)
-- 月ごとの適格請求書 (登録番号・税率ごとの税・返した手数料): **まず Stripe の application fee と Invoicing・Tax で出せるかを確かめる。** noren の台帳 (`fee_ledger`) は Stripe でできない所だけ、その PR の設計レビューで決める。noren で計算するなら税の端数は 1 枚につき税率ごとに 1 回、写しは 7 年残す
+- 月ごとの適格請求書 (登録番号・税率ごとの税・返した手数料): **Stripe の Invoicing と Tax で出す** (持ち主の決定。「PR 15b」)。登録番号などは設定の値で、noren の状態は最小にし Stripe の持つものを写さない。確かめられない税の細部は「要確認 (税理士)」と書く
 
 v2 にして残る穴 (作る前に確かめる):
 
@@ -517,11 +546,11 @@ v2 にして残る穴 (作る前に確かめる):
 
 ## 6. メール
 
-方向: Amazon SES のプラットフォームの送信ドメインから送る。店の SMTP の持ち込みは上のプラン。`single` は今の SMTP。
+方向: Amazon SES のプラットフォームの送信ドメインから送る (「PR 16」)。店の SMTP の持ち込みは後のプラン。`single` は今の SMTP。
 
 - **表示名はいつも「店の名前 (via サービス名)」**、Reply-To は店。足元に「この店を報告する」。よく知られた名前の店は確認待ち
 - **店の SMTP の SSRF**: 引いたあとの IP で私的・ループバック・リンクローカル・クラスタの範囲を断り、その IP にそのままつなぐ。ポートは 25・465・587。店ごとの通知の Webhook も同じ守りと https だけ
-- 届かなかったアドレスはまず SES のアカウントの抑止リストに任せる。noren の `mail_suppression` と EventBridge の受け口は、注文に「届いていない」と出すなど SES でできない所だけ、その PR で決める。店ごとの通数の上限。超えても注文のメールは送る。`saas` では送る箱 (`mail_outbox`) に入れて Webhook には 200、送る側は control の `mail_due` だけを見る
+- 届かなかったアドレスは SES のアカウントの抑止リストに任せ、noren は持たない。送る箱 (`mail_outbox`・`mail_due`) も作らず、送れなければ Webhook の 500 で Stripe が再送する (「PR 16」)。店ごとの通数の上限は PR 17 (超えても注文のメールは送る)
 
 ## 7. 料金と上限
 
@@ -558,8 +587,8 @@ v2 にして残る穴 (作る前に確かめる):
 12. 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (招待だけ) は 12b
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
 14. 連結アカウントを作る・替える (v2 と Account Links)。決済できるかは写さず、そのときに Stripe から読む (上の「PR 14」)
-15. 全額の返金で手数料を返す (上の「PR 15」)。適格請求書は持ち主と専門家が決めてから (Stripe でできる所まで、足りない所だけ noren に)
-16. メール: 差出人・送る箱・上限・店の SMTP (SSRF)・届かなかったアドレスは SES でできない所だけ
+15. 全額の返金で手数料を返す (上の「PR 15」)。適格請求書は 15b (Stripe の Invoicing と Tax。持ち主の決定)
+16. メール: SES の SMTP・差出人と表示名・送信のサブドメイン・届かなかったアドレスは SES に (上の「PR 16」)
 17. 上限と使った量・アップロードの上限・特商法と最終確認・売り手の確認・店を止める・報告
 18. 独自ドメイン (Cloudflare for SaaS、TXT だけ)
 19. `import-shop` と手順 (古いアカウントの返金の扱いを含む)
@@ -581,7 +610,7 @@ e2e は 8 から店を 2 つと偽の IdP を 2 つ立て、`*.localhost` で開
 | 3  | 店の URL (2)                   | サブドメイン + 後で独自ドメイン、ログインは `auth.`                       | 店の境目が origin の境目         |
 | 4  | SaaS のドメイン名と送信ドメイン | **未定**。設定の値。`SAAS_BASE_DOMAIN` は専用の登録ドメイン              | 後で替えると全部のリンクが変わる |
 | 5  | 買う人のログイン (4)           | リンクとコードを 1 通に、リンクは同じブラウザだけ。アドレスでつなぐのは表のときだけ | 検査とフィッシングに強い         |
-| 6  | 適格請求書と手数料の税 (5)     | 登録する                                                                 | 店が税額控除を受けられる         |
+| 6  | 適格請求書と手数料の税 (5)     | 登録し、Stripe の Invoicing と Tax で出す (「PR 15b」)                    | 店が税額控除を受けられる         |
 | 7  | 管理者の IdP (3)               | Google と Microsoft、Apple と一般の OIDC は後                            | 多くを覆い依存が小さい           |
 | 8  | 買う人に見せる範囲 (4)         | 最初は店ごと、全部の店は後                                               | 作りが小さい                     |
 | 9  | 月額を最初から持つか (7)       | 最初は手数料だけ                                                         | 請求の画面を後に回せる           |

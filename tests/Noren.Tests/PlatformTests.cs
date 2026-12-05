@@ -87,7 +87,7 @@ public class PlatformTests
             "NOREN_MODE" => "saas",
             "SAAS_BASE_DOMAIN" => Base,
             "PLATFORM_ADMINS" => "github:abc",
-            _ => null,
+            var other => SaasTests.MailEnv(other),
         })).Throws<InvalidOperationException>();
     }
 
