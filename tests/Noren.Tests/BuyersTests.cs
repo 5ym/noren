@@ -142,14 +142,15 @@ public class BuyersTests
     }
 
     [Test]
-    public async Task 送り直すと前の確認は使えない()
+    public async Task 他人が同じアドレスで頼んでも_前の確認は生きる()
     {
         using var t = new Control();
-        var first = t.Buyers.Start("a@example.com", null);
-        var second = t.Buyers.Start("a@example.com", null);
-        await Assert.That(t.Buyers.VerifyCode(first.Bind, first.Code).Result).IsEqualTo(Buyers.CodeResult.Invalid);
-        await Assert.That(t.Buyers.VerifyLink(first.Link, first.Bind).Result).IsEqualTo(Buyers.LinkResult.Invalid);
-        await Assert.That(t.Buyers.VerifyCode(second.Bind, second.Code).Result).IsEqualTo(Buyers.CodeResult.Ok);
+        var mine = t.Buyers.Start("a@example.com", null);
+        var other = t.Buyers.Start("a@example.com", null);
+        // 同じブラウザで送り直せばクッキーが替わるので、前の確認は (クッキーが合わず) 使えない
+        await Assert.That(t.Buyers.VerifyLink(mine.Link, other.Bind).Result).IsEqualTo(Buyers.LinkResult.OtherBrowser);
+        await Assert.That(t.Buyers.VerifyCode(mine.Bind, mine.Code).Result).IsEqualTo(Buyers.CodeResult.Ok);
+        await Assert.That(t.Buyers.VerifyLink(other.Link, other.Bind).Result).IsEqualTo(Buyers.LinkResult.Ok);
     }
 
     [Test]

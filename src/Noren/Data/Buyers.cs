@@ -56,7 +56,7 @@ public sealed class Buyers(Db control)
 
     /// <summary>
     /// 確認を始める。Send が偽なら上限を超えたので、確認を作らず送らない (答えは同じにする)。
-    /// 同じアドレスの前の確認は使えなくし、行は上限を数えるために 24 時間残す
+    /// 前の確認は消さない (他人が同じアドレスで頼んでも本人の確認は生きる)。行は上限を数えるために 24 時間残す
     /// </summary>
     public sealed record Started(string? Bind, string Code, string Link, bool Send);
 
@@ -76,7 +76,6 @@ public sealed class Buyers(Db control)
             var total = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since", new { since }, tx);
             var perIp = ip is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE ip = @ip AND createdAt > @since", new { ip, since }, tx);
             if (perAddress >= PerAddressHourly || perAddressDay >= PerAddressDaily || total >= ShopHourly || perIp >= PerIpHourly) return false;
-            c.Execute("UPDATE login_challenge SET codeHash = NULL, linkHash = NULL WHERE email = @email", new { email }, tx);
             c.Execute(
                 """
                 INSERT INTO login_challenge (id, email, bindHash, codeHash, linkHash, ip, failures, createdAt, expiresAt)
