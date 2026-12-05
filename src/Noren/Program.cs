@@ -14,7 +14,7 @@ builder.WebHost.UseStaticWebAssets();
 // リクエストごとの記録は出さない (アプリの警告とエラーだけ)
 builder.Logging.AddFilter("Microsoft.AspNetCore", LogLevel.Warning);
 
-// ポートは PORT (SvelteKit のアプリと同じ環境変数。既定 3000)。HOST があればその住所だけで待つ
+// ポートは PORT (既定 3000)。HOST があればその住所だけで待つ
 var port = Env.Get("PORT") ?? "3000";
 builder.WebHost.UseUrls($"http://{Env.Get("HOST") ?? "0.0.0.0"}:{port}");
 // ファイルのアップロード (PUT /admin/<slug>/files/<name>) は数百 MB になる。本文の大きさは縛らない

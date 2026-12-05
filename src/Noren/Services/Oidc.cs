@@ -73,7 +73,7 @@ public static class Oidc
     /// <summary>認証のスキームの名前</summary>
     public const string Scheme = "oidc";
 
-    /// <summary>IdP のクライアントに登録しておく戻り先のパス (SvelteKit のアプリと同じ)</summary>
+    /// <summary>IdP のクライアントに登録しておく戻り先のパス</summary>
     public const string CallbackPath = "/login/callback";
 
     /// <summary>断った理由のうち、画面に出してよいもの (HttpContext.Items のキー)</summary>

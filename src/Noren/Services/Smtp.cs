@@ -25,7 +25,7 @@ public sealed record SmtpOptions
 
 /// <summary>
 /// SMTP サーバ (送信用のリレー) に 1 通渡すためだけのクライアント。使うのはこの経路ひとつなので、
-/// MailKit などは使わずに自前で書いた (SvelteKit のアプリの smtp.ts を移したもの)。
+/// MailKit などは使わずに自前で書いた。
 ///
 /// 流れは EHLO → STARTTLS → EHLO → AUTH LOGIN → MAIL FROM → RCPT TO → DATA → QUIT。
 /// 認証は AUTH LOGIN だけ (Exchange Online が広告するのが LOGIN と XOAUTH2 だけで、

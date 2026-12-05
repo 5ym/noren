@@ -52,7 +52,7 @@ public static class Site
     public static string JstShort(long ms) =>
         DateTimeOffset.FromUnixTimeMilliseconds(ms).ToOffset(Jst).ToString("M/d H:mm", CultureInfo.InvariantCulture);
 
-    /// <summary>日本時間の日時 (2026/12/04 14:03)。客の注文ページに出す (SvelteKit のアプリの toLocaleString と同じ形)</summary>
+    /// <summary>日本時間の日時 (2026/12/04 14:03)。客の注文ページに出す</summary>
     public static string JstMedium(long ms) =>
         DateTimeOffset.FromUnixTimeMilliseconds(ms).ToOffset(Jst).ToString("yyyy/MM/dd H:mm", CultureInfo.InvariantCulture);
 

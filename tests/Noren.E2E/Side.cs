@@ -314,7 +314,6 @@ public static partial class Side
             ["client_reference_id"] = form["client_reference_id"].ToString(),
             ["metadata"] = new JsonObject
             {
-                ["order"] = form["metadata[order]"].ToString(),
                 ["origin"] = form["metadata[origin]"].ToString(),
             },
             ["success_url"] = form["success_url"].ToString().Replace("{CHECKOUT_SESSION_ID}", id, StringComparison.Ordinal),
