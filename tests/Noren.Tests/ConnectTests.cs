@@ -432,4 +432,142 @@ public class ConnectTests
         w.Stripe.On("acct_a", "/v1/refunds/re_2", new { id = "re_2", @object = "refund" });
         await Assert.That(await w.Send("v1.refund.updated", "acct_a", "re_2")).IsEqualTo((HttpStatusCode.OK, "ignored"));
     }
+
+    // ---- 全額の返金で手数料を返す (docs/saas.md の「PR 15」) ----
+
+    /// <summary>払って納品した注文と、その charge (application_fee つき)</summary>
+    static async Task<Order> Paid(World w, string session, long refunded, string? fee = "fee_1", long feeAmount = 123, string refundStatus = "succeeded")
+    {
+        var a = w.Open(w.ShopA, "acct_a", session, fee: feeAmount, stripeFee: feeAmount);
+        w.Stripe.On("acct_a", "/v1/refunds?charge=ch_1&limit=100", new { data = new[] { new { id = "re_1", @object = "refund", charge = "ch_1", status = refundStatus } } });
+        await w.Send("v1.checkout.session.completed", "acct_a", session);
+        w.Stripe.On("acct_a", "/v1/charges/ch_1", new { id = "ch_1", @object = "charge", payment_intent = "pi_1", amount = a.Amount, amount_refunded = refunded, refunded = refunded >= a.Amount, application_fee = fee });
+        return a;
+    }
+
+    static object Fee(string account = "acct_a", bool refunded = false) =>
+        new { id = "fee_1", @object = "application_fee", account, amount = 123, amount_refunded = refunded ? 123 : 0, refunded };
+
+    [Test]
+    public async Task 全額の返金で手数料をプラットフォームとして鍵つきで返し_返したあとは呼ばない()
+    {
+        await using var w = await Started();
+        var a = await Paid(w, "cs_test_f", 1234);
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
+        w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1", @object = "fee_refund" });
+
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        var refund = w.Stripe.Requests.Single(r => r.Path == "/v1/application_fees/fee_1/refunds");
+        await Assert.That(refund.Method).IsEqualTo("POST");
+        await Assert.That(refund.Account).IsNull();
+        await Assert.That(refund.Idempotency).IsEqualTo("noren-fee-refund-fee_1");
+        // 額を付けない (残りを全部)
+        await Assert.That(refund.Body).IsEqualTo("");
+        await Assert.That(w.Stripe.Requests.Single(r => r.Path == "/v1/application_fees/fee_1").Account).IsNull();
+
+        // 二度目のイベント: Stripe が返したと言うので、もう返さない
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee(refunded: true));
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo("already refunded");
+        await Assert.That(w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsEqualTo(1);
+        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Refunded);
+    }
+
+    [Test]
+    public async Task 一部の返金_手数料0の注文_手数料の無いchargeでは手数料を返さない()
+    {
+        await using var w = await Started();
+        await Paid(w, "cs_test_p", 100);
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo("not fully refunded");
+        await using var w2 = await Started();
+        await Paid(w2, "cs_test_z", 1234, feeAmount: 0);
+        await Assert.That((await w2.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        await using var w3 = await Started();
+        await Paid(w3, "cs_test_n", 1234, fee: null);
+        await Assert.That((await w3.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        await Assert.That(w.Stripe.Requests.Concat(w2.Stripe.Requests).Concat(w3.Stripe.Requests)
+            .Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal) || r.Path.StartsWith("/v1/refunds?", StringComparison.Ordinal))).IsFalse();
+    }
+
+    [Test]
+    public async Task 返金が決まるまでは手数料を返さず200で_succeededのrefund_updatedで返す()
+    {
+        await using var w = await Started();
+        await Paid(w, "cs_test_k", 1234, refundStatus: "requires_action");
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
+        w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1" });
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        await Assert.That(w.Stripe.Requests.Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(w.Stripe.Requests.Single(r => r.Path.StartsWith("/v1/refunds?", StringComparison.Ordinal)).Account).IsEqualTo("acct_a");
+        // 返金が決まった
+        w.Stripe.On("acct_a", "/v1/refunds/re_1", new { id = "re_1", @object = "refund", charge = "ch_1", status = "succeeded" });
+        w.Stripe.On("acct_a", "/v1/refunds?charge=ch_1&limit=100", new { data = new[] { new { id = "re_1", status = "succeeded" } } });
+        await Assert.That((await w.Send("v1.refund.updated", "acct_a", "re_1")).Body).IsEqualTo("already refunded");
+        await Assert.That(w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task 手数料がこのプラットフォームに無ければ返さず200()
+    {
+        await using var w = await Started();
+        await Paid(w, "cs_test_x", 1234);
+        // 偽の Stripe は知らない手数料に 404
+        await Assert.That(await w.Send("v1.charge.refunded", "acct_a", "ch_1")).IsEqualTo((HttpStatusCode.OK, Status.Refunded));
+        await Assert.That(w.Stripe.Requests.Any(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsFalse();
+    }
+
+    [Test]
+    public async Task 別のアカウントの手数料は返さない()
+    {
+        await using var w = await Started();
+        await Paid(w, "cs_test_o", 1234);
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee(account: "acct_b"));
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        await Assert.That(w.Stripe.Requests.Any(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsFalse();
+    }
+
+    [Test]
+    public async Task 手数料を取れない_返せないときは500で_注文は返金済みのまま再送で返す()
+    {
+        await using var w = await Started();
+        var a = await Paid(w, "cs_test_e", 1234);
+        // 取れない
+        w.Stripe.On(null, "/v1/application_fees/fee_1", new { error = new { message = "down" } }, HttpStatusCode.ServiceUnavailable);
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Status).IsEqualTo(HttpStatusCode.InternalServerError);
+        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Refunded);
+        // 返せない
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
+        w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { error = new { message = "down" } }, HttpStatusCode.ServiceUnavailable);
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Status).IsEqualTo(HttpStatusCode.InternalServerError);
+        // 再送で返す
+        w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1" });
+        await Assert.That(await w.Send("v1.charge.refunded", "acct_a", "ch_1")).IsEqualTo((HttpStatusCode.OK, "already refunded"));
+        await Assert.That(w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task 返金が取り消されても返した手数料には触れない()
+    {
+        await using var w = await Started();
+        var a = await Paid(w, "cs_test_c", 1234);
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
+        w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1" });
+        await w.Send("v1.charge.refunded", "acct_a", "ch_1");
+        var before = w.Stripe.Requests.Count(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal));
+        w.Stripe.On("acct_a", "/v1/refunds/re_1", new { id = "re_1", @object = "refund", charge = "ch_1", status = "canceled" });
+        w.Stripe.On("acct_a", "/v1/charges/ch_1", new { id = "ch_1", @object = "charge", payment_intent = "pi_1", amount = a.Amount, amount_refunded = 0, refunded = false, application_fee = "fee_1" });
+        w.Stripe.On("acct_a", "/v1/checkout/sessions?payment_intent=pi_1&limit=1", new { data = new[] { World.Session("cs_test_c", a.Amount, "pi_1") } });
+        await Assert.That((await w.Send("v1.refund.updated", "acct_a", "re_1")).Body).StartsWith("unrefunded");
+        await Assert.That(w.Stripe.Requests.Count(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal))).IsEqualTo(before);
+    }
+
+    [Test]
+    public async Task 返金の一覧に続きがあれば決まっていないとみなして返さない()
+    {
+        await using var w = await Started();
+        await Paid(w, "cs_test_m", 1234);
+        w.Stripe.On("acct_a", "/v1/refunds?charge=ch_1&limit=100", new { data = new[] { new { id = "re_1", status = "succeeded" } }, has_more = true });
+        w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
+        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        await Assert.That(w.Stripe.Requests.Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal))).IsFalse();
+    }
 }

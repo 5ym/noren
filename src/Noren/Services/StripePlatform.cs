@@ -6,8 +6,8 @@ using Noren.Data;
 namespace Noren.Services;
 
 /// <summary>
-/// プラットフォームの側の Stripe の呼び出し (saas。docs/saas.md の「PR 14」)。連結アカウントを作る・Account Link を作る・アカウントの状態を読むだけ。
-/// v2 の API (/v2/core/*) で、本文は JSON、Stripe-Version は Stripe.net の版。Stripe-Account は付けない
+/// プラットフォームの側の Stripe の呼び出し (saas。docs/saas.md の「PR 14」「PR 15」)。連結アカウントを作る・Account Link を作る・アカウントの状態を読む・手数料を返すだけ。
+/// v2 の API (/v2/core/*) は本文が JSON。手数料 (/v1/application_fees) は v1 の form。Stripe-Version は Stripe.net の版。Stripe-Account は付けない
 /// (店の決済の呼び出しは <see cref="StripeApi.For"/> の側。この型からは決済を作らない・読まない)
 /// </summary>
 public sealed class StripePlatform(IHttpClientFactory http)
@@ -76,6 +76,27 @@ public sealed class StripePlatform(IHttpClientFactory http)
         }), ct);
         var link = await Read(res, ct);
         return link.Str("url") is { Length: > 0 } url ? url : throw new StripeException("Stripe: リンクの URL がありません", (int)res.StatusCode);
+    }
+
+    /// <summary>プラットフォームの手数料 (application fee)。返したか (refunded) と、どの連結アカウントから取ったか (account) を読む (docs/saas.md の「PR 15」)</summary>
+    public async Task<JsonObject> GetApplicationFee(string feeId, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v1/application_fees/{Uri.EscapeDataString(feeId)}", ct);
+        return await Read(res, ct);
+    }
+
+    /// <summary>手数料の残りを全部返す (額を付けない)。鍵は手数料ごとに 1 つ (二度呼んでも 1 回)</summary>
+    public async Task RefundApplicationFee(string feeId, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var req = new HttpRequestMessage(HttpMethod.Post, $"v1/application_fees/{Uri.EscapeDataString(feeId)}/refunds")
+        {
+            Content = new FormUrlEncodedContent([]),
+        };
+        req.Headers.Add("Idempotency-Key", $"noren-fee-refund-{feeId}");
+        using var res = await client.SendAsync(req, ct);
+        await Read(res, ct);
     }
 
     /// <summary>アカウントがカードの決済を受け付けているか (card_payments が active)。noren には写さず、画面を開いたときだけ読む</summary>

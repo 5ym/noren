@@ -365,7 +365,7 @@ public class SaasTests : E2ETest
     }
 
     [Test]
-    [DisplayName("saas: 店の連結アカウントで買い、api. の thin のイベントで支払い済みになる。別の店からは Session を引けない")]
+    [DisplayName("saas: 店の連結アカウントで買い、api. の thin のイベントで支払い済みになる。別の店からは Session を引けない。全額の返金で手数料も返る")]
     public async Task ConnectCheckout()
     {
         var shop = AppHost.SaasShop("a");
@@ -398,6 +398,14 @@ public class SaasTests : E2ETest
         await Expect(Page).ToHaveURLAsync(new Regex($"^{Regex.Escape(shop)}/orders/"));
         // 別の店の /thanks では、その Session の注文は無い
         await Assert.That((await Page.GotoAsync($"{AppHost.SaasShop("b")}/thanks?session_id={id}"))!.Status).IsEqualTo(404);
+
+        // 店が全額を返すと、注文が止まり、プラットフォームの手数料も返る (docs/saas.md の「PR 15」)
+        var charge = "ch_e2e_" + Guid.NewGuid().ToString("N")[..8];
+        var fee = "fee_e2e_" + Guid.NewGuid().ToString("N")[..8];
+        Side.PutObject($"/v1/charges/{charge}", new System.Text.Json.Nodes.JsonObject { ["id"] = charge, ["object"] = "charge", ["payment_intent"] = pi, ["amount"] = 500, ["amount_refunded"] = 500, ["refunded"] = true, ["application_fee"] = fee });
+        Side.PutObject($"/v1/application_fees/{fee}", new System.Text.Json.Nodes.JsonObject { ["id"] = fee, ["object"] = "application_fee", ["account"] = "acct_e2e_a", ["amount"] = 50, ["amount_refunded"] = 0, ["refunded"] = false });
+        await Assert.That(await Helpers.ThinWebhook("v1.charge.refunded", "acct_e2e_a", charge)).IsEqualTo((HttpStatusCode.OK, "refunded"));
+        await Assert.That(Side.GetObject($"/v1/application_fees/{fee}")["refunded"]!.GetValue<bool>()).IsTrue();
     }
 
     [Test]

@@ -118,6 +118,13 @@ public static partial class Side
     /// <summary>偽 Stripe に Charge を置く (path は /v1/charges/ch_… など)</summary>
     public static void PutObject(string path, JsonObject obj) => Objects[path] = (JsonObject)obj.DeepClone();
 
+    /// <summary>偽 Stripe に置いたものの今の写し (手数料を返したか など)</summary>
+    public static JsonObject GetObject(string path)
+    {
+        var o = Objects[path];
+        lock (o) return (JsonObject)o.DeepClone();
+    }
+
     /// <summary>偽 Stripe の Session の写し</summary>
     public static JsonObject Session(string id) =>
         Sessions.TryGetValue(id, out var s) ? (JsonObject)s.DeepClone() : throw new InvalidOperationException($"no session {id}");
@@ -329,6 +336,10 @@ public static partial class Side
                     await Json(http, new { @object = "v2.core.account_link", account, url = $"{Url}/stripe/onboard/{account}?return={Uri.EscapeDataString(back)}" });
                     return;
                 }
+            // charge の返金の一覧 (手数料を返す前に、決まっていない返金が無いかを見る。docs/saas.md の「PR 15」)。偽物ではいつも決まっている
+            case "/v1/refunds" when HttpMethods.IsGet(req.Method):
+                await Text(http, new JsonObject { ["object"] = "list", ["data"] = new JsonArray() }.ToJsonString(), type: "application/json");
+                return;
             case "/hooks/notify" when HttpMethods.IsPost(req.Method):
                 {
                     var post = JsonNode.Parse(await Body(req));
@@ -352,6 +363,17 @@ public static partial class Side
         if (Objects.TryGetValue(p, out var stored) && HttpMethods.IsGet(req.Method))
         {
             await Text(http, stored.ToJsonString(), type: "application/json");
+            return;
+        }
+        if (FeeRefundPath().Match(p) is { Success: true } fm && HttpMethods.IsPost(req.Method) && Objects.TryGetValue(fm.Groups[1].Value, out var fee))
+        {
+            // プラットフォームの手数料を返す (PutObject で置いた application fee を返したことにする)
+            lock (fee)
+            {
+                fee["refunded"] = true;
+                fee["amount_refunded"] = fee["amount"]?.DeepClone();
+            }
+            await Json(http, new { id = $"fr_{Guid.NewGuid():N}", @object = "fee_refund" });
             return;
         }
         if (PaymentIntentPath().Match(p) is { Success: true } pm && HttpMethods.IsGet(req.Method))
@@ -454,6 +476,9 @@ public static partial class Side
 
     [GeneratedRegex(@"^/v1/payment_intents/([^/]+)$")]
     private static partial Regex PaymentIntentPath();
+
+    [GeneratedRegex(@"^(/v1/application_fees/fee_[A-Za-z0-9_]+)/refunds$")]
+    private static partial Regex FeeRefundPath();
 
     [GeneratedRegex(@"^/v2/core/accounts/(acct_[A-Za-z0-9_]+)$")]
     private static partial Regex AccountPath();
