@@ -82,6 +82,7 @@ public static class AppHost
             ["MAIL_FROM"] = "shop@example.test",
             ["SHOP_MAIL_TO"] = "shop@example.test",
             ["NOTIFY_WEBHOOK_URL"] = $"{Side.Url}/hooks/notify",
+            ["BUYER_LOGIN"] = "email",
         };
         foreach (var (k, v) in env) start.Environment[k] = v;
         Console.WriteLine($"[e2e] 偽 IdP/SMTP を上げた。.NET のアプリを {Url} で起動する");

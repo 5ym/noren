@@ -1,0 +1,214 @@
+@page "/me"
+@page "/me/link"
+@inject BuyerLoginConfig Config
+@inject IServiceProvider Services
+@inject ShopContext Shop
+@inject Settings Settings
+@inject Orders Orders
+@inject IMailSender Mail
+@inject NavigationManager Nav
+@inject ILogger<Me> Log
+
+@*
+    買う人のページ (docs/saas.md の「PR 6」)。BUYER_LOGIN=email のときだけ開く。画面はこの 1 つで、
+    ログインしていなければアドレスの欄、送ったあとはコードの欄、ログインしていれば自分の注文の一覧。
+    メールのリンク (/me/link?t=…) は開くだけでは何もせず、ボタンの POST で使う (メールの検査が先に開くため)。
+*@
+
+@if (buyers is null)
+{
+    return;
+}
+
+<PageTitle>ご注文の確認 | @Settings.Shop().Name</PageTitle>
+
+<section class="stack">
+    <h1>ご注文の確認</h1>
+
+    @if (message is not null)
+    {
+        <Notice Tone="@tone">@message</Notice>
+    }
+
+    @if (buyer is not null)
+    {
+        <p class="muted small">@buyer.Email でログインしています</p>
+        @if (orders.Count == 0)
+        {
+            <p>このアドレスのご注文はありません (1 年以内のもの)。</p>
+        }
+        else
+        {
+            <ul class="stack">
+                @foreach (var o in orders)
+                {
+                    <li class="panel">
+                        <span class="badge @Status.Tone(o.Status)">@Status.Label(o.Status)</span>
+                        <a href="/orders/@o.Token">@string.Join("・", o.Items.Select(i => i.Label))</a>
+                        <span class="nums">@Catalog.Yen(o.Amount)</span>
+                    </li>
+                }
+            </ul>
+        }
+        <form method="post" @formname="logout" @onsubmit="Logout">
+            <AntiforgeryToken />
+            <button type="submit" class="btn">ログアウト</button>
+        </form>
+    }
+    else if (linkToken is not null)
+    {
+        <p>ボタンを押すとログインします。</p>
+        <form method="post" action="/me/link" @formname="link" @onsubmit="UseLink">
+            <AntiforgeryToken />
+            <input type="hidden" name="t" value="@linkToken" />
+            <button type="submit" class="btn primary">ログインする</button>
+        </form>
+    }
+    else
+    {
+        @if (askCode)
+        {
+            <form method="post" action="/me" @formname="code" @onsubmit="Code" class="stack">
+                <AntiforgeryToken />
+                <label class="label" for="code">メールの 6 桁のコード</label>
+                <input id="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required />
+                <button type="submit" class="btn primary">ログインする</button>
+            </form>
+        }
+        <form method="post" action="/me" @formname="email" @onsubmit="Send" class="stack">
+            <AntiforgeryToken />
+            <label class="label" for="email">ご注文のときのメールアドレス</label>
+            <input id="email" name="email" type="email" autocomplete="email" required />
+            <button type="submit" class="btn @(askCode ? "" : "primary")">@(askCode ? "メールを送り直す" : "ログインのメールを送る")</button>
+        </form>
+    }
+</section>
+
+@code {
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
+    [SupplyParameterFromQuery(Name = "t")] string? Query { get; set; }
+
+    Buyers? buyers;
+    Buyer? buyer;
+    IReadOnlyList<Order> orders = [];
+    string? linkToken;
+    bool askCode;
+    string? message;
+    string tone = "info";
+
+    protected override void OnInitialized()
+    {
+        buyers = Config.Enabled ? Services.GetService<Buyers>() : null;
+        if (buyers is null)
+        {
+            Nav.NotFound();
+            return;
+        }
+        // 控えとコードは URL や Referer に残さない
+        Http.Response.Headers.CacheControl = "no-store";
+        Http.Response.Headers["Referrer-Policy"] = "no-referrer";
+        buyer = buyers.Find(Http.Request.Cookies[Buyers.Cookie], Shop.Id);
+        if (buyer is not null) orders = Orders.ForBuyer(buyer.Email);
+        else if (Http.Request.Path.StartsWithSegments("/me/link")) linkToken = HttpMethods.IsPost(Http.Request.Method) ? Form("t") : Query;
+        else askCode = Http.Request.Cookies.ContainsKey(Buyers.BindCookie);
+    }
+
+    string? Form(string name) => Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    CookieOptions BindOptions() => Sessions.CookieOptions(Http.Request, Buyers.ChallengeTtl);
+
+    async Task Send()
+    {
+        if (buyers is null) return;
+        // 答えはいつも同じ (アドレスの有無も上限も漏らさない)
+        message = "メールを送りました。届いたコードを入れるか、メールのリンクを開いてください。";
+        askCode = true;
+        if (Buyers.Normalize(Form("email")) is not { } email)
+        {
+            Http.Response.StatusCode = 400;
+            message = "メールアドレスの形が正しくありません (半角の英数字で入れてください)";
+            tone = "err";
+            askCode = Http.Request.Cookies.ContainsKey(Buyers.BindCookie);
+            return;
+        }
+        var started = buyers.Start(email, Config.ClientIp(Http.Request));
+        if (started.Bind is { } bind) Http.Response.Cookies.Append(Buyers.BindCookie, bind, BindOptions());
+        else if (!Http.Request.Cookies.ContainsKey(Buyers.BindCookie)) Http.Response.Cookies.Append(Buyers.BindCookie, Rand.Token(), BindOptions());
+        if (!started.Send) return;
+        var origin = Site.Origin(Http.Request);
+        var shop = Settings.Shop().Name;
+        try
+        {
+            await Mail.Send(new MailMessage(email, $"ログインのご案内 | {shop}", string.Join("\n",
+                $"{shop} のご注文の確認のログインです。",
+                "",
+                $"コード: {started.Code}",
+                "",
+                "このブラウザで開く場合は、次のリンクからもログインできます (10 分間)。",
+                $"{origin}/me/link?t={started.Link}",
+                "",
+                "お心当たりが無い場合は、このメールを無視してください。")));
+        }
+        catch (Exception e)
+        {
+            Log.LogError(e, "ログインのメールを送れませんでした");
+        }
+    }
+
+    void Code()
+    {
+        if (buyers is null) return;
+        var (result, email) = buyers.VerifyCode(Http.Request.Cookies[Buyers.BindCookie], Form("code"));
+        askCode = true;
+        switch (result)
+        {
+            case Buyers.CodeResult.Ok:
+                SignIn(email!);
+                return;
+            case Buyers.CodeResult.Wrong:
+                message = "コードが違います";
+                break;
+            case Buyers.CodeResult.Locked:
+                message = "コードは使えなくなりました。メールのリンクを開くか、メールを送り直してください";
+                break;
+            default:
+                message = "コードの期限が切れました。メールを送り直してください";
+                break;
+        }
+        tone = "err";
+        Http.Response.StatusCode = 400;
+    }
+
+    void UseLink()
+    {
+        if (buyers is null) return;
+        var (result, email) = buyers.VerifyLink(Form("t"), Http.Request.Cookies[Buyers.BindCookie]);
+        if (result == Buyers.LinkResult.Ok)
+        {
+            SignIn(email!);
+            return;
+        }
+        linkToken = null;
+        askCode = Http.Request.Cookies.ContainsKey(Buyers.BindCookie);
+        message = result == Buyers.LinkResult.OtherBrowser
+            ? "メールを頼んだブラウザで開くか、そのブラウザでメールのコードを入れてください"
+            : "リンクの期限が切れたか、もう使われています。メールを送り直してください";
+        tone = "err";
+        Http.Response.StatusCode = 400;
+    }
+
+    void SignIn(string email)
+    {
+        var token = buyers!.SignIn(email, Shop.Id);
+        Http.Response.Cookies.Delete(Buyers.BindCookie, new CookieOptions { Path = "/" });
+        Http.Response.Cookies.Append(Buyers.Cookie, token, Sessions.CookieOptions(Http.Request, Buyers.Ttl));
+        Nav.NavigateTo("/me");
+    }
+
+    void Logout()
+    {
+        buyers?.SignOut(Http.Request.Cookies[Buyers.Cookie]);
+        Http.Response.Cookies.Delete(Buyers.Cookie, new CookieOptions { Path = "/" });
+        Nav.NavigateTo("/me");
+    }
+}

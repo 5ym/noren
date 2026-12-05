@@ -26,6 +26,7 @@ var seedShop = shop.Current();
 new Products(seedShop.Db, seedShop.ProductsDir).SeedIfEmpty();
 builder.Services.AddNorenShop(shop);
 builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
+builder.Services.AddBuyerLogin(BuyerLoginConfig.FromEnvironment());
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
 builder.Host.UseDefaultServiceProvider(o =>
 {
@@ -68,6 +69,8 @@ if (Env.Get("SMTP_HOST") is null)
     app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します");
 if (!app.Services.GetRequiredService<OidcConfig>().Enabled)
     app.Logger.LogWarning("OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET が揃っていません。管理画面とスタッフ画面は開けません");
+if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
+    app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店全体の上限だけ)");
 
 app.UseForwardedHeaders();
 // OIDC の戻り (/login/callback) をハンドラが受ける

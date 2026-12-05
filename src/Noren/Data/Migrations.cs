@@ -38,6 +38,39 @@ public static class Migrations
             """),
     ];
 
+    /// <summary>店をまたぐものの DB (control.db) の変更。docs/saas.md の「PR 6」。i 番目が版 i + 1。</summary>
+    public static readonly IReadOnlyList<Step> Control =
+    [
+        new("""
+            CREATE TABLE buyer (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              email TEXT NOT NULL UNIQUE,
+              createdAt INTEGER NOT NULL
+            );
+            CREATE TABLE login_challenge (
+              id TEXT PRIMARY KEY,
+              email TEXT NOT NULL,
+              bindHash TEXT NOT NULL UNIQUE,
+              codeHash TEXT,
+              linkHash TEXT UNIQUE,
+              ip TEXT,
+              failures INTEGER NOT NULL DEFAULT 0,
+              createdAt INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            CREATE INDEX login_challenge_email ON login_challenge(email, createdAt);
+            CREATE INDEX login_challenge_created ON login_challenge(createdAt);
+            CREATE TABLE session (
+              tokenHash TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              shopId TEXT NOT NULL,
+              buyerId INTEGER REFERENCES buyer(id) ON DELETE CASCADE,
+              createdAt INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            """),
+    ];
+
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>
     const string MetaTable = "_noren_schema";
 

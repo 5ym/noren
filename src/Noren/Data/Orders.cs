@@ -226,6 +226,18 @@ public sealed class Orders(Db db)
         """,
         new { limit });
 
+    /// <summary>
+    /// 買う人の注文の一覧 (docs/saas.md の「PR 6」)。確かめたアドレス (ASCII の小文字) と同じアドレスで、作ってから 1 年以内のもの
+    /// (アドレスの持ち主が替わるため)。決済前は出さない。新しい順
+    /// </summary>
+    public IReadOnlyList<Order> ForBuyer(string email, int limit = 300) => Many(
+        $"""
+        SELECT {Cols} FROM purchase
+        WHERE lower(email) = @email AND status != 'open' AND createdAt > @since
+        ORDER BY createdAt DESC LIMIT @limit
+        """,
+        new { email, since = Clock.Now() - (long)TimeSpan.FromDays(365).TotalMilliseconds, limit });
+
     /// <summary>ネットの注文で入金待ちの数 (管理画面の見出しに出す)。</summary>
     public long CountPending()
     {
