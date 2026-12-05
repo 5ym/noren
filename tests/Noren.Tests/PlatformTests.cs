@@ -79,7 +79,7 @@ public class PlatformTests
         var set = Platform.ParseAdmins("google:abc, microsoft:t-1:o-1");
         await Assert.That(set.Contains("google:abc")).IsTrue();
         await Assert.That(set.Contains("microsoft:t-1:o-1")).IsTrue();
-        foreach (var bad in new[] { "abc", "github:abc", "google:", "google:a b", "google:abc,", "Google:abc" })
+        foreach (var bad in new[] { "abc", "github:abc", "google:", "google:a b", "google:abc,", "Google:abc", "google:a:b", "microsoft:abc", "microsoft:t:", "microsoft:t:o:x" })
             await Assert.That(() => Platform.ParseAdmins(bad)).Throws<InvalidOperationException>();
         // 起動の設定からも
         await Assert.That(() => SaasConfig.From(n => n switch

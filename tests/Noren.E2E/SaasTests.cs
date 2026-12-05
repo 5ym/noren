@@ -339,7 +339,7 @@ public class SaasTests : E2ETest
         try
         {
             await founder.GotoAsync(link);
-            await Expect(founder.GetByText("この店の owner として招待されています")).ToBeVisibleAsync();
+            await Expect(founder.GetByText("の owner として招待されています")).ToBeVisibleAsync();
             await founder.GetByRole(AriaRole.Button, new() { Name = "Google でログインして受ける" }).ClickAsync();
             await Expect(founder).ToHaveURLAsync(shop + "/admin");
             await founder.GotoAsync(shop + "/admin/members");

@@ -200,7 +200,7 @@ public static partial class AdminLogin
                 {
                     ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Admins>>().LogWarning("店の管理者のログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
                     ctx.HandleResponse();
-                    await Text(ctx.HttpContext, 403, "ログインできませんでした。店のログインの画面からやり直してください");
+                    await Text(ctx.HttpContext, 403, "ログインできませんでした。ログインの画面からやり直してください");
                 };
             });
         }

@@ -158,7 +158,7 @@ public static class PlatformHost
             <form method="post" action="/logout"><button type="submit">ログアウト</button></form>
             """);
         if (error is not null) b.Append(CultureInfo.InvariantCulture, $"<p class=\"err\" role=\"alert\">{Enc(error)}</p>");
-        if (notice is not null) b.Append(CultureInfo.InvariantCulture, $"<p class=\"err\" role=\"status\">{Enc(notice)}</p>");
+        if (notice is not null) b.Append(CultureInfo.InvariantCulture, $"<p role=\"status\"><strong>{Enc(notice)}</strong></p>");
         if (link is not null)
         {
             b.Append(CultureInfo.InvariantCulture, $"""

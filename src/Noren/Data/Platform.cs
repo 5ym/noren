@@ -24,7 +24,11 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
             var entry = raw.Trim();
             var colon = entry.IndexOf(':', StringComparison.Ordinal);
             var provider = colon < 0 ? entry : entry[..colon];
-            if (colon < 0 || provider is not ("google" or "microsoft") || entry.Length == colon + 1 || entry.Any(char.IsWhiteSpace))
+            var subject = colon < 0 ? "" : entry[(colon + 1)..];
+            // Google の sub は ':' を含まず、Microsoft は <tid>:<oid> の 2 つ (打ち間違いを起動のときに知らせる)
+            var parts = subject.Split(':');
+            if (colon < 0 || entry.Any(char.IsWhiteSpace) || parts.Any(p => p.Length == 0)
+                || (provider, parts.Length) is not (("google", 1) or ("microsoft", 2)))
                 throw new InvalidOperationException($"PLATFORM_ADMINS は , 区切りの google:<sub> か microsoft:<tid>:<oid> です: {entry}");
             set.Add(entry);
         }

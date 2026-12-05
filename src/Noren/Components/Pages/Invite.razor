@@ -26,7 +26,7 @@
         @if (invite.Email.Length == 0)
         {
             @* 最初の owner の招待 (docs/saas.md の「PR 12b」) *@
-            <p>この店の owner として招待されています。ログインすると owner になります。</p>
+            <p>@Settings.Shop().Name (@Nav.BaseUri) の owner として招待されています。ログインすると owner になります。</p>
             <p class="small muted">owner を失った店は戻せません。入ったら、メンバーの画面で owner をもう 1 人以上招いてください。</p>
         }
         else
