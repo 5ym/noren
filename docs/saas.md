@@ -327,19 +327,19 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 ## PR 12b: プラットフォームの管理者・店の登録 (招待だけ)・owner の戻し方
 
-プラットフォームの管理者が `app.<SAAS_BASE_DOMAIN>` の 1 つの画面で、新しい店を作ってその owner を招き (登録は招待だけ)、IdP を失った owner の代わりを招く。どちらも **プラットフォームの招待** (PR 12a の `invite` の行に印を付けたもの) で、受けた人をプラットフォームの管理者が照合の番号を見て承認すると、その人が店のただ 1 人の owner になる。`single` は変わらない。
+プラットフォームの管理者が `app.<SAAS_BASE_DOMAIN>` の 1 つの画面で、新しい店を作ってその owner を招き (登録は招待だけ)、IdP を失った owner の代わりを招く。どちらも **プラットフォームの招待** (店の招待とは別の表 `platform_invite`) で、受けた人をプラットフォームの管理者が照合の番号を見て承認すると、その人が店のただ 1 人の owner になる。`single` は変わらない。
 
-- **control の版 7** (足すだけ): `invite` に `platform` (NULL か 1) を足す
+- **control の版 7** (足すだけ): 表 `platform_invite` (`tokenHash` 主キー・`shopId`・`createdBy`・`acceptedBy`・`acceptedAt`・`createdAt`・`expiresAt`) を足す。宛先も役も持たない (いつも owner)。店の招待の表 `invite` とは別なので、店の側のコード (PR 12a のメンバーの画面・外す・降ろす・`Enter`) はプラットフォームの招待を見ない。PR 12a のアプリへ戻しても、プラットフォームの招待は店に見えず (auth の `/start` が `invite` に無いので 400)、使えないだけになる
 - **設定**: `PLATFORM_ADMINS` (`saas` だけ)。`,` 区切りの `<provider>:<subject>` (`admin_user` の鍵と同じ。Google は `google:<sub>`、Microsoft は `microsoft:<tid>:<oid>`)。画面から足す道は作らない。形が違う (provider が `google`・`microsoft` でない・subject が空) と起動しない。空なら `app.` は 404
 - **`app.` の枝**: `auth.` と同じく店の入口 (`UseShop`) より前の別の枝で、店のデータを読まない。口は `GET /`・`POST /login/start`・`GET /login/complete`・`POST /logout`・`POST /shop`・`POST /owner`・`POST /approve`・`POST /cancel` で、ほかは 404。POST は `Origin` が `app.` の origin のとき (無ければ `Sec-Fetch-Site: same-origin`) だけ通す (PR 9 と同じ確かめ方)。`/login/complete` は PR 9 の OIDC の戻りと同じ扱い。クッキーは `__Host-` で `Secure`
 - **ログイン**: 店と同じ窓口 (PR 10a) を使う。`POST /login/start` は `__Host-noren_handoff` を付けて auth の `/start?platform=1&bind=…&provider=…` へ。auth は `platform=1` なら `shop` を見ず、券の種類を `platform` にして `app.` の `/login/complete` へ送る。`app.` は券 (種類 `platform`・bind) を確かめ、人の `<provider>:<subject>` が `PLATFORM_ADMINS` にあるときだけ control の `session` (種類 `platform`・`shopId` は空) を作る。無ければ 403。控えは管理者と同じ 12 時間で延ばさず、引くたびに `PLATFORM_ADMINS` にいるかを見る (外せば次の要求から通らない)。店の控えは `app.` で、`platform` の控えは店で通らない (種類と店で引く)
 - **画面** (`GET /` の 1 つ):
   - 「新しい店」の欄 (slug)。`POST /shop` は店を作り (PR 8 の slug の決まり。使った slug なら断る)、その店にプラットフォームの招待を作る。運用者は店を作る前に、頼んだ人の売り手の情報と連絡先を noren の外に控える (noren には持たない。owner を戻すときに照らす)
   - 「owner を替える」の欄 (今の正式な slug)。`POST /owner` は `shop.slug` で引けた店にだけプラットフォームの招待を作る (古い slug・無い slug は断る。店を作らない)
-  - どちらもリンク `<店の origin>/invite?t=` を一度だけ出す (7 日・1 回きり)。メールは送らず、宛先のアドレスも持たない (`invite.email` は空の文字列。`LinkableEmail` は空を返さないので、どのアドレスとも合わない)
-  - 一覧は、生きているプラットフォームの招待 (店の slug・状態・照合の番号) で、承認 (`POST /approve`) と取り消す (`POST /cancel`)。行は `tokenHash` で引き、プラットフォームの招待にしか届かない
-- **プラットフォームの招待を受ける** (店の `/invite` と `/login/complete` は PR 12a のまま、次だけ違う): アドレスですぐ入る道は無く、既にその店のメンバーでも、受けると承認待ちになり (`acceptedBy` を書く。ほかの人が先に受けていれば 403「この招待は使えません」)、`/login/complete` は控えを作らずに照合の番号の 403 を出す。承認は 1 つのトランザクションで、**受けた人をその店のただ 1 人のメンバー (owner) にする**: ほかのメンバーを役によらず全部外してその控えを消し、その店のまだ済んでいない招待を全部消す (乗っ取った人が owner でも admin・staff でも残らない。新しい owner が信じる人を招き直す。新しい店はもともとメンバーがいない)。店の `/invite` の画面は、プラットフォームの招待では宛先とすぐ入れる道の文を出さず、「受けると、プラットフォームの管理者が照合の番号を確かめて承認します。承認すると、この店のメンバーはあなただけになります」と出す
-- **店の側から届かない**: 店のメンバーの画面 (PR 12a) は、プラットフォームの招待を出さず、承認も取り消しもできない。外す・降ろすときに招待を全部消すのも、プラットフォームの招待は消さない (乗っ取った owner が戻す招待を消せない)
+  - どちらもリンク `<店の origin>/invite?t=` を一度だけ出す (7 日・1 回きり)。メールは送らず、宛先のアドレスも持たない (アドレスですぐ入る道が無い)
+  - 一覧は、生きているプラットフォームの招待 (店の slug・状態・照合の番号) で、承認 (`POST /approve`) と取り消す (`POST /cancel`)。行は `platform_invite` の `tokenHash` で引き、店の招待には届かない
+- **プラットフォームの招待を受ける** (店の `/invite`・`/invite/start`・auth の `/start`・`/login/complete` は PR 12a のまま、次だけ違う): リンクの `t` は、今の店の生きている招待を `invite` で引き、無ければ `platform_invite` で引く (state と券には今と同じくハッシュだけ。`/login/complete` も同じ順で引く)。プラットフォームの招待は、既にその店のメンバーでも、受けると承認待ちになり (`acceptedBy` を書く。ほかの人が先に受けていれば 403「この招待は使えません」)、`/login/complete` は控えを作らずに照合の番号の 403 を出す。メンバーでない人の承認待ちの 403 (PR 12a の 5) は、どちらの表の承認待ちでも出す。承認は 1 つのトランザクションで、**受けた人をその店のただ 1 人のメンバー (owner) にする**: ほかのメンバーを役によらず全部外してその控えを消し、その店のまだ済んでいない招待を両方の表から全部消す (乗っ取った人が owner でも admin・staff でも残らない。新しい owner が信じる人を招き直す。新しい店はもともとメンバーがいない)。店の `/invite` の画面は、プラットフォームの招待では「受けると、プラットフォームの管理者が照合の番号を確かめて承認します。承認すると、この店のメンバーはあなただけになります」と出す
+- **店の側から届かない**: 店のメンバーの画面・外す・降ろす (PR 12a) は `invite` だけを読み書きするので、プラットフォームの招待は出ず、承認も取り消しも消すこともできない (乗っ取った owner が戻す招待を消せない)
 - **owner の戻し方** (deploy.md に手順。店の owner が書き替えられないものだけで本人を確かめる。特商法の表記・店の設定は公開で、乗っ取った人も書き替えられるので使わない。自動の確かめは作らない):
   1. 売り手の情報を、店を作るときに運用者が noren の外に控えたものと照らす。合わなければ戻さない。連結アカウントの無い店 (PR 14 より前も) は戻さない (新しい店を作る)。PR 14 は、店の owner が連結アカウントを別のものに替えられないようにする
   2. Stripe のメールアドレスが失くした・乗っ取られたアカウントのもの (同じ Google のアドレスなど) なら、先に Stripe の側の戻し方でアドレスを替えてもらう
@@ -378,7 +378,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 方向: 店ごとの SQLite (`SHOPS_DIR/<shopId>/`) と、店をまたぐものだけの共通の SQLite (`CONTROL_DB_PATH`)。セルフホストの DB がそのまま店 1 つ分。足りなくなったら PostgreSQL (Npgsql) へ。
 
-- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`mail_due`・`usage`・`audit`。形の変更は第 1 段の決まり
+- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`platform_invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`mail_due`・`usage`・`audit`。形の変更は第 1 段の決まり
 - **一度使った slug は別の店に渡さない** (印刷した QR と古いリンクが他人の店へ行くため)。`shop_domain` は UNIQUE で、正式なものは店に 1 つ
 - `stripe_account` の id は UNIQUE で行を消さない (古いアカウントのイベントからも店を引くため)。入れるのはプラットフォームが作った id だけ。control の `session` は id をトークンのハッシュで持ち、**ハッシュ・今の店・種類 (管理か買う人か) の 3 つで引く**。役は控えに写さず毎回 `member` から引く
 - `single` は買う人のログインを開いたときだけ `DB_PATH` の横に `control.db` を作る。DataProtection の鍵 (店の SMTP のパスワードを包む) は Secret の証明書で包む。証明書も別にバックアップし、替えるときは古いものを `UnprotectKeysWithAnyCertificate` に残す
