@@ -167,7 +167,7 @@ public sealed class Orders(Db db)
     /// 送れなかったら ReleaseMail で戻し、次の再送で送り直す。
     /// </summary>
     public bool ClaimMail(long id) =>
-        Run("UPDATE purchase SET mailedAt = @now WHERE id = @id AND mailedAt IS NULL", new { id, now = Clock.Now() }) > 0;
+        Run("UPDATE purchase SET mailedAt = @now WHERE id = @id AND mailedAt IS NULL AND status = 'paid'", new { id, now = Clock.Now() }) > 0;
 
     public void ReleaseMail(long id) => Run("UPDATE purchase SET mailedAt = NULL WHERE id = @id", new { id });
 
@@ -180,9 +180,9 @@ public sealed class Orders(Db db)
             new { email, since = Clock.Now() - ms });
     }
 
-    /// <summary>入金されずに終わった / 失効した。まだ払われていない注文だけ変える</summary>
+    /// <summary>入金されずに終わった / 失効した。まだ払われていない注文だけ変える。お金が動かずに終わったので、要対応の印も消す</summary>
     public bool MarkUnpaid(long id, string status) =>
-        Run("UPDATE purchase SET status = @status WHERE id = @id AND status IN ('open', 'pending')", new { id, status }) > 0;
+        Run("UPDATE purchase SET status = @status, problem = NULL WHERE id = @id AND status IN ('open', 'pending')", new { id, status }) > 0;
 
     /// <summary>
     /// 会場で渡した (受け取り・入場)。collect は当日払いの代金を受けたことも一緒に記録する。

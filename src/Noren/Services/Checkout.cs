@@ -52,8 +52,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
 
     /// <summary>
     /// 「購入」。注文を「決済前」(open) で先に記録してから Stripe Checkout の Session を作り、
-    /// その URL を返す。明細と値段はこちらの DB が持ち、Webhook は metadata の注文番号だけを頼りに
-    /// 状態を進める (Webhook.cs)。カートは無く、1 つの商品を種類ごとの数量で買う。
+    /// その URL を返す。明細と値段はこちらの DB が持ち、Webhook は Session ID で注文を引いて金額を照らす。カートは無く、1 つの商品を種類ごとの数量で買う。
     /// </summary>
     public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin)
     {
@@ -90,7 +89,6 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             form.Add(new("client_reference_id", id));
             // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
             // そのリクエストからはこのサイトのホスト名が分からない
-            form.Add(new("metadata[order]", id));
             form.Add(new("metadata[origin]", origin));
             form.Add(new("success_url", $"{origin}/thanks?session_id={{CHECKOUT_SESSION_ID}}"));
             form.Add(new("cancel_url", $"{origin}/items/{product.Slug}"));
@@ -328,6 +326,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
 
         if (order is null)
         {
+            // 払われずに終わった Session (URL を渡す前に作り直した・同じ Stripe の別の用途) は、知らせずに捨てる
+            if (type is "checkout.session.async_payment_failed" or "checkout.session.expired")
+            {
+                log.LogInformation("注文の無い {Type}: {Session}", type, session.Str("id"));
+                return (200, "unknown session");
+            }
             // 設定の食い違い (別の店の Webhook が届いた、DB を作り直した など)。
             // 再送されても直らないので 200 で止め、ログと通知で気づく
             log.LogError("注文の無い Session: {Session}", session.Str("id"));
@@ -379,11 +383,10 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         }
 
         orders.CompleteCheckout(order.Id, email, name, method, Status.Paid);
+        // 先に送る権利を取る。同時に届いた 2 通目と、納品より先に全額を返された注文 (メールの再送を待つ間に店が返した など) はここで止まる
+        if (!orders.ClaimMail(order.Id))
+            return (200, orders.ById(order.Id)!.Status == Status.Refunded ? Status.Refunded : "already delivered");
         var current = orders.ById(order.Id)!;
-        // 納品より先に全額を返された (メールの再送を待つ間に店が返した など)。もう送らない
-        if (current.Status == Status.Refunded) return (200, Status.Refunded);
-        // 先に送る権利を取る。同時に届いた 2 通目はここで止まる
-        if (!orders.ClaimMail(current.Id)) return (200, "already delivered");
 
         // PUBLIC_URL があればそれ、無ければ Checkout を作ったときの origin (metadata)
         var origin = Env.Get("PUBLIC_URL") is { } pub && pub.Trim() != ""

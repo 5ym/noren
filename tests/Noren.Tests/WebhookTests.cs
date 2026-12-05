@@ -267,6 +267,9 @@ public class WebhookTests
         };
         await Assert.That(await s.Event(ghost)).IsEqualTo((200, "unresolvable session"));
         await Assert.That(s.F.Orders.BySession("cs_test_ghost")).IsNull();
+        // 払われずに終わった注文の無い Session (URL を渡す前に作り直した など) は、知らせずに捨てる
+        await Assert.That(await s.Event(ghost, "checkout.session.expired")).IsEqualTo((200, "unknown session"));
+        await Assert.That(await s.Event(ghost, "checkout.session.async_payment_failed")).IsEqualTo((200, "unknown session"));
     }
 
     [Test]
@@ -445,6 +448,10 @@ public class WebhookTests
         var unpaid = session(new() { ["payment_status"] = "unpaid", ["payment_method_types"] = new[] { "konbini" }, ["amount_total"] = 1L });
         await Assert.That(await s.Event(unpaid)).IsEqualTo((200, "amount mismatch"));
         await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Open);
+        // 払われずに終わったら、お金が動いていないので要対応の印も消す (返金できないので、ほかに消す道が無い)
+        await Assert.That(s.F.Orders.ById(order.Id)!.Problem).IsEqualTo(Problem.AmountMismatch);
+        await Assert.That(await s.Event(unpaid, "checkout.session.expired")).IsEqualTo((200, Status.Expired));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Problem).IsNull();
     }
 
     [Test]
