@@ -1,10 +1,14 @@
 @inherits LayoutComponentBase
 @inject Settings Settings
+@inject ShopContext Shop
+@inject IServiceProvider Services
 
 @{
     var shop = Settings.Shop();
     var path = "/" + Nav.ToBaseRelativePath(Nav.Uri).Split('?')[0];
     var role = Http?.User()?.Role;
+    // saas の報告・問い合わせの口 (auth.。docs/saas.md の「PR 17a」)。single と Turnstile の無いときは null
+    var report = ReportIntake.Url(Services, Shop.Slug);
 }
 
 <PageTitle>@shop.Name</PageTitle>
@@ -41,6 +45,10 @@
             <nav class="foot-links" aria-label="ご案内">
                 <a href="/about">お店について</a>
                 <a href="/tokushoho">特定商取引法に基づく表記</a>
+                @if (report is not null)
+                {
+                    <a href="@report">この店を報告する・問い合わせ</a>
+                }
                 @if (shop.Email != "")
                 {
                     <a href="mailto:@shop.Email"><Icon Name="mail" Size="1rem" />@shop.Email</a>

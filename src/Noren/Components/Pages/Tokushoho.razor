@@ -1,5 +1,7 @@
 @page "/tokushoho"
 @inject Settings Settings
+@inject ShopContext Shop
+@inject IServiceProvider Services
 
 @{
     var shop = Settings.Shop();
@@ -29,6 +31,11 @@
             }
         </tbody>
     </table>
+    @if (ReportIntake.Url(Services, Shop.Slug) is { } report)
+    {
+        @* saas の窓口 (docs/saas.md の「PR 17a」)。店に連絡がつかないときの苦情と、売り手の情報の開示の請求も *@
+        <p>売り手の情報の開示の請求・苦情・規約に反する店の報告は、<a href="@report">運営 (プラットフォーム) の窓口</a>へ。</p>
+    }
     <h2>個人情報の取り扱い</h2>
     <p>ご注文のときにいただいたメールアドレスとお名前は、商品のお届け・会場での受け渡し・注文の控えのためだけに使い、第三者には渡しません。カード情報は Stripe が扱い、当サイトには保存されません。</p>
 </div>

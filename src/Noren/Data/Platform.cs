@@ -153,6 +153,22 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
         return new Result(Outcome.Done, $"{origin(s)}/invite?t={invite}");
     });
 
+    /// <summary>
+    /// 店を止める・戻す (docs/saas.md の「PR 17a」)。相手は今の正式な slug の店だけ (古い slug・知らない slug は Invalid)。記録も同じトランザクションで。
+    /// Stripe には何もしない。止めた店は入口の次の門番が公開の画面と新しい注文を断る
+    /// </summary>
+    public Result SetPaused(string? token, string? slug, bool paused) => AsAdmin(token, (c, tx, me) =>
+    {
+        var s = slug?.Trim() ?? "";
+        if (!Shops.ValidSlug(s) || c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @s", new { s }, tx) is not { } shopId)
+            return new Result(Outcome.Invalid, Message: "その slug の店はありません (今の正式な slug を入れてください)");
+        c.Execute(paused
+            ? "UPDATE shop SET pausedAt = coalesce(pausedAt, @now) WHERE id = @shopId"
+            : "UPDATE shop SET pausedAt = NULL WHERE id = @shopId", new { shopId, now = Clock.Now() }, tx);
+        Admins.Audit(c, tx, shopId, me, paused ? "platform.pause" : "platform.resume", new { slug = s });
+        return new Result(Outcome.Done, Message: paused ? $"{s} を止めました" : $"{s} を戻しました");
+    });
+
     sealed class TicketRow
     {
         public string Kind { get; set; } = "";

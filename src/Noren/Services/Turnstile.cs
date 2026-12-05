@@ -14,6 +14,9 @@ public sealed record TurnstileConfig(string SiteKey, string Secret, string Verif
     /// <summary>ウィジェットの action。siteverify の答えの action と比べる</summary>
     public const string Action = "buyer-login";
 
+    /// <summary>報告・問い合わせの口のウィジェットの action (docs/saas.md の「PR 17a」)</summary>
+    public const string ReportAction = "report";
+
     /// <summary>両方無ければ null (買う人のログインは閉じる)。片方だけなら起動しない</summary>
     public static TurnstileConfig? From(Func<string, string?> env, SaasConfig saas)
     {
@@ -35,7 +38,8 @@ public sealed class Turnstile(TurnstileConfig config, HttpClient http, string au
 {
     public string SiteKey => config.SiteKey;
 
-    public async Task<bool> Verify(string? response, string? ip, CancellationToken ct = default)
+    /// <summary>action はウィジェットに付けた名前 (ログインは <see cref="TurnstileConfig.Action"/>、報告は <see cref="TurnstileConfig.ReportAction"/>)。違えば通さない</summary>
+    public async Task<bool> Verify(string? response, string? ip, CancellationToken ct = default, string action = TurnstileConfig.Action)
     {
         if (string.IsNullOrEmpty(response) || response.Length > 2048) return false;
         var form = new List<KeyValuePair<string, string>> { new("secret", config.Secret), new("response", response) };
@@ -54,7 +58,7 @@ public sealed class Turnstile(TurnstileConfig config, HttpClient http, string au
             // hostname は port を含まない
             var host = authHost.Split(':')[0];
             return body?["success"] is JsonValue ok && ok.TryGetValue<bool>(out var success) && success
-                && Str(body, "action") == TurnstileConfig.Action
+                && Str(body, "action") == action
                 && string.Equals(Str(body, "hostname"), host, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)

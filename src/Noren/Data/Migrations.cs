@@ -214,6 +214,22 @@ public static class Migrations
               PRIMARY KEY (account, month, live)
             );
             """),
+        // 版 9: 店を止める印と、報告・問い合わせ (docs/saas.md の「PR 17a」)。報告の行は消さない
+        new("""
+            ALTER TABLE shop ADD COLUMN pausedAt INTEGER;
+            CREATE TABLE report (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              email TEXT NOT NULL,
+              kind TEXT NOT NULL,
+              body TEXT NOT NULL,
+              ip TEXT,
+              createdAt INTEGER NOT NULL
+            );
+            CREATE INDEX report_email ON report(email, createdAt);
+            CREATE INDEX report_ip ON report(ip, createdAt);
+            CREATE INDEX report_created ON report(createdAt);
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>

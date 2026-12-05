@@ -1,4 +1,5 @@
 @inject Settings Settings
+@inject ShopContext Shop
 
 @*
     スタッフ画面と管理画面の頭。上に画面の切り替え (タブ)、その下に見出し。
@@ -25,6 +26,12 @@
         <button type="submit" class="btn sm">ログアウト</button>
     </form>
 </nav>
+
+@if (Shop.Paused)
+{
+    @* docs/saas.md の「PR 17a」。公開の画面と新しい注文は止まり、管理・スタッフ・もうある注文は動く *@
+    <Notice Tone="warn">この店はプラットフォームが止めています。お店の画面と新しい注文は止まっています (管理・スタッフ・ご注文済みの注文のページは使えます)。</Notice>
+}
 
 <div class="work-head">
     <h1>@Title</h1>

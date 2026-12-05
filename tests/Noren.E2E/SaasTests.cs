@@ -321,9 +321,9 @@ public class SaasTests : E2ETest
     }
 
     /// <summary>Turnstile のスクリプトは偽物にする (本物の Cloudflare に向けない)。答えは偽の siteverify が通す ok</summary>
-    async Task FakeTurnstile()
+    async Task FakeTurnstile(IBrowserContext? context = null)
     {
-        await Page.Context.RouteAsync("https://challenges.cloudflare.com/**", route => route.FulfillAsync(new()
+        await (context ?? Page.Context).RouteAsync("https://challenges.cloudflare.com/**", route => route.FulfillAsync(new()
         {
             ContentType = "text/javascript",
             Body = """
@@ -331,7 +331,7 @@ public class SaasTests : E2ETest
                   const i = document.createElement("input");
                   i.type = "hidden";
                   i.name = "cf-turnstile-response";
-                  i.value = "ok";
+                  i.value = d.dataset.action === "report" ? "ok-report" : "ok";
                   d.appendChild(i);
                 });
                 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", fill); else fill();
@@ -353,7 +353,7 @@ public class SaasTests : E2ETest
             await Assert.That(c.Name).StartsWith("__Host-");
         // 再実行でも重ならない slug
         var slug = "d" + Guid.NewGuid().ToString("N")[..8];
-        await Page.GetByLabel("slug").FillAsync(slug);
+        await Page.GetByLabel("slug", new() { Exact = true }).FillAsync(slug);
         await Page.GetByRole(AriaRole.Button, new() { Name = "店を作って最初の owner を招く" }).ClickAsync();
         var link = await Page.GetByLabel("招待のリンク").InputValueAsync();
         var shop = AppHost.SaasShop(slug);
@@ -380,6 +380,61 @@ public class SaasTests : E2ETest
         // 使ったリンクはもう使えない
         await Page.GotoAsync(link);
         await Expect(Page.GetByText("この招待は使えません")).ToBeVisibleAsync();
+    }
+
+    [Test]
+    [DisplayName("saas: 店の足元から auth. の口で報告すると app. に出て、店を止めると公開の画面が 503 (注文と表記は開く)、戻すと開く")]
+    public async Task ReportAndPause()
+    {
+        var app = AppHost.SaasShop("app");
+        Side.NextRole = "admin";
+        await Page.GotoAsync(app + "/");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(app + "/");
+        // ほかのテストの店を止めないよう、新しい店で
+        var slug = "p" + Guid.NewGuid().ToString("N")[..8];
+        await Page.GetByLabel("slug", new() { Exact = true }).FillAsync(slug);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "店を作って最初の owner を招く" }).ClickAsync();
+        await Expect(Page.GetByLabel("招待のリンク")).ToBeVisibleAsync();
+        var shop = AppHost.SaasShop(slug);
+
+        // 買う人 (別のブラウザ) は、ログインせずに店の足元から報告する
+        await using var other = await NewContext();
+        var buyer = await other.NewPageAsync();
+        await FakeTurnstile(other);
+        await buyer.GotoAsync(shop + "/");
+        await buyer.GetByRole(AriaRole.Link, new() { Name = "この店を報告する・問い合わせ" }).ClickAsync();
+        await Expect(buyer).ToHaveURLAsync($"http://auth.{AppHost.SaasBase}/buyer/report?shop={slug}");
+        await buyer.GetByLabel("種類").SelectOptionAsync("complaint");
+        await buyer.GetByLabel("返事のメールアドレス").FillAsync("reporter@example.test");
+        await buyer.GetByLabel("内容").FillAsync("注文の品が届きません");
+        await buyer.GetByRole(AriaRole.Button, new() { Name = "送る" }).ClickAsync();
+        await Expect(buyer.GetByText("受け付けました")).ToBeVisibleAsync();
+
+        // app. の一覧に出る
+        await Page.GotoAsync(app + "/");
+        await Expect(Page.GetByText("注文の品が届きません")).ToBeVisibleAsync();
+        await Expect(Page.GetByText("reporter@example.test")).ToBeVisibleAsync();
+
+        // 止めると、店のトップは 503。特商法の表記は開き、静的なファイル (CSS) も届く
+        await Page.GetByLabel("止める・戻す店の slug").FillAsync(slug);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "止める", Exact = true }).ClickAsync();
+        await Expect(Page.GetByText($"{slug} を止めました")).ToBeVisibleAsync();
+        var top = await buyer.GotoAsync(shop + "/");
+        await Assert.That(top!.Status).IsEqualTo(503);
+        await Expect(buyer.GetByRole(AriaRole.Heading, new() { Name = "この店は今、止まっています" })).ToBeVisibleAsync();
+        await Expect(buyer.GetByRole(AriaRole.Link, new() { Name = "この店について運営に知らせる・問い合わせる" })).ToBeVisibleAsync();
+        var law = await buyer.GotoAsync(shop + "/tokushoho");
+        await Assert.That(law!.Status).IsEqualTo(200);
+        var css = await buyer.EvaluateAsync<int>("async () => (await fetch(document.querySelector('link[rel=stylesheet]').href)).status");
+        await Assert.That(css).IsEqualTo(200);
+
+        // 戻すと開く
+        await Page.GetByLabel("止める・戻す店の slug").FillAsync(slug);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "戻す", Exact = true }).ClickAsync();
+        await Expect(Page.GetByText($"{slug} を戻しました")).ToBeVisibleAsync();
+        var back = await buyer.GotoAsync(shop + "/");
+        await Assert.That(back!.Status).IsEqualTo(200);
     }
 
     [Test]

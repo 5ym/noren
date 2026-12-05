@@ -186,6 +186,19 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>プラットフォームの管理者 (同じ control の DB。docs/saas.md の「PR 12b」)</summary>
     public Platform Platform { get; } = new(control, config.PlatformAdmins);
 
+    /// <summary>報告・問い合わせ (同じ control の DB。docs/saas.md の「PR 17a」)</summary>
+    public Reports Reports { get; } = new(control);
+
+    /// <summary>slug (古いものも) の店の id と今の正式な slug。知らない slug は null</summary>
+    public (string Id, string Slug)? BySlug(string? slug)
+    {
+        if (!ValidSlug(slug)) return null;
+        using var c = control.Open();
+        var row = c.Query<ShopRow>(
+            "SELECT s.id AS Id, s.slug AS Slug FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @slug", new { slug }).SingleOrDefault();
+        return row is null ? null : (row.Id, row.Slug);
+    }
+
     /// <summary>店の DB はプロセスで 1 つを使い回す (版の移行は初めて開いたときに 1 回)</summary>
     readonly ConcurrentDictionary<string, Lazy<Db>> dbs = new(StringComparer.Ordinal);
 
@@ -307,11 +320,11 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         if (!ValidSlug(label)) return default;
         using var c = control.Open();
         var row = c.Query<ShopRow>(
-            "SELECT s.id AS Id, s.slug AS Slug FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @label",
+            "SELECT s.id AS Id, s.slug AS Slug, s.pausedAt IS NOT NULL AS Paused FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @label",
             new { label }).SingleOrDefault();
         if (row is null) return default;
         if (row.Slug != label) return new(null, Origin(row.Slug) + pathAndQuery);
-        return new(OpenShop(row.Id, row.Slug), null);
+        return new(OpenShop(row.Id, row.Slug, row.Paused), null);
     }
 
     public ShopContext ForBackground(string shopId, string reason)
@@ -323,20 +336,21 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         return OpenShop(shopId, slug);
     }
 
-    ShopContext OpenShop(string id, string slug)
+    ShopContext OpenShop(string id, string slug, bool paused = false)
     {
         // 開くのに失敗した (版の移行が待ちで落ちたなど) ときは覚えず、次のリクエストで開き直す (PublicationOnly)
         // id は control の行から来るが、パスに使う前に形を確かめる (SHOPS_DIR の外を指させない)
         if (!IdShape().IsMatch(id)) throw new ShopException($"店の id の形が違います: {id}");
         var dir = Path.Combine(config.ShopsDir, id);
         var db = dbs.GetOrAdd(id, _ => new Lazy<Db>(() => new Db(Path.Combine(dir, "noren.db")), LazyThreadSafetyMode.PublicationOnly)).Value;
-        return new ShopContext(id, db, Path.Combine(dir, "products"), Origin(slug));
+        return new ShopContext(id, db, Path.Combine(dir, "products"), Origin(slug), slug, paused);
     }
 
     sealed class ShopRow
     {
         public string Id { get; set; } = "";
         public string Slug { get; set; } = "";
+        public bool Paused { get; set; }
     }
 }
 
