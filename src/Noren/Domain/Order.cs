@@ -121,7 +121,10 @@ public static partial class OrderCode
     [GeneratedRegex("^[A-HJ-NP-Za-km-z2-9]{12}$")]
     public static partial Regex Pattern();
 
-    [GeneratedRegex("^/staff/o/([A-Za-z0-9]+)$")]
+    /// <summary>スタッフの注文の画面の URL の頭 (/staff/o/&lt;code&gt;)。scan.ts にも data-* で渡す</summary>
+    public const string StaffPrefix = "/staff/o/";
+
+    [GeneratedRegex("^" + StaffPrefix + "([A-Za-z0-9]+)$")]
     private static partial Regex StaffPath();
 
     public static bool IsCode(string? s) => s is not null && Pattern().IsMatch(s);

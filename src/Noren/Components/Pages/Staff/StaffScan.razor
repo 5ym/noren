@@ -3,7 +3,7 @@
 @inject NavigationManager Nav
 
 @*
-    カメラで QR を読む (wwwroot/js/scan.js)。端末の QR リーダーで読んでも、QR の中身は
+    カメラで QR を読む (Scripts/scan.ts)。端末の QR リーダーで読んでも、QR の中身は
     /staff/o/<番号> の URL なので、そのままスタッフの注文の画面が開く。
     読めないときは、客が見せた番号 (か QR の URL) を打って開く。
 *@
@@ -12,7 +12,8 @@
 
 <p class="small muted">受け取り用・入場用の QR コードをカメラに向けてください。</p>
 
-<div class="scanner" data-scanner data-zxing="/vendor/zxing/iife/reader/index.js" data-wasm="/vendor/zxing/reader/zxing_reader.wasm">
+<div class="scanner" data-scanner data-code-pattern="@OrderCode.Pattern()" data-order-path="@OrderCode.StaffPrefix"
+     data-worker="/@Assets["js/qr-worker.js"]" data-zxing-base="@Zxing.RequestPath/" data-zxing="@Zxing.ReaderScript" data-wasm="@Zxing.ReaderWasm">
     <video muted playsinline aria-label="カメラの映像"></video>
     <p class="scan-msg small" role="status" data-msg></p>
 </div>
@@ -48,6 +49,6 @@
             error = "その番号の注文はありません";
             return;
         }
-        Nav.NavigateTo($"/staff/o/{code}");
+        Nav.NavigateTo(OrderCode.StaffPrefix + code);
     }
 }

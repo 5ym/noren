@@ -85,7 +85,7 @@ app.MapStaticAssets();
 // ビルドが npm の tarball から取り出して出力の zxing/ に置く (Noren.csproj の FetchZxingWasm)。ZXING_DIR で別の場所も指せる
 var zxing = Path.GetFullPath(Env.Get("ZXING_DIR") ?? Path.Combine(AppContext.BaseDirectory, "zxing"));
 if (Directory.Exists(zxing))
-    app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(zxing), RequestPath = "/vendor/zxing" });
+    app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(zxing), RequestPath = Zxing.RequestPath });
 else
     app.Logger.LogWarning("zxing-wasm が {Dir} にありません。BarcodeDetector の無い端末では QR を読めません", zxing);
 app.MapPublic();

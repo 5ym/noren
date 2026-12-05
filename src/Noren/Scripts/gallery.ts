@@ -1,15 +1,20 @@
 // 商品ページの画像。JS が無いときは画像そのものへのリンクのまま動く。
 // 小さい画像を押すと大きい画像を差し替え、大きい画像を押すとダイアログで拡大する。
+
+import { one } from "./dom.js";
+
 for (const box of document.querySelectorAll("[data-gallery]")) {
   const shot = box.querySelector("[data-zoom]");
-  if (!shot) continue;
-  const big = shot.querySelector("img");
-  for (const thumb of box.querySelectorAll("[data-thumb]")) {
+  // 画像の無い商品は [data-zoom] が無い
+  if (!(shot instanceof HTMLAnchorElement)) continue;
+  const big = one(shot, "img", HTMLImageElement);
+  const thumbs = box.querySelectorAll<HTMLAnchorElement>("a[data-thumb]");
+  for (const thumb of thumbs) {
     thumb.addEventListener("click", (e) => {
       e.preventDefault();
       shot.href = thumb.href;
       big.src = thumb.href;
-      for (const t of box.querySelectorAll("[data-thumb]")) {
+      for (const t of thumbs) {
         t.removeAttribute("aria-current");
       }
       thumb.setAttribute("aria-current", "true");

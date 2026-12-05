@@ -195,4 +195,15 @@ public class ImagesTests
         var products = new Products(f.Db, Path.Combine(f.Dir, "products") + Path.DirectorySeparatorChar);
         await Assert.That(Path.GetFileName(products.ImagePath("ok", "01.png"))).IsEqualTo("01.png");
     }
+
+    [Test]
+    public async Task 割引率は偶数への丸めで_丸めて0なら0()
+    {
+        // 管理画面の予告 (Scripts/admin.ts の offPercent) も同じ値を出す (e2e の AdminTests)
+        await Assert.That(Catalog.OffPercent(1200, 1500)).IsEqualTo(20);
+        await Assert.That(Catalog.OffPercent(75, 200)).IsEqualTo(62);
+        await Assert.That(Catalog.OffPercent(999, 1000)).IsEqualTo(0);
+        await Assert.That(Catalog.OffPercent(1500, 1500)).IsEqualTo(0);
+        await Assert.That(Catalog.OffPercent(1500, null)).IsEqualTo(0);
+    }
 }

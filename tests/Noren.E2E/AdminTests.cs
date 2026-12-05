@@ -20,6 +20,17 @@ public class AdminTests : E2ETest
         await Page.Locator("input[name=\"price\"]").FillAsync("1200");
         await Page.Locator("input[name=\"listPrice\"]").FillAsync("1500");
         await Expect(Page.GetByText("20%OFF と出ます")).ToBeVisibleAsync();
+        // 予告は公開側の Catalog.OffPercent と同じ丸め (偶数への丸め: 62.5 → 62)。丸めて 0% なら出さない
+        var off = Page.Locator("[data-off]");
+        await Page.Locator("input[name=\"price\"]").FillAsync("75");
+        await Page.Locator("input[name=\"listPrice\"]").FillAsync("200");
+        await Expect(off).ToHaveTextAsync("62%OFF と出ます");
+        await Page.Locator("input[name=\"price\"]").FillAsync("999");
+        await Page.Locator("input[name=\"listPrice\"]").FillAsync("1000");
+        await Expect(off).ToBeHiddenAsync();
+        await Page.Locator("input[name=\"price\"]").FillAsync("1200");
+        await Page.Locator("input[name=\"listPrice\"]").FillAsync("1500");
+        await Expect(Page.GetByText("20%OFF と出ます")).ToBeVisibleAsync();
 
         // 説明は contenteditable のエディタ。文字は先に全部打ち、行を選んでからツールバーで見出し・太字にする。
         // (ツールバーを押した直後にキーを送ると、焦点がボタンか編集域か走った回で変わる)

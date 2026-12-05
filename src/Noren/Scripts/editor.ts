@@ -2,10 +2,12 @@
 // 中身の HTML を hidden input に写す。送った HTML はサーバで sanitize する。
 // execCommand は非推奨だが、どのブラウザでも動き、元に戻す (Ctrl+Z) の履歴も保たれる。
 
+import { one } from "./dom.js";
+
 const RENAME = { B: "strong", I: "em", STRIKE: "s", DIV: "p" };
 
 /** ブラウザが作る b・i・strike・div を、公開側と同じ strong・em・s・p に揃える */
-function normalize(area) {
+function normalize(area: HTMLElement) {
   for (const [from, to] of Object.entries(RENAME)) {
     for (const el of area.querySelectorAll(from)) {
       const next = document.createElement(to);
@@ -15,20 +17,27 @@ function normalize(area) {
   }
 }
 
-function setup(root) {
-  const area = root.querySelector(".editor-area");
-  const input = root.querySelector('input[type="hidden"]');
+/** 押されたのがボタン (の中) なら、そのボタン */
+const buttonOf = (e: Event) =>
+  e.target instanceof Element
+    ? e.target.closest<HTMLButtonElement>("button")
+    : null;
+
+function setup(root: HTMLElement) {
+  const area = one(root, ".editor-area", HTMLElement);
+  const input = one(root, 'input[type="hidden"]', HTMLInputElement);
+  const bar = one(root, ".editor-bar", HTMLElement);
   const sync = () => {
     normalize(area);
-    input.value = area.textContent.trim() === "" ? "" : area.innerHTML;
+    input.value = (area.textContent ?? "").trim() === "" ? "" : area.innerHTML;
   };
 
   // ボタンを押しても編集域の選択を失わない
-  root.querySelector(".editor-bar").addEventListener("mousedown", (e) => {
-    if (e.target.closest("button")) e.preventDefault();
+  bar.addEventListener("mousedown", (e) => {
+    if (buttonOf(e)) e.preventDefault();
   });
-  root.querySelector(".editor-bar").addEventListener("click", (e) => {
-    const button = e.target.closest("button");
+  bar.addEventListener("click", (e) => {
+    const button = buttonOf(e);
     if (!button) return;
     area.focus();
     if (button.dataset.cmd) {
@@ -60,4 +69,4 @@ function setup(root) {
 }
 
 document.execCommand("defaultParagraphSeparator", false, "p");
-document.querySelectorAll("[data-editor]").forEach(setup);
+document.querySelectorAll<HTMLElement>("[data-editor]").forEach(setup);

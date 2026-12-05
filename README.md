@@ -17,6 +17,7 @@ Stripe Checkout で払うとファイルがメールで届くダウンロード�
 | ------------ | ------------------------------------------------------------------------------------------- |
 | ランタイム   | .NET 11 (ASP.NET Core)。イメージは chiseled の `aspnet`(シェル無し)                         |
 | 画面         | Blazor の静的 SSR(Razor コンポーネント)と素の CSS。明暗は OS に合わせる                     |
+| 画面の JS     | TypeScript(`src/Noren/Scripts`)。ビルドが TypeScript 7 の tsc(Go。Node は使わない)で型を確かめて書き出す |
 | データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)                    |
 | 商品説明     | contenteditable の小さなエディタ(保存時にサーバで許可したタグだけに落とす)                  |
 | 決済         | Stripe Checkout(オンライン。Webhook の署名は Stripe.net)、現金・Square POS(会場)            |
@@ -139,6 +140,7 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Noren   # http://loc
 ```
 
 - 最初のビルドで、QR の読み取りに配る zxing-wasm の JS と wasm を npm の tarball から取る(下の「zxing-wasm」)
+- 最初のビルドで、画面のスクリプトを書き出す TypeScript の tsc を npm の tarball から取る(下の「画面のスクリプト (TypeScript)」)
 
 - Stripe の Webhook を手元に届けるには `stripe listen --forward-to localhost:3000/api/stripe/webhook`
   (表示される `whsec_…` を `STRIPE_WEBHOOK_SECRET` に)
@@ -167,6 +169,36 @@ npm の tarball を 1 回だけ取り、`ZxingWasmIntegrity`(npm の `dist.integ
 2. 同じなら `ZxingWasmIntegrity` をその値にして、PR の枝に push する
 
 zxing-wasm の PR は、ほかの依存の自動マージを巻き込まないよう別の PR になり、自動ではマージしない。
+
+### 画面のスクリプト (TypeScript)
+
+画面の JS(QR の読み取り・管理画面のエディタやアップロードなど)は `src/Noren/Scripts/*.ts` に TypeScript で書く。
+ビルド(`src/Noren/Noren.csproj` の `CompileTypeScript`)が TypeScript 7 の `tsc` で型を確かめ、`src/Noren/wwwroot/js/` に書き出す
+(書き出したものは git に入れない)。型が合わなければ JS を書き出さずにビルドが落ちる。
+
+- 設定は `Scripts/tsconfig.json`(画面、ES module)と `Scripts/worker/tsconfig.json`(QR を読む Worker。`importScripts` を使うので普通のスクリプト)。
+  どちらも `strict`・`noUncheckedIndexedAccess`・`exactOptionalPropertyTypes`
+- 番号の形・URL の形・数量の上限などサーバ(C#)が決める値はスクリプトに写さず、Razor が `data-*` や属性で出したものを
+  `Scripts/dom.ts` の `data()` で読む(C# の側だけが元になる)
+- TypeScript 7 の `tsc` は Go で書かれた 1 つの実行ファイルなので Node も npm も要らない。npm の `typescript` が使う
+  `@typescript/typescript-<OS>-<CPU>` の tarball(実行ファイルと `lib.*.d.ts`)を、今の OS と CPU の分だけ 1 回取り、
+  `TypeScriptIntegrity*`(npm の `dist.integrity`)と合うのを確かめてから使う(`obj/typescript/` に置く)。
+  用意してあるのは linux-x64・linux-arm64・win32-x64・win32-arm64・darwin-x64・darwin-arm64
+
+#### TypeScript の版上げ
+
+版(`TypeScriptVersion`)は Renovate が上げる。integrity は OS と CPU ごとに違い、Renovate では書き換えられないので、
+版上げの PR は CI のビルドで落ちる。そのときは 6 つの `TypeScriptIntegrity*` を新しい版の値にして、PR の枝に push する。
+値は npm の `https://registry.npmjs.org/@typescript/typescript-<OS>-<CPU>/<版>` の `dist.integrity`。
+
+```shell
+for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
+  echo "$p $(curl -s https://registry.npmjs.org/@typescript/typescript-$p/<版> | grep -o '"integrity":"[^"]*"')"
+done
+```
+
+CI(linux-x64)のエラーに出る「取れたもの」の `sha512-…` が `linux-x64` の値と同じなのも確かめる。
+TypeScript の PR も別の PR になり、自動ではマージしない。
 
 ## 本番
 

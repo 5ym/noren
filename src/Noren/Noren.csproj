@@ -54,4 +54,90 @@
     <Delete Files="$(_ZxingTarball)" />
     <WriteLinesToFile File="$(_ZxingStamp)" Lines="$(ZxingWasmIntegrity)" Overwrite="true" />
   </Target>
+
+  <!--
+    画面のスクリプト (Scripts/*.ts と Scripts/worker/*.ts) を TypeScript 7 の tsc で型を確かめて wwwroot/js/ に書き出す。
+    TypeScript 7 の tsc は Go で書かれた 1 つの実行ファイルなので Node は要らない。npm の typescript は
+    @typescript/typescript-<OS>-<CPU> の tarball に実行ファイルと lib.*.d.ts を入れて配っているので、zxing-wasm と同じく
+    ビルドのときに今の OS と CPU のものを 1 回だけ取り、下の integrity (npm の dist.integrity) と合うのを確かめてから使う。
+    版は Renovate が上げる。integrity は Renovate では上げられないので、版上げの PR はビルドが落ちる。そのときは
+    README の「TypeScript の版上げ」のとおり TypeScriptIntegrity* を書き換える。
+  -->
+  <PropertyGroup>
+    <!-- renovate: datasource=npm depName=typescript -->
+    <TypeScriptVersion>7.0.2</TypeScriptVersion>
+    <TypeScriptIntegrityLinuxX64>sha512-EYdf2cNg7rgCWJnxCdJ+F3V39O8ihb37eHAu1LK8oAFizgTQbPOK7zHHXbPt8rX24COqODXeI3sIf0fCXG7H/A==</TypeScriptIntegrityLinuxX64>
+    <TypeScriptIntegrityLinuxArm64>sha512-Qh4eU4/y3yDjnfjjyPYihMj5/ODIlmt+Bzu17OI+fiSRDW57QmU5SiN63exPRNJPKUzcc1INa1NXdrJ+MqHjUQ==</TypeScriptIntegrityLinuxArm64>
+    <TypeScriptIntegrityWin32X64>sha512-0BQ3HkAHHlKLSp1qRvf3SUhGpGsDuhB/jgFw75guyqbxJqEaS0Cw/VFO8i2nHglJUzQCRtMMR/IBAKE3ETMC4g==</TypeScriptIntegrityWin32X64>
+    <TypeScriptIntegrityWin32Arm64>sha512-Gyl1Vy6OsWesLzmq+EP0Fb7b4Nid5232AvcA2SFcdYreldpNtYFFofPjnt62y9hQy7VTaZp65ICJjuAQRaVcIQ==</TypeScriptIntegrityWin32Arm64>
+    <TypeScriptIntegrityDarwinX64>sha512-SZ9xZInqApNlNGc9s0W1VSsktYSOe9cFqNOIqmN1Gs8SmkjKZYFt017G4VwPxASInODuAdbTW7sXiFUf893RgA==</TypeScriptIntegrityDarwinX64>
+    <TypeScriptIntegrityDarwinArm64>sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==</TypeScriptIntegrityDarwinArm64>
+
+    <_TscOs Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_TscOs>
+    <_TscOs Condition="$([MSBuild]::IsOSPlatform('Windows'))">win32</_TscOs>
+    <_TscOs Condition="$([MSBuild]::IsOSPlatform('OSX'))">darwin</_TscOs>
+    <_TscArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)</_TscArch>
+    <_TscArch>$(_TscArch.ToLowerInvariant())</_TscArch>
+    <_TscPlatform>$(_TscOs)-$(_TscArch)</_TscPlatform>
+    <_TscIntegrity Condition="'$(_TscPlatform)' == 'linux-x64'">$(TypeScriptIntegrityLinuxX64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_TscPlatform)' == 'linux-arm64'">$(TypeScriptIntegrityLinuxArm64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_TscPlatform)' == 'win32-x64'">$(TypeScriptIntegrityWin32X64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_TscPlatform)' == 'win32-arm64'">$(TypeScriptIntegrityWin32Arm64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_TscPlatform)' == 'darwin-x64'">$(TypeScriptIntegrityDarwinX64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_TscPlatform)' == 'darwin-arm64'">$(TypeScriptIntegrityDarwinArm64)</_TscIntegrity>
+    <_TscExe Condition="'$(_TscOs)' == 'win32'">tsc.exe</_TscExe>
+    <_TscExe Condition="'$(_TscOs)' != 'win32'">tsc</_TscExe>
+    <_TscDir>$(BaseIntermediateOutputPath)typescript/$(TypeScriptVersion)/$(_TscPlatform)/</_TscDir>
+    <_TscTarball>$(_TscDir)typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz</_TscTarball>
+    <_TscStamp>$(_TscDir)verified</_TscStamp>
+    <_TscPath>$(_TscDir)package/lib/$(_TscExe)</_TscPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- tsconfig.json が Content (発行の出力) に入らないように。書き出した JS は wwwroot/js/ から配る -->
+    <Content Remove="Scripts/**" />
+    <None Remove="Scripts/**" />
+    <TypeScriptSource Include="Scripts/**/*.ts;Scripts/**/tsconfig.json" />
+    <TypeScriptProject Include="Scripts/tsconfig.json;Scripts/worker/tsconfig.json" />
+  </ItemGroup>
+
+  <Target Name="FetchTypeScript">
+    <Error Condition="'$(_TscIntegrity)' == ''" Text="この OS と CPU ($(_TscPlatform)) の TypeScript の integrity がありません。Noren.csproj の TypeScriptIntegrity* に足す (README の「TypeScript の版上げ」)" />
+    <ReadLinesFromFile File="$(_TscStamp)" Condition="Exists('$(_TscStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_TscVerified" />
+    </ReadLinesFromFile>
+    <CallTarget Targets="_DownloadTypeScript" Condition="'$(_TscVerified)' != '$(_TscIntegrity)' Or !Exists('$(_TscPath)')" />
+  </Target>
+
+  <Target Name="_DownloadTypeScript">
+    <RemoveDir Directories="$(_TscDir)" />
+    <DownloadFile SourceUrl="https://registry.npmjs.org/@typescript/typescript-$(_TscPlatform)/-/typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz" DestinationFolder="$(_TscDir)" DestinationFileName="typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz" Retries="3" />
+    <GetFileHash Files="$(_TscTarball)" Algorithm="SHA512" HashEncoding="base64">
+      <Output TaskParameter="Hash" PropertyName="_TscHash" />
+    </GetFileHash>
+    <Delete Files="$(_TscTarball)" Condition="'sha512-$(_TscHash)' != '$(_TscIntegrity)'" />
+    <Error Condition="'sha512-$(_TscHash)' != '$(_TscIntegrity)'" Text="TypeScript $(TypeScriptVersion) ($(_TscPlatform)) の tarball の sha512 が合いません。取れたもの: sha512-$(_TscHash)、Noren.csproj の値: $(_TscIntegrity)。版を上げたなら、npm の dist.integrity (https://registry.npmjs.org/@typescript/typescript-$(_TscPlatform)/$(TypeScriptVersion)) と取れたものが同じなのを確かめてから TypeScriptIntegrity* に入れる" />
+    <!-- 実行ファイルと lib.*.d.ts だけを取り出す -->
+    <Exec Command="tar -xzf &quot;typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz&quot; package/lib" WorkingDirectory="$(_TscDir)" />
+    <Delete Files="$(_TscTarball)" />
+    <WriteLinesToFile File="$(_TscStamp)" Lines="$(_TscIntegrity)" Overwrite="true" />
+  </Target>
+
+  <!--
+    静的ファイルを集める前に書き出す。型が合わなければ JS を書き出さずにビルドが落ちる (noEmitOnError)。
+    ソースが変わっていなければ tsc は動かさない
+  -->
+  <Target Name="CompileTypeScript" DependsOnTargets="FetchTypeScript" Inputs="@(TypeScriptSource);$(_TscStamp)" Outputs="$(MSBuildProjectDirectory)/wwwroot/js/.stamp">
+    <RemoveDir Directories="$(MSBuildProjectDirectory)/wwwroot/js" />
+    <Exec Command="&quot;$(_TscPath)&quot; -p &quot;%(TypeScriptProject.FullPath)&quot; --pretty false" />
+    <Touch Files="$(MSBuildProjectDirectory)/wwwroot/js/.stamp" AlwaysCreate="true" />
+  </Target>
+
+  <!-- 書き出した JS を静的ファイル (Content) に入れる。最初のビルドでは評価のときにまだ無いので、ここで足し直す -->
+  <Target Name="IncludeCompiledTypeScript" DependsOnTargets="CompileTypeScript" BeforeTargets="AssignTargetPaths;ResolveProjectStaticWebAssets">
+    <ItemGroup>
+      <Content Remove="wwwroot/js/**" />
+      <Content Include="wwwroot/js/**/*.js" />
+    </ItemGroup>
+  </Target>
 </Project>
