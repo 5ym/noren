@@ -27,8 +27,9 @@ public sealed class SmtpSender(Settings settings, IShopResolver resolver, ILogge
             : SaasMail.Env(Env.Get("MAIL_FROM") ?? shop.Email);
         if (options.Host == "")
         {
-            log.LogInformation("[mail] SMTP_HOST が空なので送っていません: from={From} to={To} subject={Subject} attachments={Files}\n{Text}",
-                options.From, message.To, message.Subject, string.Join(", ", (message.Attachments ?? []).Select(a => a.FileName)), message.Text);
+            // 宛先 (客のアドレス) は出さない。件名と本文は 1 行にまとめる (ログの行を偽らせない)
+            log.LogInformation("[mail] SMTP_HOST が空なので送っていません: {Text}",
+                PlatformMail.OneLine($"{message.Subject} / 添付: {string.Join(", ", (message.Attachments ?? []).Select(a => a.FileName))} / {message.Text}"));
             return;
         }
         if (options.From == "") throw new InvalidOperationException("MAIL_FROM (または店の問い合わせ先) が設定されていません");
@@ -100,7 +101,7 @@ public sealed class PlatformMail(SaasConfig saas, ILogger<PlatformMail> log) : I
         return Task.CompletedTask;
     }
 
-    static string OneLine(string s) => s.Replace("\r", "", StringComparison.Ordinal).Replace("\n", " / ", StringComparison.Ordinal);
+    internal static string OneLine(string s) => s.Replace("\r", "", StringComparison.Ordinal).Replace("\n", " / ", StringComparison.Ordinal);
 }
 
 /// <summary>注文の控えのメール。</summary>
