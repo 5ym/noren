@@ -43,21 +43,6 @@ public static class Status
     };
 }
 
-/// <summary>不審請求 (Stripe の dispute) の状態の表示。status をそのまま持つので、ここに無い値も来る</summary>
-public static class Dispute
-{
-    public static string Label(string s) => s switch
-    {
-        "warning_needs_response" or "warning_under_review" => "問い合わせ",
-        "needs_response" => "要対応",
-        "under_review" => "審査中",
-        "won" => "店の勝ち",
-        "lost" => "店の負け",
-        "warning_closed" => "終了",
-        _ => s,
-    };
-}
-
 /// <summary>注文の要対応の印。お金は Stripe で受けたが、照らし合わせが合わず状態を進めなかった</summary>
 public static class Problem
 {
@@ -137,28 +122,11 @@ public sealed record Order
     /// <summary>会場で渡した (物販は受け取り、チケットは入場) とき</summary>
     public long? HandedAt { get; init; }
     public string? HandedBy { get; init; }
-    /// <summary>Stripe の PaymentIntent。返金と不審請求のイベントは Session ID を持たないので、これで注文を引く</summary>
+    /// <summary>Stripe の PaymentIntent。返金のイベントは Session ID を持たないので、これで注文を引く</summary>
     public string? PaymentIntentId { get; init; }
-    /// <summary>返した額の合計 (円)。全額なら状態は refunded、一部なら paid のまま</summary>
-    public long RefundedAmount { get; init; }
-    /// <summary>不審請求 (Stripe の dispute の状態。無ければ null)</summary>
-    public string? Dispute { get; init; }
     /// <summary>要対応の印 (Problem)。無ければ null</summary>
     public string? Problem { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
-
-    /// <summary>要対応・不審請求・一部返金の注意書き。あるものを全部「・」で並べる。どれも無ければ null</summary>
-    public string? MoneyNote
-    {
-        get
-        {
-            var notes = new List<string>();
-            if (Problem is { } p) notes.Add(Domain.Problem.Label(p));
-            if (Dispute is { } d) notes.Add($"不審請求 ({Domain.Dispute.Label(d)})");
-            if (RefundedAmount > 0 && Status != Domain.Status.Refunded) notes.Add($"一部返金 {Catalog.Yen(RefundedAmount)}");
-            return notes.Count == 0 ? null : string.Join("・", notes);
-        }
-    }
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>
     public bool NeedsHanding => Items.Any(i => i.Kind != Domain.Kind.Download);

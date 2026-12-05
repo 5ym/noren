@@ -50,7 +50,7 @@ public static partial class Side
     /// <summary>偽 Stripe が作った Checkout の Session</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Sessions = new();
 
-    /// <summary>偽 Stripe の Charge と Dispute (GET /v1/charges/{id}・/v1/disputes/{id} で返す)。キーはパス</summary>
+    /// <summary>偽 Stripe の Charge (GET /v1/charges/{id} で返す)。キーはパス</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Objects = new();
 
     static readonly Lock Gate = new();
@@ -81,7 +81,7 @@ public static partial class Side
         lock (Gate) PostBox.Clear();
     }
 
-    /// <summary>偽 Stripe に Charge か Dispute を置く (path は /v1/charges/ch_… など)</summary>
+    /// <summary>偽 Stripe に Charge を置く (path は /v1/charges/ch_… など)</summary>
     public static void PutObject(string path, JsonObject obj) => Objects[path] = (JsonObject)obj.DeepClone();
 
     /// <summary>偽 Stripe の Session の写し</summary>
@@ -231,7 +231,7 @@ public static partial class Side
                 return;
             case "/v1/checkout/sessions" when HttpMethods.IsGet(req.Method):
                 {
-                    // PaymentIntent から Session を引く (返金・不審請求のイベントから注文を探すとき)
+                    // PaymentIntent から Session を引く (返金のイベントから注文を探すとき)
                     var pi = req.Query["payment_intent"].ToString();
                     var data = new JsonArray();
                     foreach (var s in Sessions.Values)

@@ -119,13 +119,10 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     ///   async_payment_succeeded … 入金待ちだった注文が支払われた
     ///   async_payment_failed    … 入金されずに終わった (コンビニの払込期限切れなど)
     ///   expired                 … 決済画面のまま失効した (24 時間)
-    /// 扱う返金と不審請求のイベント (店が Stripe のダッシュボードで返した・客がカード会社に申し立てた)。
+    /// 扱う返金のイベント (店が Stripe のダッシュボードで返した)。
     ///   charge.refunded        … 返した。全額なら注文を「返金済み」にし、ダウンロードと受け渡しを止める
-    ///   charge.refund.updated  … 返金が失敗・取り消された (額が減る)。全額でなくなれば「返金済み」から戻す
-    ///   charge.dispute.created … 不審請求が来た
-    ///   charge.dispute.updated … 不審請求の状態が変わった (店が証拠を出して審査中になった など)
-    ///   charge.dispute.closed  … 不審請求が終わった (店の勝ち・負け)
-    /// Stripe のダッシュボードで Webhook にこの 9 つを登録しておく (docs/deploy.md)。
+    ///   charge.refund.updated  … 返金が失敗・取り消された。全額でなくなれば「返金済み」から戻す
+    /// Stripe のダッシュボードで Webhook にこの 6 つを登録しておく (docs/deploy.md)。
     /// </summary>
     static readonly HashSet<string> Handled =
     [
@@ -135,9 +132,6 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         "checkout.session.expired",
         "charge.refunded",
         "charge.refund.updated",
-        "charge.dispute.created",
-        "charge.dispute.updated",
-        "charge.dispute.closed",
     ];
 
     /// <summary>
@@ -167,7 +161,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     Order? FindOrder(JsonNode session) => session.Str("id") is { } sid ? orders.BySession(sid) : null;
 
     /// <summary>
-    /// 返金・不審請求のイベント (charge か dispute) の注文を引く。PaymentIntent を書いてある注文はそれで、
+    /// 返金のイベントの注文を引く。PaymentIntent を書いてある注文はそれで、
     /// 無ければ (書く前の注文) Stripe で PaymentIntent の Session を引いて、その Session ID で引く。
     /// </summary>
     async Task<Order?> FindOrderByPaymentIntent(string paymentIntentId)
@@ -179,70 +173,58 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         return bySession;
     }
 
-    /// <summary>返金と不審請求。注文の状態を変え、店に知らせる。メールは送らない (返金の知らせは Stripe が客に送る)</summary>
     /// <summary>
-    /// 返金と不審請求は 1 つずつ扱う。取り直しと書き込みの間に別のイベントが割り込むと、先に取った古い値 (返金の失敗の前の額など) が
-    /// あとから書かれて残るため。プロセスは 1 つ (docs/deploy.md) なので、プロセスの中の 1 つの錠で足りる
+    /// 返金は 1 つずつ扱う。取り直しと書き込みの間に別のイベントが割り込むと、先に取った古い状態があとから書かれて残るため。
+    /// プロセスは 1 つ (docs/deploy.md) なので、プロセスの中の 1 つの錠で足りる
     /// </summary>
-    static readonly SemaphoreSlim ChargeGate = new(1, 1);
+    static readonly SemaphoreSlim RefundGate = new(1, 1);
 
-    async Task<(int Status, string Body)> HandleCharge(string type, JsonNode obj, string fallbackOrigin)
+    async Task<(int Status, string Body)> HandleRefund(string type, JsonNode obj, string fallbackOrigin)
     {
-        await ChargeGate.WaitAsync();
+        await RefundGate.WaitAsync();
         try
         {
-            return await HandleChargeInOrder(type, obj, fallbackOrigin);
+            return await HandleRefundInOrder(type, obj, fallbackOrigin);
         }
         finally
         {
-            ChargeGate.Release();
+            RefundGate.Release();
         }
     }
 
-    async Task<(int Status, string Body)> HandleChargeInOrder(string type, JsonNode obj, string fallbackOrigin)
+    /// <summary>
+    /// 全額の返金で注文を「返金済み」にし、ダウンロードと受け渡しを止める (docs/saas.md の「第 1 段」)。一部の返金では何も変えない。
+    /// 返した額は持たない (Stripe のダッシュボードで見る)。客へのメールは送らない (返金の知らせは Stripe が客に送る)
+    /// </summary>
+    async Task<(int Status, string Body)> HandleRefundInOrder(string type, JsonNode obj, string fallbackOrigin)
     {
-        // 本文の額や状態は使わず、Stripe から今のものを取り直す (二度来る・順番が入れ替わる・返金が失敗して額が減る、のどれでも今の値になる)
+        // 本文の値は使わず、Stripe から今の charge を取り直す (二度来る・順番が入れ替わる・返金が失敗する、のどれでも今の状態になる)
         string? paymentIntent;
-        long refunded = 0;
-        var full = false;
-        string disputeStatus = "unknown";
+        bool full;
         Order? order;
         JsonObject? reopen = null;
         try
         {
-            if (type.StartsWith("charge.dispute.", StringComparison.Ordinal))
-            {
-                if (obj.Str("id") is not { } disputeId) return (200, "ignored");
-                var dispute = await stripe.GetDispute(disputeId);
-                paymentIntent = dispute.Str("payment_intent");
-                disputeStatus = dispute.Str("status") ?? "unknown";
-            }
-            else
-            {
-                // charge.refunded は charge、charge.refund.updated は refund (charge の id を持つ)
-                var chargeId = type == "charge.refund.updated" ? obj.Str("charge") : obj.Str("id");
-                if (chargeId is null) return (200, "ignored");
-                var charge = await stripe.GetCharge(chargeId);
-                paymentIntent = charge.Str("payment_intent");
-                refunded = charge.Long("amount_refunded") ?? 0;
-                // 全額かは charge の額と比べる (注文の額ではなく、Stripe が実際に受けた額)
-                var chargeAmount = charge.Long("amount") ?? 0;
-                full = (charge["refunded"] is JsonValue r && r.TryGetValue<bool>(out var b) && b) || (chargeAmount > 0 && refunded >= chargeAmount);
-            }
+            // charge.refunded は charge、charge.refund.updated は refund (charge の id を持つ)
+            var chargeId = type == "charge.refund.updated" ? obj.Str("charge") : obj.Str("id");
+            if (chargeId is null) return (200, "ignored");
+            var charge = await stripe.GetCharge(chargeId);
+            paymentIntent = charge.Str("payment_intent");
+            var amount = charge.Long("amount") ?? 0;
+            full = (charge["refunded"] is JsonValue r && r.TryGetValue<bool>(out var b) && b) || (amount > 0 && (charge.Long("amount_refunded") ?? 0) >= amount);
             if (paymentIntent is null) return (200, "ignored");
             order = await FindOrderByPaymentIntent(paymentIntent);
-            // 「返金済み」の注文の返金が取り消された・まだ納品していない注文の返金。状態は手元で決めず、Stripe の Session を取り直して、決済の完了と同じ道で評価し直す
-            // (返金済みの間に completed が来て納品していない・入金待ちだった、のどれでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる
-            // 評価し直しのメールが失敗して再送されたとき (もう返金済みでない・まだ送っていない) も同じ道を通す
-            // 要対応の印のある注文 (金額の合わない決済) は評価し直しても合わないので通さない
-            if (order is { Problem: null } && !full && !type.StartsWith("charge.dispute.", StringComparison.Ordinal)
+            // 全額でなくなった「返金済み」の注文と、まだ納品していない注文は、状態を手元で決めず、Stripe の Session を取り直して決済の完了と同じ道で評価し直す
+            // (返金済みの間に completed が来て納品していない、などでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる。
+            // 評価し直しのメールが失敗して再送されたときも同じ道を通す。要対応の印のある注文 (金額の合わない決済) は評価し直しても合わないので通さない
+            if (order is { Problem: null } && !full
                 && (order.Status is Status.Refunded or Status.Open || (order.Status == Status.Paid && order.MailedAt is null)))
                 reopen = await stripe.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
         }
         catch (Exception e)
         {
             // Stripe に聞けなかった。再送で引き直す
-            log.LogWarning(e, "返金・不審請求を Stripe で引けませんでした: {Type}", type);
+            log.LogWarning(e, "返金を Stripe で引けませんでした: {Type}", type);
             return (500, "lookup failed");
         }
         if (order is null)
@@ -252,28 +234,19 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, "unknown payment");
         }
         var what = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {order.Email ?? "(メール不明)"}";
-        if (!type.StartsWith("charge.dispute.", StringComparison.Ordinal))
+        var changed = orders.SetRefunded(order.Id, full);
+        if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
+        else if (changed == "unrefunded")
         {
-            var changed = orders.SetRefunded(order.Id, refunded, full);
-            // 知らせは評価し直すかに依らず、返した額か状態が変わったら出す
-            if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
-            else if (changed == "unrefunded")
-            {
-                log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
-                notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します ({Catalog.Yen(refunded)} 返金済み) {what}");
-            }
-            else if (refunded != order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
-            if (changed != Status.Refunded && reopen is not null)
-            {
-                var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
-                return (status, $"{changed ?? "reevaluated"}: {body}");
-            }
-            return (200, changed ?? (full ? "already refunded" : refunded > 0 ? "refunded partially" : "not refunded"));
+            log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
+            notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します {what}");
         }
-        orders.SetDispute(order.Id, disputeStatus);
-        if (disputeStatus != order.Dispute)
-            notifier.Send($"{(type == "charge.dispute.created" ? "🚨 不審請求" : "⚖️ 不審請求")} ({Dispute.Label(disputeStatus)}) {what}\nStripe のダッシュボードで対応してください");
-        return (200, "dispute " + disputeStatus);
+        if (changed != Status.Refunded && reopen is not null)
+        {
+            var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
+            return (status, $"{changed ?? "reevaluated"}: {body}");
+        }
+        return (200, changed ?? (full ? "already refunded" : "not fully refunded"));
     }
 
     /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>
@@ -317,7 +290,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (type is null || !Handled.Contains(type)) return (200, "ignored");
         var session = ev?["data"]?["object"];
         if (session is null) return (200, "ignored");
-        if (type.StartsWith("charge.", StringComparison.Ordinal)) return await HandleCharge(type, session, fallbackOrigin);
+        if (type.StartsWith("charge.", StringComparison.Ordinal)) return await HandleRefund(type, session, fallbackOrigin);
         return await HandleSession(type, session, fallbackOrigin);
     }
 

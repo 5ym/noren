@@ -411,7 +411,6 @@ public class WebhookTests
         // 決済前のままだが、要対応として管理画面の一覧に出る (通知の先が無くても気づける)
         var marked = s.F.Orders.ById(order.Id)!;
         await Assert.That(marked.Problem).IsEqualTo(Problem.AmountMismatch);
-        await Assert.That(marked.MoneyNote).IsEqualTo("要対応: 金額の合わない決済");
         await Assert.That(s.F.Orders.List().Any(o => o.Id == order.Id)).IsTrue();
         // 正しい金額なら通る
         await Assert.That(await s.Event(session(null))).IsEqualTo((200, "delivered"));
@@ -427,20 +426,12 @@ public class WebhookTests
         await Assert.That(s.F.Orders.ById(order.Id)!.PaymentIntentId).IsEqualTo("pi_mismatch");
         // 一部の返金: 金額の合わない決済を評価し直さない (「金額の合わない決済」を出し直さない)
         stripe.Charge("ch_mismatch", "pi_mismatch", 0, 1);
-        await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, "not refunded"));
+        await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, "not fully refunded"));
         // 全額の返金で片が付く
         stripe.Charge("ch_mismatch", "pi_mismatch", 1, 1);
         await Assert.That(await s.Event(ChargeEvent("ch_mismatch"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
         var done = s.F.Orders.ById(order.Id)!;
         await Assert.That(done.Problem).IsNull();
-        await Assert.That(done.MoneyNote).IsNull();
-    }
-
-    [Test]
-    public async Task 注意書きは要対応と不審請求と一部返金を並べる()
-    {
-        var order = new Order { Token = "t", Code = "c", Channel = Channel.Online, Method = "card", Problem = Problem.AmountMismatch, Dispute = "needs_response", RefundedAmount = 100, Status = Status.Paid };
-        await Assert.That(order.MoneyNote).IsEqualTo("要対応: 金額の合わない決済・不審請求 (要対応)・一部返金 ¥100");
     }
 
     [Test]
@@ -466,7 +457,16 @@ public class WebhookTests
         await Assert.That(stripe.LastBody).Contains("adaptive_pricing%5Benabled%5D=false");
     }
 
-    // ---- 返金と不審請求 ----
+    [Test]
+    public async Task 管理画面のStripeへのリンクはテストのキーならtestの側を開く()
+    {
+        await Assert.That(StripeApi.DashboardUrl("pi_1", "sk_test_x")).IsEqualTo("https://dashboard.stripe.com/test/payments/pi_1");
+        await Assert.That(StripeApi.DashboardUrl("pi_1", "rk_test_x")).IsEqualTo("https://dashboard.stripe.com/test/payments/pi_1");
+        await Assert.That(StripeApi.DashboardUrl("pi_1", "sk_live_x")).IsEqualTo("https://dashboard.stripe.com/payments/pi_1");
+        await Assert.That(StripeApi.DashboardUrl(null, "sk_live_x")).IsNull();
+    }
+
+    // ---- 返金 ----
 
     /// <summary>Stripe の GET に、パスと問い合わせごとに決まった JSON を返す偽物。無いパスは 404</summary>
     sealed class FakeStripe : HttpMessageHandler, IHttpClientFactory
@@ -481,9 +481,6 @@ public class WebhookTests
 
         public FakeStripe Charge(string id, string paymentIntent, long refunded, long amount) =>
             On($"/v1/charges/{id}", JsonSerializer.Serialize(new { id, @object = "charge", payment_intent = paymentIntent, amount, amount_refunded = refunded, refunded = refunded >= amount }));
-
-        public FakeStripe Dispute(string id, string paymentIntent, string status) =>
-            On($"/v1/disputes/{id}", JsonSerializer.Serialize(new { id, @object = "dispute", payment_intent = paymentIntent, status }));
 
         public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
 
@@ -508,7 +505,7 @@ public class WebhookTests
         return s.F.Orders.ById(order.Id)!;
     }
 
-    /// <summary>イベントの本文。額は Stripe から取り直すので、本文には嘘の額を入れておく</summary>
+    /// <summary>イベントの本文。Stripe から取り直すので、本文には嘘の値を入れておく</summary>
     static Dictionary<string, object?> ChargeEvent(string chargeId) => new()
     {
         ["object"] = "charge",
@@ -529,8 +526,6 @@ public class WebhookTests
         await Assert.That(await s.Event(ChargeEvent("ch_full"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
         var refunded = s.F.Orders.ById(order.Id)!;
         await Assert.That(refunded.Status).IsEqualTo(Status.Refunded);
-        await Assert.That(refunded.RefundedAmount).IsEqualTo(order.Amount);
-        await Assert.That(refunded.MoneyNote).IsNull();
         await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf")).IsEqualTo(((string?)null, 404));
         await Assert.That(s.F.Orders.Hand(order.Id, "staff")).IsFalse();
         await Assert.That(await s.Event(ChargeEvent("ch_full"), "charge.refunded")).IsEqualTo((200, "already refunded"));
@@ -555,17 +550,15 @@ public class WebhookTests
     }
 
     [Test]
-    public async Task 一部の返金は支払い済みのまま_額はStripeの今の値になる()
+    public async Task 一部の返金では何も変えない()
     {
         var stripe = new FakeStripe();
         using var s = await Ready(stripe);
         var order = await PaidByCard(s, "o-pin", "pi_part");
         stripe.Charge("ch_part", "pi_part", 200, order.Amount);
-        await Assert.That(await s.Event(ChargeEvent("ch_part"), "charge.refunded")).IsEqualTo((200, "refunded partially"));
+        await Assert.That(await s.Event(ChargeEvent("ch_part"), "charge.refunded")).IsEqualTo((200, "not fully refunded"));
         var part = s.F.Orders.ById(order.Id)!;
         await Assert.That(part.Status).IsEqualTo(Status.Paid);
-        await Assert.That(part.RefundedAmount).IsEqualTo(200);
-        await Assert.That(part.MoneyNote).IsEqualTo("一部返金 ¥200");
         // 一部返金では受け渡しを止めない
         await Assert.That(s.F.Orders.Hand(order.Id, "staff")).IsTrue();
     }
@@ -581,13 +574,12 @@ public class WebhookTests
         var order = s.F.Orders.ById(opened.Id)!;
         stripe.Charge("ch_fail", "pi_fail", order.Amount, order.Amount);
         await Assert.That(await s.Event(ChargeEvent("ch_fail"), "charge.refunded")).IsEqualTo((200, Status.Refunded));
-        // 返金が失敗し、Stripe の返した額が 0 に戻った。知らせは refund の charge.refund.updated
+        // 返金が失敗し、Stripe の charge が全額でなくなった。知らせは refund の charge.refund.updated
         stripe.Charge("ch_fail", "pi_fail", 0, order.Amount);
         var refund = new Dictionary<string, object?> { ["object"] = "refund", ["id"] = "re_fail", ["charge"] = "ch_fail", ["status"] = "failed" };
         await Assert.That(await s.Event(refund, "charge.refund.updated")).IsEqualTo((200, "unrefunded: already delivered"));
         var back = s.F.Orders.ById(order.Id)!;
         await Assert.That(back.Status).IsEqualTo(Status.Paid);
-        await Assert.That(back.RefundedAmount).IsEqualTo(0);
         await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf").Path).IsNotNull();
     }
 
@@ -612,29 +604,6 @@ public class WebhookTests
         await Assert.That(await s.Event(refund, "charge.refund.updated")).IsEqualTo((200, "unrefunded: delivered"));
         await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Paid);
         await Assert.That(s.Outbox.Sent).IsNotEmpty();
-    }
-
-    [Test]
-    public async Task 不審請求はStripeの今の状態を書く_終わったあとに古いイベントが来ても戻らない()
-    {
-        var stripe = new FakeStripe();
-        using var s = await Ready(stripe);
-        var order = await PaidByCard(s, "o-dl", "pi_dispute");
-        var created = new Dictionary<string, object?> { ["object"] = "dispute", ["id"] = "dp_1", ["payment_intent"] = "pi_dispute", ["status"] = "needs_response" };
-        stripe.Dispute("dp_1", "pi_dispute", "needs_response");
-        await Assert.That(await s.Event(created, "charge.dispute.created")).IsEqualTo((200, "dispute needs_response"));
-        await Assert.That(s.F.Orders.ById(order.Id)!.MoneyNote).IsEqualTo("不審請求 (要対応)");
-        // 店が証拠を出すと審査中になる (charge.dispute.updated)
-        stripe.Dispute("dp_1", "pi_dispute", "under_review");
-        await Assert.That(await s.Event(created, "charge.dispute.updated")).IsEqualTo((200, "dispute under_review"));
-        await Assert.That(s.F.Orders.ById(order.Id)!.MoneyNote).IsEqualTo("不審請求 (審査中)");
-        stripe.Dispute("dp_1", "pi_dispute", "won");
-        await Assert.That(await s.Event(created, "charge.dispute.closed")).IsEqualTo((200, "dispute won"));
-        // created の再送が closed のあとに届いても、本文の needs_response ではなく今の won を書く
-        await Assert.That(await s.Event(created, "charge.dispute.created")).IsEqualTo((200, "dispute won"));
-        await Assert.That(s.F.Orders.ById(order.Id)!.Dispute).IsEqualTo("won");
-        // ダウンロードは止めない (店がダッシュボードで争うかを決める)
-        await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf").Path).IsNotNull();
     }
 
     [Test]

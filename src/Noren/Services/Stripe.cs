@@ -12,7 +12,7 @@ public sealed class StripeException(string message, int status) : Exception(mess
 }
 
 /// <summary>
-/// Stripe の API のうち、使うもの (Checkout Session の作成・取得・PaymentIntent からの検索、PaymentIntent・Charge・Dispute の取得) だけを
+/// Stripe の API のうち、使うもの (Checkout Session の作成・取得・PaymentIntent からの検索、PaymentIntent・Charge の取得) だけを
 /// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこれだけ真似ればよい)。
 /// Webhook の署名の確認だけは公式の Stripe.net (EventUtility.ValidateSignature) に任せる (Checkout.cs の Webhook)。
 /// STRIPE_API_URL を入れると、そこ (stripe-mock や e2e の偽の Stripe) に向く。本番では入れない。
@@ -20,6 +20,17 @@ public sealed class StripeException(string message, int status) : Exception(mess
 public sealed class StripeApi(IHttpClientFactory http)
 {
     public static bool Configured => Env.Get("STRIPE_SECRET_KEY") is not null;
+
+    /// <summary>
+    /// Stripe のダッシュボードのその決済のページ。返金・不審請求・入金はそこで扱う (docs/saas.md の「第 1 段」)。
+    /// テストのキー (sk_test_・rk_test_) ならテストの側を開く。PaymentIntent が無ければ null
+    /// </summary>
+    public static string? DashboardUrl(string? paymentIntentId) => DashboardUrl(paymentIntentId, Env.Get("STRIPE_SECRET_KEY"));
+
+    public static string? DashboardUrl(string? paymentIntentId, string? key) =>
+        paymentIntentId is null
+            ? null
+            : $"https://dashboard.stripe.com/{(key is not null && key.Contains("_test_", StringComparison.Ordinal) ? "test/" : "")}payments/{Uri.EscapeDataString(paymentIntentId)}";
 
     HttpClient Client()
     {
@@ -68,7 +79,7 @@ public sealed class StripeApi(IHttpClientFactory http)
         return await Read(res, ct);
     }
 
-    /// <summary>PaymentIntent から Checkout Session を引く (返金・不審請求のイベントから注文を探すとき。無ければ null)</summary>
+    /// <summary>PaymentIntent から Checkout Session を引く (返金のイベントから注文を探すとき。無ければ null)</summary>
     public async Task<JsonObject?> FindSessionByPaymentIntent(string paymentIntentId, CancellationToken ct = default)
     {
         using var client = Client();
@@ -77,19 +88,11 @@ public sealed class StripeApi(IHttpClientFactory http)
         return list["data"] is JsonArray { Count: > 0 } data ? data[0] as JsonObject : null;
     }
 
-    /// <summary>Charge を取る (返金の額 amount_refunded の今の値を読む)</summary>
+    /// <summary>Charge を取る (全額を返したかの今の状態を読む)</summary>
     public async Task<JsonObject> GetCharge(string id, CancellationToken ct = default)
     {
         using var client = Client();
         using var res = await client.GetAsync($"v1/charges/{Uri.EscapeDataString(id)}", ct);
-        return await Read(res, ct);
-    }
-
-    /// <summary>不審請求 (dispute) を取る (status の今の値を読む)</summary>
-    public async Task<JsonObject> GetDispute(string id, CancellationToken ct = default)
-    {
-        using var client = Client();
-        using var res = await client.GetAsync($"v1/disputes/{Uri.EscapeDataString(id)}", ct);
         return await Read(res, ct);
     }
 

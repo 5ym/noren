@@ -10,7 +10,7 @@ public sealed class Orders(Db db)
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
         "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, " +
-        "refundedAmount AS RefundedAmount, dispute AS Dispute, problem AS Problem";
+        "problem AS Problem";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -53,7 +53,7 @@ public sealed class Orders(Db db)
     public Order? ByCode(string code) => One("code", code);
     public Order? BySession(string sessionId) => One("sessionId", sessionId);
 
-    /// <summary>返金・不審請求のイベントから引く。1 つの PaymentIntent は 1 つの注文にしか書かない (AttachPaymentIntent)</summary>
+    /// <summary>返金のイベントから引く。1 つの PaymentIntent は 1 つの注文にしか書かない (AttachPaymentIntent)</summary>
     public Order? ByPaymentIntent(string paymentIntentId)
     {
         using var c = db.Open();
@@ -66,16 +66,14 @@ public sealed class Orders(Db db)
         Run("UPDATE purchase SET paymentIntentId = @paymentIntentId WHERE id = @id AND paymentIntentId IS NULL", new { id, paymentIntentId });
 
     /// <summary>
-    /// 返した額の合計を、Stripe から取り直した今の値 (charge の amount_refunded) で上書きする。
-    /// 本文の額を使わず毎回取り直すので、同じイベントが二度来ても、順番が入れ替わっても、返金が失敗して額が減っても今の値になる。
-    /// 全額 (full。Stripe の charge で決める) なら注文を「返金済み」にする (要対応の印も消す。店が返して片が付いたため) (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。
+    /// 全額の返金 (full。呼び手が Stripe から取り直した charge で決める) なら注文を「返金済み」にし、要対応の印も消す (店が返して片が付いたため)。
+    /// 決済前・入金待ちの注文も (納品のメールより先に返金が届いた・メールの再送の間に返した)。
     /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を「決済前」に戻す (呼び手が Stripe の Session で決済の完了と同じ道を通し直す)。
     /// 状態がどう変わったか (refunded・unrefunded・null) を返す
     /// </summary>
-    public string? SetRefunded(long id, long refundedTotal, bool full) =>
+    public string? SetRefunded(long id, bool full) =>
         db.Tx((c, tx) =>
         {
-            c.Execute("UPDATE purchase SET refundedAmount = @refundedTotal WHERE id = @id", new { id, refundedTotal }, tx);
             if (c.Execute(
                     "UPDATE purchase SET status = 'refunded', problem = NULL WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
                     new { id, full }, tx) > 0)
@@ -90,10 +88,6 @@ public sealed class Orders(Db db)
     /// <summary>要対応の印 (Problem) を付ける。PaymentIntent があれば、返金のイベントで引けるように書いておく</summary>
     public void MarkProblem(long id, string problem, string? paymentIntentId) =>
         Run("UPDATE purchase SET problem = @problem, paymentIntentId = COALESCE(paymentIntentId, @paymentIntentId) WHERE id = @id", new { id, problem, paymentIntentId });
-
-    /// <summary>不審請求の状態 (Stripe の dispute の status) を書く</summary>
-    public void SetDispute(long id, string status) =>
-        Run("UPDATE purchase SET dispute = @status WHERE id = @id", new { id, status });
 
     /// <summary>1 つのトランザクションで注文と明細を書く。合計はここで数える。</summary>
     public Order Create(NewOrder input)

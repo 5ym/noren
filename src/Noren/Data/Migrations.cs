@@ -26,11 +26,9 @@ public static class Migrations
     public static readonly IReadOnlyList<Step> Shop =
     [
         new(Db.Ddl),
-        // 版 2: 返金と不審請求 (docs/saas.md の 5)。イベントは Session ID を持たないので PaymentIntent で注文を引く。
+        // 版 2: 全額の返金と要対応の印 (docs/saas.md の「第 1 段」)。返金のイベントは Session ID を持たないので PaymentIntent で注文を引く。
         new("""
             ALTER TABLE purchase ADD COLUMN paymentIntentId TEXT;
-            ALTER TABLE purchase ADD COLUMN refundedAmount INTEGER NOT NULL DEFAULT 0;
-            ALTER TABLE purchase ADD COLUMN dispute TEXT;
             ALTER TABLE purchase ADD COLUMN problem TEXT;
             CREATE INDEX purchase_payment_intent ON purchase(paymentIntentId);
             """),
