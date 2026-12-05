@@ -435,7 +435,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - **credit note** ((A, K) の請求書 I に、M に返した R_K): `GET /v1/credit_notes?invoice=<I>` (全部のページ) に `status` が `void` でなく `metadata[noren_refund_month]` が M のものが無いときだけ、`POST /v1/credit_notes` (`invoice`・`amount` = `out_of_band_amount` = R_K (税込みの総額。Stripe が税に割る)・`email_type=none`・`metadata[noren_refund_month]=M`)。鍵 `noren-fee-credit-v1-<I>-<M>`。作ると決まる
 - **失敗**: エラーはログ (アカウント・月・段階・Stripe の言葉) で、その (A, M) は済みにしない。次の回で Stripe の状態から続きをする (探す・行が無い・`paid` でない・credit note が無いものだけをする。鍵つきの失敗は Stripe が 24 時間同じ答えを返すことがあり、遅れるだけ)。ログには Stripe のエラーの `code` も出す。ずっと失敗するアカウント (閉じたなど) は毎日ログを出し続け、ほかのアカウントは止めない
 - **店に見せる** (`/admin/payments`。開いたときだけ): 店の `stripe_account` の全部の行 (替えた前のアカウントも) ごとに `GET /v1/invoices?customer_account=<A>&status=paid&limit=24` と `GET /v1/credit_notes?customer_account=<A>&limit=24` (`void` は出さない) を読み、月と金額と PDF (`invoice_pdf`・`pdf`) のリンクを出す (「PDF を保存してください」)。取れなければ「Stripe から請求書を取れませんでした」。noren はメールを送らない
-- 運用者がすること (deploy.md): 税率と税 ID を作って設定に入れる・請求書の設定 (会社名・住所・顧客へのメールを切る)・制限付きキーの権限。サンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードのアカウントに customer の構成を足せること・下書きへの `pay` で確定と支払い済みが 1 回で済み、¥50 未満でも `amount_paid_off_stripe` が `total` になること・credit note の総額が R_K になり PDF に税率ごとの税が出ること・手数料の返金 (PR 15 の道とダッシュボードの道) がみな `application_fee_refund` の残高の取引になることを確かめる (作るのを止めない)
+- 運用者がすること (deploy.md): 税率と税 ID を作って設定に入れる・請求書の設定 (会社名・住所・顧客へのメールを切る)・制限付きキーの権限。サンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードのアカウントに customer の構成を足せること・¥50 未満の請求書のあとに顧客の残高が 0 に戻ること・credit note の総額が R_K になり PDF に税率ごとの税が出ること・手数料の返金 (PR 15 の道とダッシュボードの道) がみな `application_fee_refund` の残高の取引になることを確かめる (作るのを止めない)
 
 要確認 (税理士。作るのを止めない):
 
