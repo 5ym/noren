@@ -64,6 +64,15 @@ function workerReader(root: HTMLElement, video: HTMLVideoElement): Reader {
   const ctx = canvas.getContext("2d", { willReadFrequently: true });
   const send = (message: QrRequest, transfer: Transferable[] = []) =>
     worker.postMessage(message, transfer);
+  // Worker を読み込めない・zxing-wasm を起動できないときは、画面に出し、それからは読めなかったのと同じに扱う
+  let broken = false;
+  let pending: ((text: QrResponse) => void) | null = null;
+  worker.onerror = () => {
+    broken = true;
+    say("QR を読む仕組みを起動できませんでした。下の番号で開いてください。");
+    pending?.(null);
+    pending = null;
+  };
   send({
     init: {
       base: data(root, "zxingBase"),
@@ -75,13 +84,17 @@ function workerReader(root: HTMLElement, video: HTMLVideoElement): Reader {
     new Promise((resolve) => {
       const w = video.videoWidth;
       const h = video.videoHeight;
-      // 2D の canvas が使えない端末では読めない (読めなかったのと同じに扱う)
-      if (!w || !h || !ctx) return resolve(null);
+      // Worker が起動できなかったときと、2D の canvas が使えない端末では読めない (読めなかったのと同じに扱う)
+      if (broken || !w || !h || !ctx) return resolve(null);
       canvas.width = w;
       canvas.height = h;
       ctx.drawImage(video, 0, 0, w, h);
       const image = ctx.getImageData(0, 0, w, h);
-      worker.onmessage = (e: MessageEvent<QrResponse>) => resolve(e.data);
+      pending = resolve;
+      worker.onmessage = (e: MessageEvent<QrResponse>) => {
+        pending = null;
+        resolve(e.data);
+      };
       send({ image }, [image.data.buffer]);
     });
 }

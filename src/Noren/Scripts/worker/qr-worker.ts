@@ -14,26 +14,11 @@ const vendor = (s: string) => {
     : null;
 };
 
-self.onmessage = async (e: MessageEvent<QrRequest>) => {
+/** 映像の 1 枚を読む。読めなければ null を返す */
+const read = async (image: ImageData) => {
   const reply = (text: QrResponse) => self.postMessage(text);
-  if ("init" in e.data) {
-    const { init } = e.data;
-    // 読むのは自分のサーバの /vendor/zxing/ だけ (よそのスクリプトを読み込まない)
-    zxingBase = init.base.endsWith("/") ? init.base : `${init.base}/`;
-    const script = vendor(init.script);
-    const wasm = vendor(init.wasm);
-    if (!script || !wasm) return;
-    importScripts(script);
-    ZXingWASM.prepareZXingModule({
-      overrides: {
-        locateFile: (path, prefix) =>
-          path.endsWith(".wasm") ? wasm : prefix + path,
-      },
-    });
-    return;
-  }
   try {
-    const results = await ZXingWASM.readBarcodes(e.data.image, {
+    const results = await ZXingWASM.readBarcodes(image, {
       formats: ["QRCode"],
       tryHarder: true,
       maxNumberOfSymbols: 1,
@@ -42,4 +27,28 @@ self.onmessage = async (e: MessageEvent<QrRequest>) => {
   } catch {
     reply(null);
   }
+};
+
+// init は同期で動かす。投げた例外は Worker の error になり、scan.ts の worker.onerror に届く
+// (async の中で投げると、どこにも届かない Promise の reject になる)
+self.onmessage = (e: MessageEvent<QrRequest>) => {
+  if (!("init" in e.data)) {
+    void read(e.data.image);
+    return;
+  }
+  const { init } = e.data;
+  // 読むのは自分のサーバの /vendor/zxing/ だけ (よそのスクリプトを読み込まない)
+  zxingBase = init.base.endsWith("/") ? init.base : `${init.base}/`;
+  const script = vendor(init.script);
+  const wasm = vendor(init.wasm);
+  // 合わなければ例外にして、scan.ts の worker.onerror で画面に出す (黙って読めないままにしない)
+  if (!script || !wasm)
+    throw new Error(`zxing-wasm の URL が ${zxingBase} の下にありません`);
+  importScripts(script);
+  ZXingWASM.prepareZXingModule({
+    overrides: {
+      locateFile: (path, prefix) =>
+        path.endsWith(".wasm") ? wasm : prefix + path,
+    },
+  });
 };

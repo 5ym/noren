@@ -9,6 +9,13 @@ export function data(el: HTMLElement, name: string): string {
   return value;
 }
 
+/** 要る属性 (max など) を読む。無いか空なら例外 */
+export function attr(el: Element, name: string): string {
+  const value = el.getAttribute(name);
+  if (!value) throw new Error(`${name} 属性がありません`);
+  return value;
+}
+
 /**
  * root の下の selector に合う最初の要素。無いか、型が違えば例外。
  * 画面 (Razor) にあるはずの要素なので、無ければ画面とスクリプトが食い違っている

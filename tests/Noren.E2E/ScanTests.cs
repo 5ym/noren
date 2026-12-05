@@ -47,4 +47,26 @@ public class ScanTests : E2ETest
         await Assert.That(text).Matches(new Regex($"/staff/o/{code}$"));
         await Assert.That((await wasm).Status).IsEqualTo(200);
     }
+
+    [Test]
+    [DisplayName("QR の読み取り: zxing-wasm の置き場の外の URL を渡すと、Worker は読み込まずに error を出す")]
+    public async Task WorkerRejectsOutsideVendor()
+    {
+        await Helpers.Login(Page, "staff");
+        await Page.GotoAsync("/staff/scan");
+        var message = await Page.EvaluateAsync<string>("""
+            () => {
+              const root = document.querySelector("[data-scanner]");
+              const worker = new Worker(root.dataset.worker);
+              return new Promise((resolve) => {
+                worker.onerror = (e) => {
+                  e.preventDefault();
+                  resolve(e.message);
+                };
+                worker.postMessage({ init: { base: root.dataset.zxingBase, script: "https://example.com/x.js", wasm: root.dataset.wasm } });
+              });
+            }
+            """);
+        await Assert.That(message).Contains("の下にありません");
+    }
 }

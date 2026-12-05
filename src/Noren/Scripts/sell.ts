@@ -1,7 +1,7 @@
 // 当日販売の画面。数量から合計を目安として出す (記録する金額はサーバが今の値段で出す)。
 // Square の会計待ちを作ったら、そのまま Square POS を開く (開かないときは画面のボタン)。
 
-import { data } from "./dom.js";
+import { attr, data } from "./dom.js";
 
 const form = document.querySelector<HTMLFormElement>("form[data-sell]");
 const total = form?.querySelector<HTMLElement>("[data-total]");
@@ -15,7 +15,7 @@ function sum(form: HTMLFormElement, total: HTMLElement) {
     const n = Math.floor(Number(input.value));
     // 数量の上限は欄の max (Razor が Catalog.MaxCount から出す)
     if (Number.isFinite(n) && n > 0)
-      s += Number(data(input, "price")) * Math.min(n, Number(input.max));
+      s += Number(data(input, "price")) * Math.min(n, Number(attr(input, "max")));
   }
   total.textContent = `¥${yen.format(s)}`;
 }
