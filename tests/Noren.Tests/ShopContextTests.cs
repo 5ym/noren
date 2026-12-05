@@ -54,6 +54,18 @@ public class ShopContextTests
     }
 
     [Test]
+    public async Task SingleShopはいつも同じ店を返し_リクエストごとにDbを作らない()
+    {
+        using var f = new Fixture();
+        using var sp = Build(Services(new SingleShop(f.Db, Path.Combine(f.Dir, "products"))));
+        using var a = sp.CreateScope();
+        using var b = sp.CreateScope();
+        var first = a.ServiceProvider.GetRequiredService<ShopContext>();
+        await Assert.That(b.ServiceProvider.GetRequiredService<ShopContext>()).IsSameReferenceAs(first);
+        await Assert.That(first.Db).IsSameReferenceAs(f.Db);
+    }
+
+    [Test]
     public async Task singletonが店のデータを掴んでいない()
     {
         // ValidateOnBuild と ValidateScopes は、singleton が scoped を受け取る登録があると Build で落ちる
