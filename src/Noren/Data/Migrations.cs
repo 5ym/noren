@@ -193,6 +193,19 @@ public static class Migrations
             ALTER TABLE login_ticket ADD COLUMN inviteHash TEXT;
             ALTER TABLE login_ticket ADD COLUMN email TEXT;
             """),
+        // 版 7: プラットフォームの招待 (docs/saas.md の「PR 12b」)。店の招待 (invite) とは別の表なので、店の側のコードからは見えない
+        new("""
+            CREATE TABLE platform_invite (
+              tokenHash TEXT PRIMARY KEY,
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              createdBy INTEGER NOT NULL,
+              acceptedBy INTEGER REFERENCES admin_user(id),
+              acceptedAt INTEGER,
+              createdAt INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            CREATE INDEX platform_invite_shop ON platform_invite(shopId);
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>

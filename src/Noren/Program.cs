@@ -83,6 +83,8 @@ if (saas is not null)
     app.Logger.LogWarning("NOREN_MODE=saas は検証用です。オンライン決済とメールの送信は、それぞれを店ごとにする PR まで閉じています (メールは標準出力に出します)");
     if (!app.Services.GetRequiredService<IMembership>().Enabled)
         app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
+    if (saas.PlatformAdmins.Count == 0)
+        app.Logger.LogWarning("PLATFORM_ADMINS が空です。プラットフォームの管理の画面 (app.) は開けず、店を作れません");
     if (!app.Services.GetRequiredService<BuyerLoginConfig>().Enabled)
         app.Logger.LogWarning("TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY が揃っていません。買う人のログイン (/me) は開けません");
     else if (saas.Scheme != "http")
@@ -121,6 +123,8 @@ app.UseForwardedHeaders();
 app.UseFrameDeny();
 // saas のログインの窓口 (auth.<SAAS_BASE_DOMAIN>)。店の入口より前の別の枝で、店のデータを使わない
 if (saas is not null) app.UseAuthHost(saas);
+// プラットフォームの管理者の画面 (app.<SAAS_BASE_DOMAIN>。docs/saas.md の「PR 12b」)。店の入口より前の別の枝
+if (saas is not null) app.UsePlatformHost(saas);
 // Host から店を決める。認証と門番は店のデータを使うので、それより前
 app.UseShop();
 // saas の、他所からの状態の変更を断る (店の origin が要るので入口の後)

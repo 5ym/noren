@@ -23,8 +23,16 @@
     }
     else
     {
-        <p>@Settings.Shop().Name に「@Admins.RoleLabel(invite.Role)」として招待されています (宛先: @invite.Email)。</p>
-        <p class="small muted">ログインすると招待を受けます。Google で宛先のアドレスのアカウントなら、すぐ入れます。ほかは owner の承認を待ちます。</p>
+        @if (invite.Platform)
+        {
+            <p>@Settings.Shop().Name の owner として招待されています。</p>
+            <p class="small muted">受けると、プラットフォームの管理者が照合の番号を確かめて承認します。承認すると、この店のメンバーはあなただけになります。</p>
+        }
+        else
+        {
+            <p>@Settings.Shop().Name に「@Admins.RoleLabel(invite.Role)」として招待されています (宛先: @invite.Email)。</p>
+            <p class="small muted">ログインすると招待を受けます。Google で宛先のアドレスのアカウントなら、すぐ入れます。ほかは owner の承認を待ちます。</p>
+        }
         @foreach (var provider in Membership.Providers)
         {
             <form method="post" action="/invite/start">

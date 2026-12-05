@@ -34,7 +34,7 @@ public sealed class Admins(Db control)
         _ => "スタッフ",
     };
 
-    static bool FixedEquals(string a, string b) =>
+    internal static bool FixedEquals(string a, string b) =>
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
     /// <summary>IdP で確かめた人を作るか引き、表示名を今のものに書き替える。id を返す</summary>
@@ -196,6 +196,9 @@ public sealed class Admins(Db control)
         public string? AcceptedName { get; set; }
         public string? AcceptedProvider { get; set; }
         public long ExpiresAt { get; set; }
+
+        /// <summary>プラットフォームの招待 (platform_invite。宛先は無く、役はいつも owner。docs/saas.md の「PR 12b」)</summary>
+        public bool Platform { get; set; }
     }
 
     /// <summary>
@@ -223,14 +226,26 @@ public sealed class Admins(Db control)
         return (members, invites);
     }
 
-    /// <summary>今の店の生きている招待 (期限内。承認待ちでもよい)。招待の確認の画面と auth の /start が使う</summary>
+    /// <summary>
+    /// 今の店の生きている招待 (期限内。承認待ちでもよい)。招待の確認の画面と auth の /start が使う。
+    /// 店の招待 (invite) を引き、無ければプラットフォームの招待 (platform_invite。docs/saas.md の「PR 12b」)
+    /// </summary>
     public InviteRow? LiveInvite(string? token, string shopId)
     {
         if (string.IsNullOrEmpty(token)) return null;
         using var c = control.Open();
-        return c.QuerySingleOrDefault<InviteRow>(
-            "SELECT tokenHash AS TokenHash, email AS Email, role AS Role, acceptedBy AS AcceptedBy, expiresAt AS ExpiresAt FROM invite WHERE tokenHash = @h AND shopId = @shopId AND expiresAt > @now",
-            new { h = Sessions.Hash(token), shopId, now = Clock.Now() });
+        return LiveIn(c, null, Sessions.Hash(token), shopId);
+    }
+
+    static InviteRow? LiveIn(SqliteConnection c, SqliteTransaction? tx, string hash, string shopId)
+    {
+        var p = new { hash, shopId, now = Clock.Now() };
+        return c.Query<InviteRow>(
+                "SELECT tokenHash AS TokenHash, email AS Email, role AS Role, acceptedBy AS AcceptedBy, expiresAt AS ExpiresAt FROM invite WHERE tokenHash = @hash AND shopId = @shopId AND expiresAt > @now",
+                p, tx).SingleOrDefault()
+            ?? c.Query<InviteRow>(
+                "SELECT tokenHash AS TokenHash, '' AS Email, 'owner' AS Role, acceptedBy AS AcceptedBy, expiresAt AS ExpiresAt, 1 AS Platform FROM platform_invite WHERE tokenHash = @hash AND shopId = @shopId AND expiresAt > @now",
+                p, tx).SingleOrDefault();
     }
 
     /// <summary>
@@ -248,7 +263,7 @@ public sealed class Admins(Db control)
             """, new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds }, tx);
     }
 
-    static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long userId, string action, object detail) =>
+    internal static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long userId, string action, object detail) =>
         c.Execute("INSERT INTO audit (shopId, userId, action, detail, createdAt) VALUES (@shopId, @userId, @action, @detail, @now)",
             new { shopId, userId, action, detail = JsonSerializer.Serialize(detail), now = Clock.Now() }, tx);
 
@@ -344,10 +359,17 @@ public sealed class Admins(Db control)
         {
             var now = Clock.Now();
             bool IsMember() => c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND userId = @user", new { shopId, user }, tx) > 0;
-            if (ticket.InviteHash is { } hash
-                && c.Query<InviteRow>("SELECT email AS Email, role AS Role, acceptedBy AS AcceptedBy FROM invite WHERE tokenHash = @hash AND shopId = @shopId AND expiresAt > @now",
-                    new { hash, shopId, now }, tx).SingleOrDefault() is { } invite)
+            if (ticket.InviteHash is { } hash && LiveIn(c, tx, hash, shopId) is { } invite)
             {
+                if (invite.Platform)
+                {
+                    // プラットフォームの招待は、既にメンバーでもアドレスが合っても、受けると承認待ち (docs/saas.md の「PR 12b」)
+                    if (invite.AcceptedBy is null)
+                        c.Execute("UPDATE platform_invite SET acceptedBy = @user, acceptedAt = @now WHERE tokenHash = @hash", new { user, now, hash }, tx);
+                    else if (invite.AcceptedBy != user)
+                        return new Entry(null, null, true);
+                    return new Entry(null, Code(shopId, user), false);
+                }
                 var sameAddress = ticket.Email is not null && ticket.Email == invite.Email;
                 if (IsMember())
                 {
@@ -371,7 +393,11 @@ public sealed class Admins(Db control)
                 }
             }
             if (SessionIn(c, tx, shopId, user) is { } token) return new Entry(token, null, false);
-            var pending = c.ExecuteScalar<long>("SELECT COUNT(*) FROM invite WHERE shopId = @shopId AND acceptedBy = @user AND expiresAt > @now", new { shopId, user, now }, tx) > 0;
+            var pending = c.ExecuteScalar<long>(
+                """
+                SELECT (SELECT COUNT(*) FROM invite WHERE shopId = @shopId AND acceptedBy = @user AND expiresAt > @now)
+                     + (SELECT COUNT(*) FROM platform_invite WHERE shopId = @shopId AND acceptedBy = @user AND expiresAt > @now)
+                """, new { shopId, user, now }, tx) > 0;
             return new Entry(null, pending ? Code(shopId, user) : null, false);
         });
     }
