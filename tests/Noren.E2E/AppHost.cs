@@ -121,10 +121,13 @@ public static class AppHost
             ["DB_PATH"] = Path.Combine(saasDir, "noren.db"),
             ["DATAPROTECTION_CERT_PATH"] = certPath,
             ["DATAPROTECTION_KEY_PATH"] = keyPath,
-            // 店の管理者の Google も偽の IdP に向ける (本物の Google には登録しない)
+            // 店の管理者の Google と Microsoft も偽の IdP に向ける (本物には登録しない)
             ["GOOGLE_CLIENT_ID"] = Side.ClientId,
             ["GOOGLE_CLIENT_SECRET"] = Side.ClientSecret,
             ["GOOGLE_ISSUER"] = Side.Issuer,
+            ["MICROSOFT_CLIENT_ID"] = Side.ClientId,
+            ["MICROSOFT_CLIENT_SECRET"] = Side.ClientSecret,
+            ["MICROSOFT_ISSUER"] = Side.MsAuthority,
         }) saasStart.Environment[k] = v;
         saas = Process.Start(saasStart) ?? throw new InvalidOperationException("dotnet run (saas) を起動できません");
         await WaitHealthy(saas, "http://127.0.0.1:4176");

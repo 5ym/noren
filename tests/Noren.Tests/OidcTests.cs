@@ -100,12 +100,26 @@ public class OidcLoginTests
     internal const string ClientId = "noren-test";
     internal const string ClientSecret = "shhh";
 
-    /// <summary>偽の IdP。discovery・authorize・token・jwks の 4 つ</summary>
+    /// <summary>
+    /// 偽の IdP。discovery・authorize・token・jwks の 4 つ。
+    /// microsoft にすると Entra ID の common の形 (Issuer は .../ms/common/v2.0、discovery の issuer は {tenantid} の形、
+    /// トークンに tid と oid、jwks の鍵に issuer)
+    /// </summary>
     internal sealed class FakeIdp : IAsyncDisposable
     {
+        /// <summary>偽の Microsoft のテナントと人の既定</summary>
+        public const string Tid = "11111111-1111-1111-1111-111111111111";
+        public const string Oid = "22222222-2222-2222-2222-222222222222";
+
         readonly WebApplication app;
         public RSA Key { get; } = RSA.Create(2048);
+        /// <summary>設定に入れる発行元 (Microsoft は authority の .../common/v2.0)</summary>
         public string Issuer { get; private set; } = "";
+        string Origin => app.Urls.First();
+        /// <summary>Microsoft の discovery と jwks の鍵の issuer ({tenantid} の形)</summary>
+        public string TenantTemplate => $"{Origin}/ms/{{tenantid}}/v2.0";
+        /// <summary>Microsoft の jwks の鍵の issuer (別のテナントの鍵、を試す)。null なら TenantTemplate</summary>
+        public string? KeyIssuer { get; set; }
         /// <summary>ID トークンの中身をいじる (発行元・宛先・期限・nonce・ロール)</summary>
         public Action<Dictionary<string, object>> Claims { get; set; } = _ => { };
         /// <summary>組み上がった ID トークンをいじる (署名を崩す・alg を替える)</summary>
@@ -116,38 +130,47 @@ public class OidcLoginTests
         /// <summary>トークンの引き換えで受け取った code_verifier が、認可のときの challenge に合ったか</summary>
         public bool? PkceMatched { get; private set; }
         public string? RedirectUri { get; private set; }
+        /// <summary>認可の要求の prompt</summary>
+        public string? Prompt { get; private set; }
         readonly ConcurrentDictionary<string, (string Nonce, string Challenge)> codes = new();
 
         static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
-        FakeIdp()
+        /// <summary>Microsoft の、そのテナントの発行元</summary>
+        public string TenantIssuer(string tid) => $"{Origin}/ms/{tid}/v2.0";
+
+        FakeIdp(bool microsoft)
         {
+            var root = microsoft ? "/ms/common/v2.0" : "/idp";
             var b = WebApplication.CreateSlimBuilder();
             b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Logging.ClearProviders();
             app = b.Build();
-            app.MapGet("/idp/.well-known/openid-configuration", () => Results.Json(new Dictionary<string, string>
+            app.MapGet($"{root}/.well-known/openid-configuration", () => Results.Json(new Dictionary<string, string>
             {
-                ["issuer"] = Issuer,
+                ["issuer"] = microsoft ? TenantTemplate : Issuer,
                 ["authorization_endpoint"] = $"{Issuer}/authorize",
                 ["token_endpoint"] = $"{Issuer}/token",
                 ["jwks_uri"] = $"{Issuer}/keys",
             }));
-            app.MapGet("/idp/keys", () =>
+            app.MapGet($"{root}/keys", () =>
             {
                 var p = Key.ExportParameters(false);
-                return Results.Json(new { keys = new[] { new Dictionary<string, string> { ["kty"] = "RSA", ["kid"] = "k1", ["use"] = "sig", ["alg"] = "RS256", ["n"] = B64(p.Modulus!), ["e"] = B64(p.Exponent!) } } });
+                var key = new Dictionary<string, string> { ["kty"] = "RSA", ["kid"] = "k1", ["use"] = "sig", ["alg"] = "RS256", ["n"] = B64(p.Modulus!), ["e"] = B64(p.Exponent!) };
+                if (microsoft) key["issuer"] = KeyIssuer ?? TenantTemplate;
+                return Results.Json(new { keys = new[] { key } });
             });
-            app.MapGet("/idp/authorize", (HttpContext http) =>
+            app.MapGet($"{root}/authorize", (HttpContext http) =>
             {
                 var q = http.Request.Query;
                 RedirectUri = q["redirect_uri"];
+                Prompt = q["prompt"];
                 if (q["code_challenge_method"] != "S256" || q["response_type"] != "code") return Results.BadRequest("PKCE (S256) の認可コードフローではない");
                 var code = Guid.NewGuid().ToString("N");
                 codes[code] = (q["nonce"].ToString(), q["code_challenge"].ToString());
                 return Results.Redirect($"{q["redirect_uri"]}?code={code}&state={Uri.EscapeDataString(q["state"].ToString())}");
             });
-            app.MapPost("/idp/token", async (HttpContext http) =>
+            app.MapPost($"{root}/token", async (HttpContext http) =>
             {
                 var form = await http.Request.ReadFormAsync();
                 if (!codes.TryRemove(form["code"].ToString(), out var login) || form["client_secret"] != ClientSecret || form["client_id"] != ClientId)
@@ -157,7 +180,7 @@ public class OidcLoginTests
                 var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
                 var claims = new Dictionary<string, object>
                 {
-                    ["iss"] = Issuer,
+                    ["iss"] = microsoft ? TenantIssuer(Tid) : Issuer,
                     ["aud"] = ClientId,
                     ["sub"] = "user-1",
                     ["name"] = "テスト 太郎",
@@ -166,6 +189,12 @@ public class OidcLoginTests
                     ["exp"] = now + 3600,
                     ["roles"] = new[] { "admin" },
                 };
+                if (microsoft)
+                {
+                    claims["tid"] = Tid;
+                    claims["oid"] = Oid;
+                    claims["ver"] = "2.0";
+                }
                 Claims(claims);
                 return Results.Json(new { access_token = "at", token_type = "Bearer", id_token = Token(Sign(claims)) });
             });
@@ -179,11 +208,11 @@ public class OidcLoginTests
             return $"{head}.{body}.{B64(sig)}";
         }
 
-        public static async Task<FakeIdp> Start()
+        public static async Task<FakeIdp> Start(bool microsoft = false)
         {
-            var idp = new FakeIdp();
+            var idp = new FakeIdp(microsoft);
             await idp.app.StartAsync();
-            idp.Issuer = $"{idp.app.Urls.First()}/idp";
+            idp.Issuer = idp.Origin + (microsoft ? "/ms/common/v2.0" : "/idp");
             return idp;
         }
 
@@ -215,7 +244,7 @@ public class OidcLoginTests
             b.Services.AddNorenShop(new SingleShop(f.Db, Path.Combine(f.Dir, "products")));
             var config = new OidcConfig { Issuer = idp.Issuer, ClientId = ClientId, ClientSecret = ClientSecret };
             b.Services.AddNorenOidc(config);
-            b.Services.AddAdminLogin(null, config, null);
+            b.Services.AddAdminLogin(null, config);
             var app = b.Build();
             app.UseShop();
             app.UseAuthentication();

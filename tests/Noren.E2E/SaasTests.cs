@@ -30,6 +30,8 @@ public static class SaasSeed
         // 店 a だけのメンバー (偽の IdP の管理者のロールのログインの sub)。招待の画面はまだ無い
         var a = shops.Find($"a.{config.BaseDomain}", "/").Shop!.Id;
         shops.Admins.AddMember(a, shops.Admins.SignedIn("google", "e2e-admin", ""), "owner");
+        // 偽の Microsoft の人 (鍵は <tid>:<oid>)
+        shops.Admins.AddMember(a, shops.Admins.SignedIn("microsoft", $"{Side.MsTid}:{Side.MsOid}", ""), "admin");
     }
 }
 
@@ -143,5 +145,18 @@ public class SaasTests : E2ETest
         // 使った券はもう使えない
         await Assert.That(ticketUrl).IsNotNull();
         await Assert.That((await Page.GotoAsync(ticketUrl!))!.Status).IsEqualTo(403);
+    }
+
+    [Test]
+    [DisplayName("saas: 店 a のメンバーは偽の Microsoft (common) でも a の管理画面に入れる")]
+    public async Task AdminLoginMicrosoft()
+    {
+        var a = AppHost.SaasShop("a");
+        await Page.GotoAsync(a + "/admin");
+        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(a) + "/login[?]to="));
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" })).ToBeVisibleAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Microsoft でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/admin");
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "管理" })).ToBeVisibleAsync();
     }
 }

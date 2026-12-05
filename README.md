@@ -121,7 +121,8 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `CLIENT_IP_HEADER` | 前段が必ず付け直す、客の IP のヘッダ (`CF-Connecting-IP` など)。入れたときだけログインのメールに IP ごとの上限をかける |
 | `NOREN_MODE` / `SAAS_BASE_DOMAIN` / `SHOPS_DIR` | `saas` で多くの店を載せる (検証用。Host の `<slug>.<SAAS_BASE_DOMAIN>` で店を決め、店は `SHOPS_DIR/<id>/`)。店ごとに分けていない設定とは一緒に使えない。[docs/saas.md](docs/saas.md) の「PR 8」 |
 | `DATAPROTECTION_CERT_PATH` / `DATAPROTECTION_KEY_PATH` / `DATAPROTECTION_OLD_CERTS` | フォームの改ざん防止などの鍵の束を包む PEM の証明書と RSA の秘密鍵、替える前の証明書 (`saas` では必ず)。[docs/deploy.md](docs/deploy.md) |
-| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | `saas` の店の管理者とスタッフの Google のログイン (`auth.<SAAS_BASE_DOMAIN>` の窓口)。無ければ管理画面とスタッフ画面は閉じる。[docs/deploy.md](docs/deploy.md) |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | `saas` の店の管理者とスタッフの Google のログイン (`auth.<SAAS_BASE_DOMAIN>` の窓口)。[docs/deploy.md](docs/deploy.md) |
+| `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | 同じく Microsoft (Entra ID の `common`) のログイン。Google とどちらも無ければ管理画面とスタッフ画面は閉じる。[docs/deploy.md](docs/deploy.md) |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                |
 | `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く)                                                               |
 

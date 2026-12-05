@@ -41,17 +41,30 @@
 ログインに失敗すると、理由(ロールが無い・署名が合わない など)を画面に出す。ロールは控えを作ったときのもので、
 ロールを外した人も控え(最長 7 日)が切れるまで入れる。すぐ止めるなら DB の `session` からその行を消す。
 
-### `saas` の店の管理者 (Google)
+### `saas` の店の管理者 (Google・Microsoft)
 
-`saas` では `OIDC_*` を使わず、店の管理者とスタッフは `auth.<SAAS_BASE_DOMAIN>` で Google にログインする (Microsoft は後の PR)。プラットフォームの運営者が 1 回だけ登録する:
+`saas` では `OIDC_*` を使わず、店の管理者とスタッフは `auth.<SAAS_BASE_DOMAIN>` で Google か Microsoft にログインする。プラットフォームの運営者が 1 回だけ登録する (どちらか片方だけでもよい。両方無ければ管理画面とスタッフ画面は 404):
+
+Google:
 
 1. Google Cloud の「API とサービス」→「OAuth 同意画面」で外部向けのアプリを作る (scope は `openid` と `profile` だけ)
 2. 「認証情報」で OAuth クライアント ID (ウェブ アプリケーション) を作り、承認済みのリダイレクト URI に `https://auth.<SAAS_BASE_DOMAIN>/oidc/google` だけを入れる
-3. クライアント ID とシークレットを `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` に (無ければ管理画面とスタッフ画面は 404)
-4. DNS で `auth.<SAAS_BASE_DOMAIN>` も店と同じアプリへ向ける
+3. クライアント ID とシークレットを `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` に
 
-`GOOGLE_ISSUER` は手元と e2e の偽の IdP のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない。
-人は Google の `sub` で決まり、アドレスは読まない。役は店ごとの `member` から毎回引くので、外せばすぐ入れない (控えも消える)。
+Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の Microsoft アカウント):
+
+1. Microsoft Entra 管理センターの「アプリの登録」→「新規登録」。サポートされているアカウントの種類は「任意の組織ディレクトリ内のアカウントと個人の Microsoft アカウント」
+2. リダイレクト URI は「Web」で `https://auth.<SAAS_BASE_DOMAIN>/oidc/microsoft` だけ。暗黙的な許可 (ID トークン・アクセス トークン) は入れない
+3. 「証明書とシークレット」でクライアント シークレットを作り、「概要」のアプリケーション (クライアント) ID と一緒に `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` に。シークレットには期限 (最長 2 年) があるので、切れる前に新しいものを足して差し替え、古いものを消す (切れると Microsoft のログインだけが止まる)
+4. API のアクセス許可は既定の Microsoft Graph の `User.Read` のままでよい (noren は `openid profile` だけを求め、Graph は呼ばない)。`tid`・`oid`・`name` は ID トークンに既定で載る
+
+両方:
+
+- DNS で `auth.<SAAS_BASE_DOMAIN>` も店と同じアプリへ向ける
+- `GOOGLE_ISSUER` / `MICROSOFT_ISSUER` は手元と e2e の偽の IdP のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない
+
+人は Google の `sub`、Microsoft の `<tid>:<oid>` (テナントとその中の人。`sub` はアプリの登録ごとに違うので使わない) で決まり、アドレスは読まない。
+同じ人が Google と Microsoft で入ると別の人になる。役は店ごとの `member` から毎回引くので、外せばすぐ入れない (控えも消える)。
 メンバーを足す画面はまだ無い (招待は後の PR)。
 
 ## メール(SMTP)
