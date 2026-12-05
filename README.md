@@ -106,7 +106,7 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `PRODUCTS_DIR`                                            | 商品の画像と送るファイルの置き場(既定 `data/products`)                                                                                     |
 | `SAMPLE_PRODUCTS`                                         | `false` なら最初の起動で見本の商品を入れない                                                                                               |
 | `STRIPE_SECRET_KEY` / `STRIPE_WEBHOOK_SECRET`             | Stripe のシークレットキーと Webhook の署名の鍵                                                                                             |
-| `STRIPE_API_URL`                                          | Stripe の API の向き先を変える(stripe-mock や e2e の偽 Stripe。本番では入れない)                                                           |
+| `STRIPE_API_URL`                                          | Stripe の API の向き先を変える(stripe-mock や e2e の偽 Stripe。本番では入れない。`saas` は `SAAS_BASE_DOMAIN` が `localhost` のときだけ)                                                           |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | 送信用の SMTP。`SMTP_HOST` が空なら送らず標準出力に出す                                                                                    |
 | `SMTP_STARTTLS`                                           | `false` で STARTTLS をしない(手元の捕まえ用サーバ向け)                                                                                     |
 | `MAIL_FROM` / `SHOP_MAIL_TO`                              | 差出人と、注文の控えの宛先。空なら「お店の設定」の問い合わせ先                                                                             |
@@ -119,7 +119,8 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `CONTROL_DB_PATH` | 買う人のログインの DB (既定は `DB_PATH` の横の `control.db`) |
 | `BUYER_OIDC_ISSUER` / `BUYER_OIDC_CLIENT_ID` / `BUYER_OIDC_CLIENT_SECRET` / `BUYER_OIDC_NAME` | 買う人の OIDC (`BUYER_LOGIN=email` のときだけ)。戻り先は `<origin>/me/oidc/callback`。IdP のアドレスでは注文とつながず、ログインのあと 10 分のうちにメールのコードでつなぐ |
 | `CLIENT_IP_HEADER` | 前段が必ず付け直す、客の IP のヘッダ (`CF-Connecting-IP` など)。入れたときだけログインのメールに IP ごとの上限をかける |
-| `NOREN_MODE` / `SAAS_BASE_DOMAIN` / `SHOPS_DIR` | `saas` で多くの店を載せる (検証用。Host の `<slug>.<SAAS_BASE_DOMAIN>` で店を決め、店は `SHOPS_DIR/<id>/`)。店ごとに分けていない設定とは一緒に使えない。[docs/saas.md](docs/saas.md) の「PR 8」 |
+| `NOREN_MODE` / `SAAS_BASE_DOMAIN` / `SHOPS_DIR` | `saas` で多くの店を載せる (Host の `<slug>.<SAAS_BASE_DOMAIN>` で店を決め、店は `SHOPS_DIR/<id>/`)。店ごとに分けていない設定とは一緒に使えない。[docs/saas.md](docs/saas.md) の「PR 8」 |
+| `PLATFORM_ADMINS` | `saas` の `app.` に入れるプラットフォームの管理者 (`google:<sub>` か `microsoft:<tid>:<oid>` を `,` 区切りで。空なら誰も入れない)。[docs/deploy.md](docs/deploy.md) の「`saas` のプラットフォームの管理者と店の登録」 |
 | `DATAPROTECTION_CERT_PATH` / `DATAPROTECTION_KEY_PATH` / `DATAPROTECTION_OLD_CERTS` | フォームの改ざん防止などの鍵の束を包む PEM の証明書と RSA の秘密鍵、替える前の証明書 (`saas` では必ず)。[docs/deploy.md](docs/deploy.md) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | `saas` の店の管理者とスタッフの Google のログイン (`auth.<SAAS_BASE_DOMAIN>` の窓口)。[docs/deploy.md](docs/deploy.md) |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | 同じく Microsoft (Entra ID の `common`) のログイン。Google とどちらも無ければ管理画面とスタッフ画面は閉じる。[docs/deploy.md](docs/deploy.md) |

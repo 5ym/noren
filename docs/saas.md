@@ -1,6 +1,6 @@
 # SaaS にする計画
 
-**状態: 「第 1 段」だけが決定で、全部入った (2026-12-05。PR 2 は #160、PR 3 は #161、PR 4 は #163)。それより後は下書きで、作る前にそれぞれ設計のレビューをします。**
+**状態: 「第 1 段」と PR 5〜19 は決定で、全部入った (2026-12-06。PR 19 は #191)。「ここから下は未確定」より下は下書きで、作る前にそれぞれ設計のレビューをします。**
 
 noren を、セルフホストのまま、たくさんの店が載る SaaS にもする計画です。
 
@@ -171,7 +171,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 同じ slug の商品・注文・設定を持つ 2 つの店が Host ごとに分かれる、Host の判定 (大文字・port 違い・入れ子・末尾の点・base そのもの・予約語・知らない slug は店にならない。古い slug はパスとクエリを保って 301)、slug の規則と、使った slug を別の店に渡さない (名前を替えたあとも)、置き場が `id` で分かれ形の違う `id` は開かない、`ForBackground` は知らない id で例外、`ForBackground` を呼ぶ型の一覧、`saas` の設定の検査 (無い・ほかの値・分けていない設定)、今の単体と e2e (`single`) が通る
 - e2e: `saas` のアプリをもう 1 つ上げ、店 a と b に別の商品を入れる。`a.localhost` には a の商品だけが出て、b の商品のページと画像は a で 404。名前を替えた店の古い slug は新しい slug へ 301 (パスとクエリを保つ)。知らない slug・base・`auth.` は 404 で、`/api/health` は 200。`/admin` と `/me` は 404
 
-## PR 9: `saas` のクッキーと CSRF (決定)
+## PR 9: `saas` のクッキーと CSRF (済み、#170)
 
 店どうしは same-site なので、`saas` ではクッキーを兄弟の店から守り、他所からの要求を Origin と Fetch Metadata で断る (§2)。`single` で変わるのは、枠の禁止・Square の 1 回きりの値・DataProtection の証明書 (任意)・`/me` の `Referrer-Policy` だけ。
 
@@ -187,7 +187,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 枠の 2 つのヘッダが店の画面・入口の 404・`/api/health` に付く (`single` と `saas`)。`saas` の POST・PUT・DELETE は、同じ origin の `Origin` か、`Origin` が無く `Sec-Fetch-Site: same-origin` なら通り、別の店の origin・`null`・`same-site`・どちらも無いものは 403。`/api/stripe/webhook` はヘッダが無くても通る。`saas` の一覧の口は `Sec-Fetch-Dest` が `image`・大文字のパス・末尾の `/` で 403、`document` で通り、無いときは `/staff/square` だけ 403。`single` は `Origin` の無い POST が今のまま通る。`saas` のクッキーは `__Host-` で http でも `Secure`、`single` は今の名前。Square は値の違う・無い戻りで済まず、合う戻りで済み、2 度目は済んだと出す。DataProtection は証明書で包んだ鍵の束に平文の鍵が無い、古い証明書を `DATAPROTECTION_OLD_CERTS` に入れれば新しい証明書でも前の値を読め、入れなければ読めない、設定の誤り (片方だけ・鍵が合わない・RSA でない・`saas` で無い) で起動しない
 - e2e: `saas` の店で無料の商品を申し込める (改ざん防止の `__Host-` のクッキーが http の `*.localhost` で通る)。`saas` の応答の `Set-Cookie` がみな `__Host-` で `Secure`。別の店の `Origin` の POST は 403。`single` の Square の e2e は `<番号>.<値>` で済む
 
-## PR 10a: 店の管理者のログイン (`auth.` と引換券・Google・`member`・`IMembership`)
+## PR 10a: 店の管理者のログイン (`auth.` と引換券・Google・`member`・`IMembership`。済み、#171)
 
 `saas` で管理画面とスタッフ画面を開ける。IdP は Google だけで、Microsoft は PR 10b。メンバーを足す道はコード (`Admins.AddMember`) とテストだけ (招待と登録は PR 12)。`single` の動きは変わらない。
 
@@ -209,7 +209,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 券は 1 回きり (2 度目は通らない)・60 秒で切れる・別の店・別の `bind`・クッキーの無い要求では通らず、どれも券は消える。控えは別の店と別の種類で通らず、`member` を外すとすぐ通らない。`staff` は `/admin` で 403。`auth.` の Host は `/start` と戻りのほかは 404 で、店の Host の `/oidc/google` は 404。`/start` は知らない店・形の違う `bind` で 400。券は `to` に別の origin を入れても state の店の正式な origin へ送られ、`to` は店の中のパスだけ (`/%09/x`・`/%0a/x`・`/\x` は `/`)。外して足し直したメンバーの古い控えは通らない。偽の Google で通しで (Host ヘッダを付けて)。`single` の今のテストが通る
 - e2e: `a.localhost` の `/admin` → ボタン → 偽の Google → `/admin` が開く。同じブラウザで `b.localhost` の `/admin` はログインの画面のまま (a のメンバーだけ)。使った券の URL をもう一度開くと 403
 
-## PR 10b: 店の管理者の Microsoft (`common`)
+## PR 10b: 店の管理者の Microsoft (`common`。済み、#173)
 
 `saas` の管理者のログインに Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の Microsoft アカウント) を足す。窓口・引換券・`member`・控えは PR 10a のまま。`single` は変わらない。
 
@@ -224,7 +224,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 偽の Microsoft (discovery の `issuer` が `{tenantid}` の形、トークンに `tid` と `oid`) で通しで入れ、鍵は `<tid>:<oid>`。同じ `oid` で別の `tid` は別の人。`iss` のテナントと `tid` が違う・`tid` か `oid` が無い・jwks の鍵の `issuer` が別のテナント・v1 の発行元のトークンは断る。`MICROSOFT_ISSUER` は `localhost` のときだけ。`provider` の知らない値・設定の無い IdP は 400 で、無ければ Google。Microsoft の authorize に `prompt=select_account`。Microsoft だけの設定でもボタンが出て開く
 - e2e: `a.localhost` の `/admin` → Microsoft のボタン → 偽の Microsoft → `/admin` が開く
 
-## PR 11a: 買う人を `auth.` に載せる (メール・Turnstile・30 日の控え・初めての店の確認)
+## PR 11a: 買う人を `auth.` に載せる (メール・Turnstile・30 日の控え・初めての店の確認。済み、#174)
 
 `saas` で `/me` を開ける。ログインは `auth.<SAAS_BASE_DOMAIN>` で PR 6 のメールの確認をそのまま使い、PR 10a の引換券で店へ渡す。IdP (Google・Microsoft) とアドレスでつなぐ表 (§4) は PR 11b、Apple は後。`single` は変わらない。`saas` のメールは PR 16 から SES で送る。
 
@@ -258,7 +258,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: Turnstile (偽の検証で通る。`success` が偽・`action` や `hostname` が違う・届かない・空や長すぎる答えでは確認を作らない。`TURNSTILE_VERIFY_URL` は `localhost` のときだけ・片方だけで起動しない・無ければ `/me` と `/buyer` が 404)。通しで (Host ヘッダを付けて): 店の `/me/start` → auth → コード → 券 → 店の `/me` に自分の注文。リンクでも。初めての店は確認の画面で、黙って券を出さない。確認した店は黙って出す。券は別の店・別の `bind`・種類 `admin` の券で買う人の控えにならず、買う人の券で管理者の控えにならない。auth の他所からの POST は 403。auth の `Set-Cookie` はみな `__Host-` で `Secure`。券のあとにログアウトすると券で入れない。店ごとの上限 (別の店の確認は数えない)。店のログアウトで auth の控えとほかの店の控えも消える。`provision_log` に書く。`saas` の `/me/link` は 404。`single` の今のテストが通る
 - e2e: `a.localhost` の `/me` → ログイン → auth でアドレス (Turnstile のスクリプトは Playwright で偽に差し替え、検証は偽の siteverify) → 標準出力のメールのコード → a の `/me`。続けて `b.localhost` の `/me` → ログイン → 確認の画面 → 押すと b の `/me`
 
-## PR 11b: 買う人の Google・Microsoft (`auth.`) と、アドレスでつなぐ表
+## PR 11b: 買う人の Google・Microsoft (`auth.`) と、アドレスでつなぐ表 (済み、#175)
 
 `saas` の auth の買う人の窓口に Google と Microsoft を足し、§4 の表のときだけアドレスでつなぐ。PR 7 の「アドレスをつなぐ (b)」を `saas` でも使えるようにする。Apple は後。`single` は変わらない。control の版は 5 のまま (表も列も足さない)。
 
@@ -291,7 +291,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体 (偽の Google・偽の Microsoft で、Host ヘッダを付けて通しで): ボタン → 戻り → 店の `/me`。初めての店に `buyer_consent` が書かれる。Google の `@gmail.com`・`email_verified: true` は既にあるメールの人と同じ買う人。`email_verified` が偽・文字列の `"true"`・無い、gmail でなく `hd` が無い・違う、`Normalize` を通らないアドレスはつながない (アドレスの無い買う人)。`hd` が合えばつなぐ。Microsoft は `email` があってもつながず、鍵は `<tid>:<oid>`。同じ鍵は同じ買う人。アドレスの無い買う人が後で gmail を確かめるとつなぐ (既にあればまとめる)。アドレスのある買う人のアドレスは替えない。前の auth の控えと、そこから入った店の控えが消える。知らない・設定の無い `provider` は 400、設定の無い IdP のボタンは出ない。アドレスの無いときに b を確認した買う人が a でアドレスをつなぐと (2 でも (b) でも)、b はまた確認の画面になり、別のブラウザの b の店の控えと auth の控えも通らなくなる (まとめたときも)。消えた auth の控えで `IssueTicket` を呼んでも確認も券も書かない。(b): 10 分のうちならつないで、アドレスの注文が出る。10 分を過ぎた・アドレスのある・`linkBuyerId` と違う買う人の auth の控えではつながない。黙った券で後から入った店の控えでも、10 分は auth の控えの時刻で数える。`single` の今のテストが通る
 - e2e: `a.localhost` の `/me` → ログイン → auth の Microsoft のボタン → 偽の Microsoft → a の `/me` (アドレス無し) → 「メールアドレスをつなぐ」→ 標準出力のメールのコード → a の `/me` がそのアドレスの人になる (注文の一覧は単体で)。Google の確かめた gmail でも、そのアドレスの人で a の `/me` へ入れる
 
-## PR 12a: 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録
+## PR 12a: 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (済み、#176)
 
 `saas` の店の owner が、メンバーを招待・承認・役替え・外しをする。プラットフォームの管理者と店の登録は PR 12b。`single` は変わらない (メンバーは今の `OIDC_*` のロール、控えは今の 7 日)。
 
@@ -325,7 +325,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 管理者の控えは作って 12 時間で通らない (上げる前の 7 日の控えも)。画面の POST は owner でない・別の店の行で通らず、何も書かない。書き込みのたびに `audit` に 1 行 (断ったものは書かない)。owner を 0 人にする役替えと外しは断る。招待: Google の確かめた同じアドレスはすぐメンバー、違うアドレスと Microsoft は承認待ちで `/login/complete` が 403、承認でログインできる、取り消すと受けられない、承認待ちをほかの人は受けられないが確かめた同じアドレスの人は受けてメンバーになる、承認待ちの 403 と owner の画面の照合の番号が同じ、期限切れ・別の店の `/invite/start` は受けられない、既にいる owner が staff の招待を受けても owner のまま、メンバーを外す・owner を降ろすとその店のまだ済んでいない招待が全部消える。`single` の今のテストが通る
 - e2e: `a.localhost` の owner (偽の Google) が `/admin/members` → staff の招待 → 別のブラウザで招待のリンク → 偽の Google の別の人 → 承認待ち (照合の番号が owner の画面と同じ) → owner が承認 → その人が `/staff` を開ける → 外すと入れない
 
-## PR 12b: プラットフォームの管理者・店の登録 (招待だけ)
+## PR 12b: プラットフォームの管理者・店の登録 (招待だけ。済み、#177)
 
 プラットフォームの管理者が `app.<SAAS_BASE_DOMAIN>` の 1 つの画面で新しい店を作り、その最初の owner を招く (登録は招待だけ)。owner の戻し方は作らない (下の「owner を失ったら」)。`single` は変わらない。control の版は 6 のまま (表も列も足さない)。
 
@@ -343,7 +343,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: `PLATFORM_ADMINS` の形 (違えば起動しない・空なら誰も入れず、403 に自分の鍵が出る)。`PLATFORM_ADMINS` にいない人は 403 で控えを作らない。外すと次の要求から通らない。12 時間で切れる。`platform` の券・控えは店で、店の券・控えは `app.` で通らない。別の店の origin からの `app.` の POST は 403。`app.` の知らない口は 404。`POST /shop` は使った slug (古い slug も・メンバーのいる店の slug も)・予約語・形の違う slug を断り何も書かず、メンバーのいない店の slug なら店を作らずに招待を出し直し古いリンクは使えない、控えの無い・切れた人は 403。最初の owner の招待: Microsoft でも受けた人がすぐ owner になり、招待は消える。2 度目は使えない。メンバーのいる店では使えない。7 日で切れる。店の owner が作る招待は今のまま (宛先の無い招待は作れない)。`audit` に `platform.shop`・`platform.invite`・`invite.join`。`single` の今のテストが通る
 - e2e: `app.localhost` でプラットフォームの管理者 (偽の Google) が店 `d` を作る → 別のブラウザで招待のリンク → 偽の Google の別の人 → その人が `d` の `/admin/members` を開ける (owner)
 
-## PR 13: Stripe Connect の決済 (`saas`)
+## PR 13: Stripe Connect の決済 (`saas`。済み、#178)
 
 `saas` の店で、プラットフォームの Stripe のキーと店の連結アカウントで Checkout を出す (direct charges)。連結アカウントを作る道は PR 14 で、この PR ではコードとテストだけが行を入れる (PR 8 の店と同じ)。手数料の返金は PR 15。`single` は変わらない (今のキーとスナップショットのイベント)。
 
@@ -371,7 +371,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: `saas` の Checkout が `Stripe-Account`・`application_fee_amount` を送り `feeAmount` を書く (切り捨て。0 なら送らない)、`metadata[origin]` を送らない、アカウントの無い店はボタンが無く Checkout も作らない、`saas` で `For` を通らない呼び出しは例外、`PLATFORM_FEE_PERCENT` の形 (無い・範囲外・小数 3 桁で起動しない。`12.34` が 1234 bp)、今のアカウントは新しい行、`/thanks` は Stripe を呼ばず別の店の Session は 404。Webhook: 別の店の `context` では注文を引けない (同じ Session ID の注文を 2 つの店に作っても、`context` の店だけが進む)、知らない `context`・`livemode` 違い・知らない `type` は 200 で何もしない、本文に何を書いても取り直した Session で決まる、取り直せなければ 500、`application_fee_amount` が違えば納品しない (手数料 0 で無いのは通る)、PaymentIntent を取れなければ 500 で再送で納品する、`paymentIntentId` が書かれる、古いアカウントの `context` でも店を引ける、`refund.updated` は refund から charge を引いて全額で止まる、返金の取り消しで評価し直せる、店の Host の Webhook は 404 で何もしない、納品のリンクは `metadata[origin]` でなく店の origin、署名違いは 400。`single` の今のテストが通る
 - e2e: 偽の Stripe に `Stripe-Account` と thin のイベントを足す。`a.localhost` の商品を買う → 偽の Stripe の決済 → `api.localhost` に thin のイベント → 注文のページが支払い済み。b の店の注文は変わらない
 
-## PR 14: 連結アカウントを作る (`saas`)
+## PR 14: 連結アカウントを作る (`saas`。済み、#179)
 
 `saas` の店の owner が、管理画面から Stripe の連結アカウント (Accounts v2) を作り、本人確認と口座を Stripe の画面 (Account Links) で済ませる。**「決済できるか」は noren に写さない** (印も、ページごとの Stripe の呼び出しも持たない)。`single` は変わらない。
 
@@ -389,7 +389,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 作るが鍵 `noren-account-v1-<shopId>-none` と決まった本文で呼び、行と `audit` を書く。送り直し・同じ画面の 2 人で同じアカウントが返っても行は 1 つ。`replaces` が今のアカウントでなければ Stripe を呼ばない。替えると鍵が今のアカウントになり、新しい行が今のアカウント。Stripe を呼んだあとに降ろされた人は行を書かない。owner でない・控えが切れた人は Stripe を呼ばず 403。登録を続けるは今のアカウントの `account_links` を呼び 303、`audit` を書く。状態の表示 (`active`・ほか・取れない)。`saas` の Checkout が 400 なら注文を消してその言葉、500 は今のまま。`StripePlatform` は `Stripe-Account` を付けない。`single` は 404
 - e2e: 偽の Stripe に v2 のアカウントと Account Links を足す (作ったアカウントは登録を済ませるまで Checkout を 400 で断る。`include` が無ければ `configuration` を返さない)。owner が作る → 「まだ」→ 購入はその言葉 → 偽の登録の画面で済ませて戻る → 「受け付けています」→ 購入が偽の決済画面へ進む
 
-## PR 15: 全額の返金で手数料を返す (`saas`)
+## PR 15: 全額の返金で手数料を返す (`saas`。済み、#180)
 
 決めたことの 10 (全額の返金なら手数料を返す) だけをする。適格請求書は別の PR にする (下)。`single` は変わらない。
 
@@ -408,7 +408,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 全額の返金で `application_fees/<id>` を取り、`refunded` が偽なら `refunds` を鍵つきで呼ぶ (`Stripe-Account` は付けない)。`refunded` が真なら呼ばない。一部の返金・手数料 0 の注文・注文の無い charge では呼ばない。返金が `pending` の間は返さず 200、`succeeded` になった `refund.updated` で返す。`account` が `context` と違う・手数料が 404 なら返さず 200。取れない・返せないときは 500 で、注文は「返金済み」のまま、再送で返す。返金の取り消しでは何もしない。`single` の返金は手数料に触れない
 - e2e: 偽の Stripe に application fee を足す。a の店で買って払い、全額の返金のイベント → 注文が「返金済み」で、偽の Stripe の手数料が返っている
 
-## PR 15b: 手数料の適格請求書 (`saas`)
+## PR 15b: 手数料の適格請求書 (`saas`。済み、#182)
 
 集めた手数料の適格請求書を、連結アカウントごとに月 1 枚、Stripe の Invoicing で出す。返した手数料は元の請求書への credit note (返還の請求書) にする。請求書と credit note は Stripe だけが持ち、noren が持つのは「(アカウント, 月) を出し終えた」印だけ。運用者が手ですることは無い (失敗したアカウントは次の日の回でやり直す)。`single` は変わらない。
 
@@ -448,7 +448,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 前の月の手数料をアカウントごとに足し、customer の構成・下書き (`account_tax_ids`)・行 (税率・額)・確定・`pay` (`paid_out_of_band`) を順に呼び、(A, M) を済みにする。二度回しても請求書は 1 枚 (済んだ (A, M) は Stripe を呼ばない)。途中で落ちた下書き・`open` は続きだけ。止まっていた古い月も出る。`stripe_account` に無いアカウント・`jpy` でない・0 円は出さない。`void` は無いものとみなす。2 枚あれば古い方。残高が 0 でなければ戻す (二度目は戻さない)。税 ID・税率がまちがっていれば何も作らない。返した手数料は元の月の請求書への credit note (`amount` = `out_of_band_amount` = 返した額)、二度目は作らない、同じ月に取って返した分も同じ回で出る、元の請求書が無ければその (A, M) は済まない。A の失敗で A の後の月は扱わず、ほかのアカウントは済む。次の回で A の続きが出る。月の境目は日本時間。テストのキーと本番のキーの印は別。設定の形。`/admin/payments` の一覧 (前のアカウントの分も・`void` の credit note は出ない) と取れないとき。`single` では仕事が無い
 - e2e: 偽の Stripe に請求書と credit note の一覧を足し、`a` のアカウントの支払い済みの請求書を種に入れると、`a` の店の「決済」に請求書の PDF のリンクが出る (仕事は単体で確かめる。e2e では 1 分を待たない)
 
-## PR 16: `saas` のメールを SES で送る
+## PR 16: `saas` のメールを SES で送る (済み、#181)
 
 `saas` の店のメール (客への注文の控え) と auth のログインのメールを、Amazon SES の SMTP の口からプラットフォームの送信ドメインで送る。**確かめていないアドレスには送らない。** `single` は変わらない (今の SMTP と `MAIL_FROM`。件名の改行だけ下のとおり)。control と店の DB の版は変えない。
 
@@ -489,7 +489,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
   - 止める前に作った Checkout が後で払われたら (コンビニ払いは数日後もある)、`api.` の Webhook は今のとおり納品し、注文のページとダウンロードも使える
   - 管理の画面の上に「この店はプラットフォームが止めています」と出す。手数料の請求書も今のとおり
   - アプリを PR 17a より前に戻すと、止めた店がまた開く (deploy.md)
-- **報告の口** (`auth.` の `GET`・`POST /report?shop=<slug>`。店の外に置くので、ログインも店へのアドレスの同意も要らず、止めた店でも使える):
+- **報告の口** (`auth.` の `GET`・`POST /buyer/report?shop=<slug>`。店の外に置くので、ログインも店へのアドレスの同意も要らず、止めた店でも使える):
   - 店の足元 (`saas` だけ) と `/tokushoho` から「この店を報告する・問い合わせ」でリンクする (止めた店の画面と同じく、Turnstile があるときだけ)。slug は古いものでもよく、知らない slug は 404
   - 欄: 種類を 3 つから選ぶ (`report` 規約や法に反する店・商品 / `disclosure` 売り手の情報の開示の請求 / `complaint` 苦情・問い合わせ)、返事のアドレス (`Buyers.Normalize` を通るもの)、本文 (1〜2000 文字)
   - `auth.` の今の枝の確かめ (POST の Origin・`no-store`) に載せる。Turnstile を通ったときだけ書く (今の買う人のログインと同じ設定。action は `report` で、`Turnstile.Verify` は action を引数で受ける)。Turnstile が無ければ口は 404
@@ -582,7 +582,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 設定の形。足す名前の決まり (日本語のままは断る)・3 つまで・別の店の行・自分の行の足し直し・Cloudflare に残ったものを使う・`moved` は PATCH で確かめ直させる (足す・正式にする・仕事)。`active` でない・TXT が無い・違う・外したあとの古い TXT では正式にできない。入口 (正式なドメイン・サブドメインと前のドメインから 301・確かめていない行と外したドメインは店にしない)。放す。仕事は行のあるドメインを整え、期限切れの行は Cloudflare と行を消す (確かめた行は残す)。期限切れの行は正式にも足し直しもできない。owner でなければ何もしない
 - e2e: 偽の Cloudflare と偽の DNS で owner が足して正式にし、ブラウザがそのドメインで店を開いてログインでき、サブドメインから 301 する (e2e のドメインは `*.localhost`。手元では `SAAS_BASE_DOMAIN` の port 込みで比べるので、`localhost` の下の名前も足せる)
 
-## PR 19: セルフホストの店を取り込む (`import-shop`)
+## PR 19: セルフホストの店を取り込む (`import-shop`。済み、#191)
 
 運用者が、セルフホストの noren の DB とファイルを `saas` の新しい店に写す。画面は作らない (まれな運用の作業)。
 
@@ -631,7 +631,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 方向: 店ごとの SQLite (`SHOPS_DIR/<shopId>/`) と、店をまたぐものだけの共通の SQLite (`CONTROL_DB_PATH`)。セルフホストの DB がそのまま店 1 つ分。足りなくなったら PostgreSQL (Npgsql) へ。
 
-- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`fee_invoice`・`usage`・`audit`。形の変更は第 1 段の決まり
+- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`fee_invoice`・`report`・`audit` (使った量の表は持たない。「PR 17c」)。形の変更は第 1 段の決まり
 - **一度使った slug は別の店に渡さない** (印刷した QR と古いリンクが他人の店へ行くため)。`shop_domain` は UNIQUE で、正式なものは店に 1 つ
 - `stripe_account` の id は UNIQUE で行を消さない (古いアカウントのイベントからも店を引くため)。入れるのはプラットフォームが作った id だけ。control の `session` は id をトークンのハッシュで持ち、**ハッシュ・今の店・種類 (管理か買う人か) の 3 つで引く**。役は控えに写さず毎回 `member` から引く
 - `single` は買う人のログインを開いたときだけ `DB_PATH` の横に `control.db` を作る。DataProtection の鍵 (店の SMTP のパスワードを包む) は Secret の証明書で包む。証明書も別にバックアップし、替えるときは古いものを `UnprotectKeysWithAnyCertificate` に残す
@@ -717,7 +717,7 @@ v2 にして残る穴 (作る前に確かめる):
 
 - **表示名はいつも「店の名前 (via サービス名)」**、Reply-To は店。足元に「この店を報告する」。よく知られた名前の店は確認待ち
 - **店の SMTP の SSRF**: 引いたあとの IP で私的・ループバック・リンクローカル・クラスタの範囲を断り、その IP にそのままつなぐ。ポートは 25・465・587。店ごとの通知の Webhook も同じ守りと https だけ
-- 届かなかったアドレスは SES のアカウントの抑止リストに任せ、noren は持たない。送る箱 (`mail_outbox`・`mail_due`) も作らず、送れなければ Webhook の 500 で Stripe が再送する (「PR 16」)。店ごとの通数の上限は PR 17 (超えても注文のメールは送る)
+- 届かなかったアドレスは SES のアカウントの抑止リストに任せ、noren は持たない。送る箱 (`mail_outbox`・`mail_due`) も作らず、送れなければ Webhook の 500 で Stripe が再送する (「PR 16」)。店ごとの通数は数えない (「PR 17c」)
 
 ## 7. 料金と上限
 
@@ -725,12 +725,12 @@ v2 にして残る穴 (作る前に確かめる):
 
 - 月額が入るまで、有料の機能は管理者が `shop.plan` を入れた店だけ。手数料の無い取引は上限で抑える。登録は Google か Microsoft が要る。売り手の情報を集める。お金を取る商品は Stripe の確認と特商法の表記のあと。新しい店は `noindex`。報告の窓口と店を止める操作を置く
 
-登録を開ける時期: 誰でも登録できるのは PR 12・15・17 が入り、規約・ポリシー・登録番号・専門家の確認が済んでから。それまで登録は招待だけ (PR 12b)。招待だけでも、本物の客を受けるのは PR 17 のあとで、それまで `saas` は検証の環境だけ。
+登録を開ける時期: 誰でも登録できるのは PR 12・15・17 が入り、規約・ポリシー・登録番号・専門家の確認が済んでから。それまで登録は招待だけ (PR 12b)。招待だけでも、本物の客を受けるのは docs/deploy.md の「`saas` を本番に出す前に」が済んでから。
 
 ## 8. ファイルの置き場
 
-方向: 最初は店ごとのフォルダ。`IFileStore` の後ろに隠し、R2 は要るときに AWSSDK.S3 で (署名を自前にしない)。使った量は control の `usage`。
-`saas` では、Content-Length が無い・1 ファイルの上限を超える・店の枠を超えるアップロードを読む前に断る。流している間も数え、超えたら止めて書きかけを消す
+方向: 最初は店ごとのフォルダ。`IFileStore` の後ろに隠し、R2 は要るときに AWSSDK.S3 で (署名を自前にしない)。使った量は表に持たず、そのとき数える (「PR 17c」)。
+`saas` では、Content-Length が無い・1 ファイルの上限を超える・店の枠を超えるアップロードを読む前に断る (「PR 17c」)
 
 ## 9. セルフホストから SaaS へ、と切り替え
 

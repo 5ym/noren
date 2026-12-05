@@ -138,6 +138,9 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
             FreeBuyersPerMonth = PositiveInt(env("SHOP_FREE_BUYERS_PER_MONTH"), "SHOP_FREE_BUYERS_PER_MONTH", 1000),
             StorageBytes = PositiveInt(env("SHOP_STORAGE_MB"), "SHOP_STORAGE_MB", 1024) * 1024L * 1024,
         };
+        // 偽の Stripe の向き先は手元と e2e だけ (本番に残ると、Webhook で取り直す決済を偽れる。ほかの偽の相手と同じ縛り)
+        if (env("STRIPE_API_URL") is not null && !config.Local)
+            throw new InvalidOperationException("NOREN_MODE=saas の STRIPE_API_URL は SAAS_BASE_DOMAIN が localhost のときだけ使えます");
         return config with { MailFromDomain = MailDomain(env, config), ServiceName = Service(env("SERVICE_NAME")) };
     }
 

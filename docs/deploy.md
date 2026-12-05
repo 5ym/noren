@@ -3,6 +3,52 @@
 コードの説明と環境変数は [README](../README.md)。ここはアプリの外側(Stripe・IdP・SMTP・Square・前段のプロキシ・バックアップ)。
 例のドメインは `shop.example.com`。
 
+## `saas` を本番に出す前に
+
+`NOREN_MODE=saas` で本物の客を受ける前に、上から順に済ませる。やり方は各節と [docs/saas.md](saas.md)。値の数字 (ドメイン・`SERVICE_NAME`・手数料・上限など) は持ち主が決める。
+
+アカウント (プラットフォームの名前で作る):
+
+- [ ] Stripe (Connect のプラットフォーム。Accounts v2・Invoicing)、Cloudflare (ゾーン・Tunnel・Turnstile・Cloudflare for SaaS)、AWS (SES)、Google Cloud (OAuth クライアント)、Microsoft Entra (アプリの登録)
+- [ ] 適格請求書発行事業者の登録番号
+
+DNS (`SAAS_BASE_DOMAIN` のゾーン):
+
+- [ ] `*.<SAAS_BASE_DOMAIN>`・`auth.`・`app.`・`api.` をアプリへ (Tunnel)
+- [ ] `MAIL_FROM_DOMAIN` と `login.<MAIL_FROM_DOMAIN>` の DKIM (SES の CNAME)・SPF・DMARC
+- [ ] 独自ドメインを使うなら fallback origin (`CUSTOM_DOMAIN_TARGET`)
+
+設定の値 (無いと起動しないもの・組で入れるものは起動のログで分かる):
+
+- [ ] 必須: `NOREN_MODE=saas`・`SAAS_BASE_DOMAIN`・`MAIL_FROM_DOMAIN`・`SERVICE_NAME`・`SMTP_HOST`・`SMTP_USER`・`SMTP_PASSWORD`・`DATAPROTECTION_CERT_PATH`・`DATAPROTECTION_KEY_PATH`
+- [ ] 決済: `STRIPE_SECRET_KEY`・`STRIPE_WEBHOOK_SECRET`・`PLATFORM_FEE_PERCENT`。請求書: `STRIPE_INVOICE_TAX_ID`・`STRIPE_INVOICE_TAX_RATE`
+- [ ] ログイン: `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET`・`MICROSOFT_CLIENT_ID`・`MICROSOFT_CLIENT_SECRET`・`TURNSTILE_SITE_KEY`・`TURNSTILE_SECRET_KEY`・`CLIENT_IP_HEADER` (`CF-Connecting-IP`)・`PLATFORM_ADMINS`
+- [ ] 任意: `SHOP_FREE_BUYERS_PER_MONTH`・`SHOP_STORAGE_MB`・`PLATFORM_NOTIFY_WEBHOOK_URL`・`CLOUDFLARE_API_TOKEN`・`CLOUDFLARE_ZONE_ID`・`CUSTOM_DOMAIN_TARGET`・`CUSTOM_DOMAIN_UNVERIFIED_DAYS`
+- [ ] 入れない: 偽の相手の向き先 (`STRIPE_API_URL`・`GOOGLE_ISSUER`・`MICROSOFT_ISSUER`・`TURNSTILE_VERIFY_URL`・`CLOUDFLARE_API_URL`・`DNS_JSON_URL`) と、`single` だけの設定 (`PUBLIC_URL`・`OIDC_*`・`MAIL_FROM` など。入れると起動しない)
+- [ ] `control.db`・`shops/`・`keys/` と、証明書と秘密鍵をバックアップに入れる
+
+サンドボックス (Stripe のテストモード・SES のサンドボックス) で確かめる:
+
+- [ ] 店を作り、owner が Google と Microsoft で入れる。メンバーを招待できる
+- [ ] 連結アカウントを作って決済でき、Webhook (thin・連結アカウントから) で注文が支払い済みになり、メールが届く
+- [ ] 全額の返金で注文が返金済みになり、手数料が返る。月の請求書と credit note が出る (customer の構成を足せること)
+- [ ] 買う人が `auth.` でメールと Google・Microsoft でログインできる (Turnstile が通る)
+- [ ] 報告の口・店を止める・戻す・上限 (アドレスの数・置き場の 413)
+- [ ] 独自ドメインを足して正式にでき、サブドメインから 301 する
+- [ ] セルフホストの店の写しを `import-shop` で取り込める
+
+本番で確かめる:
+
+- [ ] SES の本番のアクセスと 1 日の上限。抑止リストはバウンスだけ
+- [ ] 本物の決済を小さい額で 1 回通し、返金する
+- [ ] 要確認: Tunnel を通ってもアップロードの Content-Length が届く・独自ドメインの Host がそのまま届く・Cloudflare の `hostname.exact` の絞り込みが効く
+
+要確認 (専門家。[docs/saas.md](saas.md) の各節):
+
+- [ ] 規約・プライバシーポリシー (報告のアドレス・本文・IP を残す期間)
+- [ ] 特商法の表記と最終確認の表示 (12 条の 6)・取引デジタルプラットフォーム消費者保護法・資金移動業に当たらないこと (「PR 17a」「PR 17b」「日本の決まり」)
+- [ ] 税理士: 手数料の請求書の交付の形・credit note・役務の区分 (「PR 15b」)
+
 ## Stripe
 
 | どこ                         | 何を                                                                                                                                        |

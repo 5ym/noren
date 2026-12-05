@@ -101,7 +101,7 @@ if (saas is not null)
 {
     // control の DB をここで開く (版の移行に失敗すれば起動が止まる)
     app.Services.GetRequiredService<IShopResolver>();
-    app.Logger.LogWarning("NOREN_MODE=saas は検証用です (本物の客を受けるのは docs/saas.md の PR 17 のあと)");
+    app.Logger.LogWarning("NOREN_MODE=saas で本物の客を受けるのは、docs/deploy.md の「saas を本番に出す前に」が済んでからです");
     if (Env.Get("SMTP_HOST") is null)
         app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します (SAAS_BASE_DOMAIN が localhost のときだけ)");
     if (!StripeApi.Configured)
