@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using Noren.Data;
 using Noren.Domain;
 
@@ -12,37 +13,77 @@ public interface IMailSender
 
 /// <summary>
 /// 環境変数の SMTP で 1 通送る。SMTP_HOST が空なら送らず、中身をログに出すだけ
-/// (手元の開発用)。差出人は MAIL_FROM、無ければ店の問い合わせ先。
+/// (手元の開発用。saas は SAAS_BASE_DOMAIN が localhost のときだけ)。
+/// 差出人は single なら MAIL_FROM (無ければ店の問い合わせ先)、saas なら「店の名前 (via SERVICE_NAME) &lt;noreply@MAIL_FROM_DOMAIN&gt;」で
+/// Reply-To が店の問い合わせ先 (docs/saas.md の「PR 16」)。
 /// </summary>
-public sealed class SmtpSender(Settings settings, ILogger<SmtpSender> log) : IMailSender
+public sealed class SmtpSender(Settings settings, IShopResolver resolver, ILogger<SmtpSender> log) : IMailSender
 {
     public async Task Send(MailMessage message, CancellationToken ct = default)
     {
-        var host = Env.Get("SMTP_HOST");
-        var from = Env.Get("MAIL_FROM") ?? settings.Shop().Email;
-        if (host is null)
+        var shop = settings.Shop();
+        var options = resolver is Shops { Config: var saas }
+            ? SaasMail.Options($"noreply@{saas.MailFromDomain}", SaasMail.ShopName(shop.Name, saas.ServiceName), SaasMail.ReplyTo(shop.Email))
+            : SaasMail.Env(Env.Get("MAIL_FROM") ?? shop.Email);
+        if (options.Host == "")
         {
             log.LogInformation("[mail] SMTP_HOST が空なので送っていません: from={From} to={To} subject={Subject} attachments={Files}\n{Text}",
-                from, message.To, message.Subject, string.Join(", ", (message.Attachments ?? []).Select(a => a.FileName)), message.Text);
+                options.From, message.To, message.Subject, string.Join(", ", (message.Attachments ?? []).Select(a => a.FileName)), message.Text);
             return;
         }
-        if (from == "") throw new InvalidOperationException("MAIL_FROM (または店の問い合わせ先) が設定されていません");
-        await Smtp.Send(new SmtpOptions
-        {
-            Host = host,
-            Port = int.TryParse(Env.Get("SMTP_PORT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var port) ? port : 587,
-            User = Env.Get("SMTP_USER"),
-            Password = Environment.GetEnvironmentVariable("SMTP_PASSWORD"),
-            From = from,
-            StartTls = Env.Get("SMTP_STARTTLS") != "false",
-        }, message, ct);
+        if (options.From == "") throw new InvalidOperationException("MAIL_FROM (または店の問い合わせ先) が設定されていません");
+        await Smtp.Send(options, message, ct);
     }
 }
 
+/// <summary>saas の差出人 (docs/saas.md の「PR 16」)。アドレスは設定だけから組み、店の値を入れない</summary>
+public static class SaasMail
+{
+    /// <summary>環境変数の SMTP (SMTP_HOST が無ければ Host は空)</summary>
+    public static SmtpOptions Env(string from) => new()
+    {
+        Host = Data.Env.Get("SMTP_HOST") ?? "",
+        Port = int.TryParse(Data.Env.Get("SMTP_PORT"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var port) ? port : 587,
+        User = Data.Env.Get("SMTP_USER"),
+        Password = Environment.GetEnvironmentVariable("SMTP_PASSWORD"),
+        From = from,
+        StartTls = Data.Env.Get("SMTP_STARTTLS") != "false",
+    };
+
+    /// <summary>saas の差出人。失敗の文に SES の答え (宛先が入ることがある) を入れない</summary>
+    public static SmtpOptions Options(string from, string fromName, string? replyTo) =>
+        Env(from) with { FromName = fromName, ReplyTo = replyTo, Redact = true };
+
+    /// <summary>
+    /// 表示名に入れる名前。Unicode の Cc・Cf・Zl・Zp (制御・向きの文字・行と段落の区切り) と @・&lt;・&gt; を除き、64 文字までにする
+    /// (名前で "(via …)" を隠したり、アドレスらしく見せたりさせない)
+    /// </summary>
+    public static string Clean(string name)
+    {
+        var sb = new System.Text.StringBuilder();
+        var count = 0;
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator) continue;
+            if (rune.Value is '@' or '<' or '>') continue;
+            if (++count > 64) break;
+            sb.Append(rune.ToString());
+        }
+        return sb.ToString().Trim();
+    }
+
+    /// <summary>店のメールの表示名: 「店の名前 (via サービスの名前)」</summary>
+    public static string ShopName(string shopName, string serviceName) => $"{Clean(shopName)} (via {serviceName})";
+
+    /// <summary>Reply-To にする店の問い合わせ先。Buyers.Normalize を通り、ヘッダを崩す文字が無いときだけ</summary>
+    public static string? ReplyTo(string email) =>
+        Buyers.Normalize(email) is { } e && e.IndexOfAny(['<', '>', '"', '(', ')', ',', ';', ':', '[', ']', '\\']) < 0 ? e : null;
+}
+
 /// <summary>
-/// saas のプラットフォームから送るメール (店の無い auth. のログインのメール)。SES の PR 16 までは送らない
-/// (docs/saas.md の「PR 11a」。なので saas の買う人のログインは検証の環境だけ)。
-/// 中身 (コードとリンク) は SAAS_BASE_DOMAIN が localhost (手元と e2e) のときだけログに出す (ログを読める人がログインできないため)
+/// saas のプラットフォームから送るメール (店の無い auth. のログインのメール。docs/saas.md の「PR 16」)。
+/// 差出人は「SERVICE_NAME &lt;noreply@login.MAIL_FROM_DOMAIN&gt;」(送信のサブドメインを店のメールと分ける)。
+/// SMTP_HOST が無い (SAAS_BASE_DOMAIN が localhost のときだけ) ならログに出す。中身 (コードとリンク) は localhost のときだけ (ログを読める人がログインできないため)
 /// </summary>
 public sealed class PlatformMail(SaasConfig saas, ILogger<PlatformMail> log) : IMailSender
 {
@@ -51,9 +92,11 @@ public sealed class PlatformMail(SaasConfig saas, ILogger<PlatformMail> log) : I
 
     public Task Send(MailMessage message, CancellationToken ct = default)
     {
+        var options = SaasMail.Options($"noreply@login.{saas.MailFromDomain}", saas.ServiceName, null);
+        if (options.Host != "") return Smtp.Send(options, message, ct);
         // 宛先 (客のアドレス) はログに出さない。本文はコードとリンクと店の host だけで、改行は 1 行にまとめる (ログの行を偽らせない)
-        if (saas.Scheme == "http") log.LogWarning("[mail] saas のメールはまだ送りません (PR 16): {Text}", OneLine(message.Subject + " / " + message.Text));
-        else log.LogWarning("[mail] saas のメールはまだ送りません (PR 16)。中身は SAAS_BASE_DOMAIN が localhost のときだけ出します");
+        if (saas.Local) log.LogWarning("[mail] SMTP_HOST が空なので送っていません: {Text}", OneLine(message.Subject + " / " + message.Text));
+        else log.LogWarning("[mail] SMTP_HOST が空なので送っていません。中身は SAAS_BASE_DOMAIN が localhost のときだけ出します");
         return Task.CompletedTask;
     }
 
@@ -61,7 +104,7 @@ public sealed class PlatformMail(SaasConfig saas, ILogger<PlatformMail> log) : I
 }
 
 /// <summary>注文の控えのメール。</summary>
-public sealed class Deliverer(Settings settings, Products products, IMailSender sender)
+public sealed class Deliverer(Settings settings, Products products, IMailSender sender, ShopContext? shop = null)
 {
     /// <summary>
     /// 添付にするのはここまで。送る側の上限は SMTP サーバ次第で、受け取る側の
@@ -144,6 +187,8 @@ public sealed class Deliverer(Settings settings, Products products, IMailSender 
         text.Add(origin);
         await sender.Send(new MailMessage(order.Email, subject, string.Join("\n", text), attachments), ct);
 
+        // saas は店への控えを送らない (宛先の問い合わせ先は店が自由に書け、確かめていない。注文は管理画面にある。docs/saas.md の「PR 16」)
+        if (shop?.Origin is not null) return;
         var to = settings.ShopMailTo();
         if (to == "") return;
         var copy = order.Items.Select(i => $"{i.Label} × {i.Count}").ToList();

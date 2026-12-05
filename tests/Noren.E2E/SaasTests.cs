@@ -23,7 +23,8 @@ public static class SaasSeed
             products.Create($"only-{slug}", product, "500", null);
             products.SaveFile($"only-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
             products.SaveImage($"only-{slug}", "image/png", 3, new MemoryStream("png"u8.ToArray()), default).GetAwaiter().GetResult();
-            new Settings(shop.Db).Save(k => k == "name" ? name : null);
+            // 問い合わせ先は saas のメールの Reply-To になる (docs/saas.md の「PR 16」)
+            new Settings(shop.Db).Save(k => k switch { "name" => name, "email" => $"contact-{slug}@example.test", _ => null });
             // 無料の申し込み (フォームの改ざん防止のクッキーが saas で通るかを見る)
             products.Create($"free-{slug}", $"{slug.ToUpperInvariant()} の無料の品", "0", null);
             products.SaveFile($"free-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
@@ -107,10 +108,10 @@ public class SaasTests : E2ETest
         var page = await Page.GotoAsync(origin + "/items/free-a");
         await Assert.That(await page!.HeaderValueAsync("x-frame-options")).IsEqualTo("DENY");
         await Assert.That(await page.HeaderValueAsync("content-security-policy")).IsEqualTo("frame-ancestors 'none'");
-        await Page.GetByLabel(new Regex("^メールアドレス")).FillAsync("saas@example.test");
-        await Page.GetByLabel("お名前").FillAsync("店 A の客");
-        await Page.GetByRole(AriaRole.Button, new() { Name = "申し込む" }).ClickAsync();
-        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(origin) + "/orders/"));
+        // ログインしていなければ申し込めない (確かめていないアドレスにメールを送らない。docs/saas.md の「PR 16」)
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "ログインして申し込む" })).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "申し込む" })).ToHaveCountAsync(0);
+        await Assert.That(await page.HeaderValueAsync("cache-control")).Contains("no-store");
 
         var cookies = await Page.Context.CookiesAsync([origin]);
         await Assert.That(cookies.Count).IsGreaterThan(0);
@@ -246,6 +247,22 @@ public class SaasTests : E2ETest
             await Assert.That(c.Name).StartsWith("__Host-");
             await Assert.That(c.Secure).IsTrue().Because(c.Name);
         }
+        // ログインのメールは送信のサブドメインから (docs/saas.md の「PR 16」)
+        var login = Side.Mails().Last(m => m.To.Contains("saas-buyer@example.test"));
+        await Assert.That(login.From).IsEqualTo($"noreply@login.{AppHost.SaasMailDomain}");
+
+        // ログインすると申し込め、控えは確かめたアドレスへ、店の名前 (via サービスの名前) から届く。Reply-To は店の問い合わせ先
+        await Page.GotoAsync(a + "/items/free-a");
+        await Expect(Page.GetByText("控えは saas-buyer@example.test に送ります。")).ToBeVisibleAsync();
+        await Page.GetByLabel("お名前").FillAsync("店 A の客");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "申し込む" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(a) + "/orders/"));
+        var copy = Side.Mails().Last(m => m.To.Contains("saas-buyer@example.test"));
+        await Assert.That(copy.From).IsEqualTo($"noreply@{AppHost.SaasMailDomain}");
+        await Assert.That(copy.Raw).Contains("Reply-To: <contact-a@example.test>");
+        await Assert.That(copy.Raw).Contains($"From: =?UTF-8?B?{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("店 A (via Noren E2E)"))}?=");
+        // 店への控えは送らない
+        await Assert.That(Side.Mails().Any(m => m.To.Contains("contact-a@example.test"))).IsFalse();
 
         // b は初めての店: 確かめてから入る
         var b = AppHost.SaasShop("b");

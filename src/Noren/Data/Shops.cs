@@ -15,15 +15,24 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     public static readonly IReadOnlyList<string> Unsplit =
     [
         "PUBLIC_URL", "OIDC_ISSUER", "BUYER_LOGIN", "BUYER_OIDC_ISSUER",
-        "SQUARE_APPLICATION_ID", "SQUARE_CALLBACK_URL", "SMTP_HOST", "MAIL_FROM", "SHOP_MAIL_TO", "NOTIFY_WEBHOOK_URL",
+        "SQUARE_APPLICATION_ID", "SQUARE_CALLBACK_URL", "MAIL_FROM", "SHOP_MAIL_TO", "NOTIFY_WEBHOOK_URL",
     ];
+
+    /// <summary>メールの送信ドメイン (MAIL_FROM_DOMAIN。docs/saas.md の「PR 16」)。店のメールは noreply@ここ、ログインのメールは noreply@login.ここ</summary>
+    public string MailFromDomain { get; init; } = "mail.invalid";
+
+    /// <summary>表示名に出すサービスの名前 (SERVICE_NAME)。店のメールは「店の名前 (via ここ)」</summary>
+    public string ServiceName { get; init; } = "noren";
+
+    /// <summary>手元と e2e (SAAS_BASE_DOMAIN の host が localhost)。偽の相手や平文の SMTP を受けるのはここだけ</summary>
+    public bool Local => BaseDomain.Split(':')[0] == "localhost";
 
     /// <summary>host か host:port。小文字で、スキーム・パス・末尾の点は無い</summary>
     [GeneratedRegex(@"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*(?::[0-9]{1,5})?\z")]
     private static partial Regex DomainShape();
 
     /// <summary>店の origin のスキーム。手元と e2e の localhost だけ http</summary>
-    public string Scheme => BaseDomain.Split(':')[0] == "localhost" ? "http" : "https";
+    public string Scheme => Local ? "http" : "https";
 
     /// <summary>ログインの窓口の Host (port 込み)。IdP とのやり取りはここだけ (docs/saas.md の「PR 10a」)</summary>
     public string AuthHost => "auth." + BaseDomain;
@@ -85,11 +94,39 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
             fee = ParseFeePercent(env("PLATFORM_FEE_PERCENT"))
                 ?? throw new InvalidOperationException("NOREN_MODE=saas で STRIPE_SECRET_KEY を入れるときは、PLATFORM_FEE_PERCENT (手数料の百分率。0 以上 100 未満、小数 2 桁まで。12.5 など) が要ります");
         var dataDir = Path.GetDirectoryName(Path.GetFullPath(env("DB_PATH") ?? "data/noren.db"))!;
-        return new(domain, env("CONTROL_DB_PATH") ?? Path.Combine(dataDir, "control.db"), env("SHOPS_DIR") ?? Path.Combine(dataDir, "shops"))
+        var config = new SaasConfig(domain, env("CONTROL_DB_PATH") ?? Path.Combine(dataDir, "control.db"), env("SHOPS_DIR") ?? Path.Combine(dataDir, "shops"))
         {
             PlatformAdmins = Platform.ParseAdmins(env("PLATFORM_ADMINS")),
             FeeBp = fee,
         };
+        return config with { MailFromDomain = MailDomain(env, config), ServiceName = Service(env("SERVICE_NAME")) };
+    }
+
+    /// <summary>MAIL_FROM_DOMAIN と SMTP_* を確かめる (docs/saas.md の「PR 16」)</summary>
+    static string MailDomain(Func<string, string?> env, SaasConfig config)
+    {
+        var mail = env("MAIL_FROM_DOMAIN") ?? throw new InvalidOperationException("NOREN_MODE=saas には MAIL_FROM_DOMAIN (メールの送信ドメイン) が要ります");
+        var baseHost = config.BaseDomain.Split(':')[0];
+        if (!DomainShape().IsMatch(mail) || mail.Contains(':', StringComparison.Ordinal))
+            throw new InvalidOperationException($"MAIL_FROM_DOMAIN は小文字の host です (port・スキーム・末尾の点は付けない): {mail}");
+        if (mail == baseHost || mail.EndsWith("." + baseHost, StringComparison.Ordinal))
+            throw new InvalidOperationException($"MAIL_FROM_DOMAIN は SAAS_BASE_DOMAIN と同じでもその下でもないドメインにします (店の host と紛れないため): {mail}");
+        if (config.Local) return mail;
+        foreach (var name in new[] { "SMTP_HOST", "SMTP_USER", "SMTP_PASSWORD" })
+            if (string.IsNullOrEmpty(env(name))) throw new InvalidOperationException($"NOREN_MODE=saas には {name} (Amazon SES の SMTP) が要ります");
+        if (env("SMTP_STARTTLS") == "false")
+            throw new InvalidOperationException("NOREN_MODE=saas では SMTP_STARTTLS=false を使えません (SES の鍵を平文で送らない)");
+        if (env("SMTP_PORT") is { } port && port is not ("587" or "465"))
+            throw new InvalidOperationException($"NOREN_MODE=saas の SMTP_PORT は 587 (STARTTLS) か 465 (最初から TLS) です: {port}");
+        return mail;
+    }
+
+    /// <summary>SERVICE_NAME は 1〜64 文字で、制御文字は無い</summary>
+    static string Service(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 64 || name.Any(char.IsControl))
+            throw new InvalidOperationException("NOREN_MODE=saas には SERVICE_NAME (メールの表示名に出すサービスの名前。1〜64 文字) が要ります");
+        return name;
     }
 }
 
@@ -183,6 +220,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
 
     /// <summary>プラットフォームの手数料の万分率 (キーが無ければ 0。決済が無いので使わない)</summary>
     public long FeeBp => config.FeeBp ?? 0;
+
+    /// <summary>saas の設定 (メールの差出人を組む。docs/saas.md の「PR 16」)</summary>
+    public SaasConfig Config => config;
 
     /// <summary>店の今の連結アカウント (最後に入れた行。行は消さないので rowid は増えるだけ)。無ければ null</summary>
     public string? StripeAccountOf(string shopId)

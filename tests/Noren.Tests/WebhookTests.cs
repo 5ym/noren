@@ -309,6 +309,22 @@ public class WebhookTests
     }
 
     [Test]
+    public async Task saasは店への控えを送らない()
+    {
+        using var s = await Ready();
+        // saas の店 (正式な origin がある)。店の問い合わせ先は確かめていないので送らない (docs/saas.md の「PR 16」)
+        var saas = new Deliverer(s.F.Settings, s.F.Products, s.Outbox, new ShopContext("x", s.F.Db, Path.Combine(s.F.Dir, "products"), Origin));
+        var v = s.View("o-shirt").Variants[0];
+        var o = s.F.Orders.Create(new() { Channel = Channel.Online, Method = "cash", Status = Status.Unpaid, Email = "r@example.test", Name = "予約 花子", Items = s.Items("o-shirt", new() { [$"qty-{v.Id}"] = "1" }) });
+        await saas.Deliver(o, Origin);
+        await Assert.That(s.Outbox.Sent.Count).IsEqualTo(1);
+        await Assert.That(s.Outbox.Sent[0].To).IsEqualTo("r@example.test");
+        // single は今のとおり店にも送る
+        await new Deliverer(s.F.Settings, s.F.Products, s.Outbox).Deliver(o, Origin);
+        await Assert.That(s.Outbox.Sent.Count).IsEqualTo(3);
+    }
+
+    [Test]
     public async Task 当日払いを受けない商品は予約できない_無料は申し込める()
     {
         using var s = await Ready();

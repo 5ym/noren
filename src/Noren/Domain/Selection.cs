@@ -72,9 +72,15 @@ public static partial class Selection
     public static (string Email, string Name) Contact(Func<string, string?> form)
     {
         var email = (form("email") ?? "").Trim();
-        var name = (form("name") ?? "").Trim();
         if (!Email().IsMatch(email) || email.Length > 200) throw new SelectionException("メールアドレスを入れてください");
+        return (email, Name(form));
+    }
+
+    /// <summary>予約・申し込みのフォームの名前 (受付で呼ぶので必須)</summary>
+    public static string Name(Func<string, string?> form)
+    {
+        var name = (form("name") ?? "").Trim();
         if (name == "" || name.Length > 100) throw new SelectionException("お名前を 100 文字以内で入れてください");
-        return (email, name);
+        return name;
     }
 }

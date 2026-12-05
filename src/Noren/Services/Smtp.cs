@@ -21,6 +21,12 @@ public sealed record SmtpOptions
     /// <summary>587 の既定は true。テスト用の平文サーバに向けるときだけ false</summary>
     public bool StartTls { get; init; } = true;
     public TimeSpan Timeout { get; init; } = TimeSpan.FromSeconds(30);
+    /// <summary>From の表示名。あれば From は「必ず encoded-word にした表示名 &lt;From のアドレス&gt;」(saas。docs/saas.md の「PR 16」)</summary>
+    public string? FromName { get; init; }
+    /// <summary>Reply-To のアドレス (saas の店の問い合わせ先)</summary>
+    public string? ReplyTo { get; init; }
+    /// <summary>失敗の例外にサーバの答えの文を入れず、段階と番号だけにする (saas。SES の答えに宛先が入ることがある)</summary>
+    public bool Redact { get; init; }
 }
 
 /// <summary>
@@ -66,12 +72,12 @@ public static partial class Smtp
     }
 
     /// <summary>
-    /// RFC 2047 の encoded-word。ASCII だけならそのまま。1 語 75 文字までなので、
+    /// RFC 2047 の encoded-word。ASCII だけならそのまま (always なら ASCII でも語にする)。1 語 75 文字までなので、
     /// 長い件名は文字の境目で切って複数の語にする (バイトを途中で切ると文字が壊れる)。
     /// </summary>
-    public static string EncodeHeaderWord(string value)
+    public static string EncodeHeaderWord(string value, bool always = false)
     {
-        if (!NonAscii().IsMatch(value)) return value;
+        if (!always && !NonAscii().IsMatch(value)) return value;
         var words = new List<string>();
         var chunk = new StringBuilder();
         var e = StringInfoElements(value);
@@ -119,7 +125,7 @@ public static partial class Smtp
         Uri.EscapeDataString(s).Replace("%21", "!").Replace("%27", "'").Replace("%28", "(").Replace("%29", ")").Replace("%2A", "*");
 
     /// <summary>メール本文 (ヘッダ込み) を組む。本文は base64 の text/plain、添付は application/octet-stream。行末は CRLF。</summary>
-    public static string BuildMime(string from, MailMessage message, DateTimeOffset? now = null, string? id = null)
+    public static string BuildMime(string from, MailMessage message, DateTimeOffset? now = null, string? id = null, string? fromName = null, string? replyTo = null)
     {
         var attachments = message.Attachments ?? [];
         id ??= Guid.NewGuid().ToString();
@@ -127,13 +133,15 @@ public static partial class Smtp
         var domain = at.Length > 1 ? at[1] : "localhost";
         var headers = new List<string>
         {
-            $"From: {EncodeMailbox(from)}",
+            // 表示名は ASCII でも語にする (店の名前の " や < や , でアドレスを偽らせない。docs/saas.md の「PR 16」)
+            fromName is null ? $"From: {EncodeMailbox(from)}" : $"From: {EncodeHeaderWord(fromName, always: true)} <{AddressOf(from)}>",
             $"To: {EncodeMailbox(message.To)}",
-            $"Subject: {EncodeHeaderWord(message.Subject)}",
+            $"Subject: {EncodeHeaderWord(OneLine(message.Subject))}",
             $"Date: {(now ?? DateTimeOffset.UtcNow).ToUniversalTime().ToString("r")}",
             $"Message-ID: <{id}@{domain}>",
             "MIME-Version: 1.0",
         };
+        if (replyTo is not null) headers.Add($"Reply-To: <{replyTo}>");
         var textPart = string.Join("\r\n",
             "Content-Type: text/plain; charset=utf-8",
             "Content-Transfer-Encoding: base64",
@@ -165,7 +173,14 @@ public static partial class Smtp
     /// <summary>DATA の中で "." だけの行は終端なので、先頭が "." の行は ".." にする (透過性)。</summary>
     public static string DotStuff(string body) => LeadingDot().Replace(body, "$1..");
 
-    sealed class Connection(Stream stream) : IDisposable
+    /// <summary>件名の改行は空白にする (店や商品の名前に改行が入っても注文のメールを止めない。docs/saas.md の「PR 16」)</summary>
+    static string OneLine(string s) => s.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' ');
+
+    /// <summary>失敗の文。redact ならサーバの答えの文を入れない</summary>
+    static string Fail(string label, int code, List<string> lines, bool redact) =>
+        redact ? $"SMTP {label}: {code}" : $"SMTP {label}: {code} {string.Join(" / ", lines)}";
+
+    sealed class Connection(Stream stream, bool redact) : IDisposable
     {
         Stream stream = stream;
         StreamReader reader = new(stream, new UTF8Encoding(false), false, 1024, leaveOpen: true);
@@ -198,7 +213,7 @@ public static partial class Smtp
         {
             await Write(line + "\r\n", ct);
             var (code, lines) = await Read(ct);
-            if (!expect.Contains(code)) throw new IOException($"SMTP {label}: {code} {string.Join(" / ", lines)}");
+            if (!expect.Contains(code)) throw new IOException(Fail(label, code, lines, redact));
         }
 
         public async Task UpgradeToTls(string host, CancellationToken ct)
@@ -218,8 +233,8 @@ public static partial class Smtp
 
     public static async Task Send(SmtpOptions options, MailMessage message, CancellationToken ct = default)
     {
-        // 宛先・差出人・件名に改行があると、SMTP のコマンドやメールのヘッダを差し込まれる。組む前に断る
-        foreach (var (name, value) in new[] { ("To", message.To), ("From", options.From), ("Subject", message.Subject) })
+        // 宛先・差出人・Reply-To に改行があると、SMTP のコマンドやメールのヘッダを差し込まれる。組む前に断る (件名の改行は空白にする)
+        foreach (var (name, value) in new[] { ("To", message.To), ("From", options.From), ("Reply-To", options.ReplyTo ?? "") })
             if (value.AsSpan().IndexOfAny('\r', '\n') >= 0) throw new ArgumentException($"SMTP: {name} に改行は入れられません");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(options.Timeout);
@@ -234,11 +249,11 @@ public static partial class Smtp
             await ssl.AuthenticateAsClientAsync(new SslClientAuthenticationOptions { TargetHost = options.Host }, token);
             stream = ssl;
         }
-        using var conn = new Connection(stream);
+        using var conn = new Connection(stream, options.Redact);
         using var _ = tcp;
         var me = System.Net.Dns.GetHostName() is { Length: > 0 } h ? h : "localhost";
         var greeting = await conn.Read(token);
-        if (greeting.Code != 220) throw new IOException($"SMTP greeting: {greeting.Code} {string.Join(" / ", greeting.Lines)}");
+        if (greeting.Code != 220) throw new IOException(Fail("greeting", greeting.Code, greeting.Lines, options.Redact));
         await conn.Command($"EHLO {me}", [250], "EHLO", token);
         if (!implicitTls && options.StartTls)
         {
@@ -256,9 +271,9 @@ public static partial class Smtp
         await conn.Command($"MAIL FROM:<{AddressOf(options.From)}>", [250], "MAIL FROM", token);
         await conn.Command($"RCPT TO:<{AddressOf(message.To)}>", [250, 251], "RCPT TO", token);
         await conn.Command("DATA", [354], "DATA", token);
-        await conn.Write($"{DotStuff(BuildMime(options.From, message))}\r\n.\r\n", token);
+        await conn.Write($"{DotStuff(BuildMime(options.From, message, fromName: options.FromName, replyTo: options.ReplyTo))}\r\n.\r\n", token);
         var accepted = await conn.Read(token);
-        if (accepted.Code != 250) throw new IOException($"SMTP DATA: {accepted.Code} {string.Join(" / ", accepted.Lines)}");
+        if (accepted.Code != 250) throw new IOException(Fail("DATA", accepted.Code, accepted.Lines, options.Redact));
         try
         {
             await conn.Command("QUIT", [221], "QUIT", token);

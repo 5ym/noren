@@ -197,7 +197,7 @@ public class ConnectTests
     public async Task saasでキーを入れるなら手数料が要る()
     {
         static Func<string, string?> Env(params (string Key, string Value)[] values) =>
-            name => values.FirstOrDefault(v => v.Key == name).Value;
+            name => values.FirstOrDefault(v => v.Key == name).Value ?? SaasTests.MailEnv(name);
 
         (string, string) saas = ("NOREN_MODE", "saas"), domain = ("SAAS_BASE_DOMAIN", Base);
         await Assert.That(SaasConfig.From(Env(saas, domain))!.FeeBp).IsNull();

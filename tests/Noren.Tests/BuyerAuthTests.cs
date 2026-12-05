@@ -485,6 +485,22 @@ public class BuyerAuthTests
         // 別の店のログインは止まらない
         await Assert.That(p.Shops.Buyers.Start("next@example.test", null, null, p.B, bind).Send).IsTrue();
     }
+
+    [Test]
+    public async Task ログインのメールは全部の店で1時間1000通まで()
+    {
+        using var p = new AdminLoginTests.Platform();
+        var bind = Sessions.Hash("b");
+        // ほかの店の確認を 999 行 (1 時間のうち)。上限は店を問わずに数える (docs/saas.md の「PR 16」)
+        using (var c = new Db(p.Config.ControlPath, Migrations.Control).Open())
+            for (var i = 0; i < 999; i++)
+                c.Execute("INSERT INTO login_challenge (id, email, bindHash, failures, createdAt, expiresAt, shopId) VALUES (@id, @email, @id, 0, @now, @now, @shop)",
+                    new { id = $"x{i}", email = $"x{i}@example.test", now = Clock.Now(), shop = $"other{i % 50}" });
+        await Assert.That(p.Shops.Buyers.Start("u@example.test", null, null, p.A, bind).Send).IsTrue();
+        await Assert.That(p.Shops.Buyers.Start("v@example.test", null, null, p.B, bind).Send).IsFalse();
+        // single (店の無い確認) は数えない
+        await Assert.That(p.Shops.Buyers.Start("w@example.test", null).Send).IsTrue();
+    }
 }
 
 public class PlatformMailTests
