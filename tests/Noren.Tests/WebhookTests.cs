@@ -581,6 +581,10 @@ public class WebhookTests
         stripe.Dispute("dp_1", "pi_dispute", "needs_response");
         await Assert.That(await s.Event(created, "charge.dispute.created")).IsEqualTo((200, "dispute needs_response"));
         await Assert.That(s.F.Orders.ById(order.Id)!.MoneyNote).IsEqualTo("不審請求 (要対応)");
+        // 店が証拠を出すと審査中になる (charge.dispute.updated)
+        stripe.Dispute("dp_1", "pi_dispute", "under_review");
+        await Assert.That(await s.Event(created, "charge.dispute.updated")).IsEqualTo((200, "dispute under_review"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.MoneyNote).IsEqualTo("不審請求 (審査中)");
         stripe.Dispute("dp_1", "pi_dispute", "won");
         await Assert.That(await s.Event(created, "charge.dispute.closed")).IsEqualTo((200, "dispute won"));
         // created の再送が closed のあとに届いても、本文の needs_response ではなく今の won を書く

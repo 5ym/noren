@@ -123,8 +123,9 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     ///   charge.refunded        … 返した。全額なら注文を「返金済み」にし、ダウンロードと受け渡しを止める
     ///   charge.refund.updated  … 返金が失敗・取り消された (額が減る)。全額でなくなれば「返金済み」から戻す
     ///   charge.dispute.created … 不審請求が来た
+    ///   charge.dispute.updated … 不審請求の状態が変わった (店が証拠を出して審査中になった など)
     ///   charge.dispute.closed  … 不審請求が終わった (店の勝ち・負け)
-    /// Stripe のダッシュボードで Webhook にこの 8 つを登録しておく (docs/deploy.md)。
+    /// Stripe のダッシュボードで Webhook にこの 9 つを登録しておく (docs/deploy.md)。
     /// </summary>
     static readonly HashSet<string> Handled =
     [
@@ -135,6 +136,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         "charge.refunded",
         "charge.refund.updated",
         "charge.dispute.created",
+        "charge.dispute.updated",
         "charge.dispute.closed",
     ];
 
