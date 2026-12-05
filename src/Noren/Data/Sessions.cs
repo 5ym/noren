@@ -11,7 +11,7 @@ public sealed record Session
     public long ExpiresAt { get; init; }
 }
 
-/// <summary>ログインの控えを DB に持つ。SvelteKit のアプリと同じテーブル・同じクッキーなので、入れ替えてもログインし直さずに使える。</summary>
+/// <summary>ログインの控えを DB に持つ。</summary>
 public sealed class Sessions(Db db)
 {
     /// <summary>クッキーの名前。`__Host-` は http のときに付けられないので素の名前</summary>

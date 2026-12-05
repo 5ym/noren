@@ -3,23 +3,16 @@ using Microsoft.Data.Sqlite;
 namespace Noren.Data;
 
 /// <summary>
-/// DB の形の版。SQLite のファイルの見出しにある <c>PRAGMA user_version</c> に今の版を持ち、
-/// 足りない版の変更を、ファイルを開いたときに古い順に 1 つずつ流す (docs/saas.md の 1「テーブルの形の変更」)。
-///
-/// 変更を足すときは <see cref="Shop"/> の末尾に足す。前の版は書き換えない (もう流れたファイルには二度と流れないため)。
-/// 版 1 は今までの <c>CREATE TABLE IF NOT EXISTS</c> そのもの。版を持たない今の DB (user_version が 0) は、
-/// 版 1 を流しても何も変わらず、版 1 になるだけ。
-///
-/// 変更は「足すだけ」(表・列・索引を足す) を基本にする。足すだけなら、前のアプリも新しい版のファイルをそのまま読めるので、
-/// 悪いリリースを前の版に戻せ、入れ替えの数秒間に古いプロセスが開いても困らない。
-/// 足すだけで済まない変更 (列を消す・意味を変える) は <see cref="Step.Breaking"/> にする。そのファイルを読めるアプリの版の下限
-/// (minReader) がその版に上がり、それより古いアプリは開かずに止まる。
+/// DB の形の版。<c>PRAGMA user_version</c> に今の版を持ち、足りない版の変更をファイルを開いたときに古い順に流す。
+/// 変更は <see cref="Shop"/> の末尾に足し、前の版は書き換えない (もう流れたファイルには二度と流れないため)。
+/// 変え方の決まり (足すだけ・足すだけで済まないときは <see cref="Step.Breaking"/>) は docs/saas.md の「第 1 段」の決まり 1。
+/// 版 1 は <c>CREATE TABLE IF NOT EXISTS</c> なので、版を持たない DB (user_version が 0) は何も変わらず版 1 になる。
 /// </summary>
 public static class Migrations
 {
     /// <summary>版 1 つ分の変更。</summary>
     /// <param name="Sql">流す SQL。トランザクションの中で流れるので、<c>PRAGMA foreign_keys</c> のようにトランザクションの中で効かないものは書けない (要るときは外で流す手段を足す)。</param>
-    /// <param name="Breaking">足すだけで済まない変更。これより古いアプリには、このファイルを開かせない。</param>
+    /// <param name="Breaking">足すだけで済まない変更 (列を消す・意味を変える)。読めるアプリの版の下限 (minReader) がこの版に上がり、それより古いアプリは開かずに止まる。</param>
     public sealed record Step(string Sql, bool Breaking = false);
 
     /// <summary>店の DB (noren.db) の変更。i 番目 (0 から) が版 i + 1。</summary>

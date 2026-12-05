@@ -24,7 +24,7 @@ public static class PublicEndpoints
             return Results.Json(new { status = "ok" });
         });
 
-        // Stripe のダッシュボードの Webhook 先。扱うイベントは Webhook.cs
+        // Stripe のダッシュボードの Webhook 先。扱うイベントは Services/Checkout.cs の Webhook
         app.MapPost("/api/stripe/webhook", async (HttpContext http, Webhook webhook) =>
         {
             // Kestrel の本文の上限はアップロードのために外してある。Webhook の本文は数十 KB なので、

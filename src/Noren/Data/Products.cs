@@ -93,7 +93,6 @@ public sealed partial class Products(Db db, string dir)
     static long ParsePrice(string? value, string label)
     {
         var raw = (value ?? "").Trim();
-        // SvelteKit のアプリは Number() で読んでいたので、空欄は 0 になる
         if (raw == "") raw = "0";
         if (!long.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) || n < 0 || n > 10_000_000)
             throw new ProductException($"{label}は 0 以上の整数(円)で入れてください");

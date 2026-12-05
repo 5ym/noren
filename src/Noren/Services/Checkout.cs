@@ -152,9 +152,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     }
 
     /// <summary>
-    /// Session の注文を Session ID で引く (docs/saas.md の「第 1 段」)。metadata の注文番号は使わない
-    /// (番号だけを信じると、同じ Stripe のアカウントで作った別の Checkout に番号を書き写せば注文が進んでしまう)。
-    /// Checkout.Start は Session ID を注文に書いてから決済画面の URL を返すので、Session ID の無い注文の Session で客が払うことは無い
+    /// Session の注文を Session ID だけで引く (docs/saas.md の「第 1 段」)。metadata などの値は信じない
+    /// (同じ Stripe のアカウントで作った別の Checkout に書き写せるため)
     /// </summary>
     Order? FindOrder(JsonNode session) => session.Str("id") is { } sid ? orders.BySession(sid) : null;
 
@@ -358,8 +357,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
 
         if (amountTotal != order.Amount || session.Str("currency") != "jpy")
         {
-            // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、合わないのはこちらで作っていない決済。
-            // 番号を書き写した別の Checkout などで注文を進めない。再送されても直らないので 200 で止め、ログと通知で気づく
+            // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、Session ID で引けば起きないはずの守り。
+            // 再送されても直らないので 200 で止め、ログと通知で気づく
             log.LogError("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
             notifier.Send($"🚨 金額の合わない決済 {summary} {session.Str("currency")} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
             return (200, "amount mismatch");

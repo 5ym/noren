@@ -5,8 +5,7 @@ using Noren.Services;
 namespace Noren.Endpoints;
 
 /// <summary>
-/// ログイン (OIDC) と、管理画面・スタッフ画面の門番。SvelteKit のアプリの hooks.server.ts と
-/// login・logout の +server.ts を移したもの。IdP とのやり取りは OpenIdConnect ハンドラ (Services/Oidc.cs)。
+/// ログイン (OIDC) と、管理画面・スタッフ画面の門番。IdP とのやり取りは OpenIdConnect ハンドラ (Services/Oidc.cs)。
 /// 管理画面 /admin は admin のロール、スタッフ画面 /staff は staff か admin のロールでログインした人だけ。
 /// </summary>
 public static class AuthEndpoints
@@ -22,7 +21,7 @@ public static class AuthEndpoints
     static IResult Text(int status, string body) => Results.Text(body, "text/plain; charset=utf-8", statusCode: status);
 
     /// <summary>
-    /// フォームの送信が自分のところからかを、Origin で確かめる (SvelteKit の CSRF の確認と同じ)。
+    /// フォームの送信が自分のところからかを、Origin で確かめる。
     /// 比べる相手は PUBLIC_URL の origin (無ければリクエストの origin)。Host ヘッダは信じない。
     /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からの POST には付かない
     /// </summary>

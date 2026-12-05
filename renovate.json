@@ -23,14 +23,14 @@
   ],
   "packageRules": [
     {
-      "description": "zxing-wasm の版上げは integrity を Renovate が書き換えられず、ビルドが落ちる (README の「zxing-wasm の版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない",
+      "description": "zxing-wasm の版上げは integrity を Renovate が書き換えられず、ビルドが落ちる (README の「版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない",
       "matchPackageNames": ["zxing-wasm"],
       "groupName": "zxing-wasm",
       "groupSlug": "zxing-wasm",
       "automerge": false
     },
     {
-      "description": "TypeScript の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、ビルドが落ちる (README の「TypeScript の版上げ」)。別の PR にし、自動ではマージしない",
+      "description": "TypeScript の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、ビルドが落ちる (README の「版上げ」)。別の PR にし、自動ではマージしない",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["typescript"],
       "groupName": "typescript",
@@ -38,7 +38,7 @@
       "automerge": false
     },
     {
-      "description": "Biome の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、CI が落ちる (README の「Biome の版上げ」)。別の PR にし、自動ではマージしない",
+      "description": "Biome の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、CI が落ちる (README の「版上げ」)。別の PR にし、自動ではマージしない",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["@biomejs/biome"],
       "groupName": "biome",

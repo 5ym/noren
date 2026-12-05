@@ -1,6 +1,6 @@
 // zxing-wasm の IIFE (dist/iife/reader/index.js) が置くグローバルの ZXingWASM のうち、qr-worker.ts が使うものだけ。
 // 元は zxing-wasm 3.1.8 の dist/es/reader/index.d.ts・share.d.ts・bindings/readerOptions.d.ts・bindings/readResult.d.ts。
-// 版を上げたら、使っているところの形が変わっていないかを見る (README の「zxing-wasm」)
+// 版を上げたら、使っているところの形が変わっていないかを見る (README の「npm から取るもの」)
 
 declare namespace ZXingWASM {
   /** Emscripten の Module のうち、上書きするもの (share.d.ts の ZXingModuleOverrides = Partial<EmscriptenModule>) */

@@ -17,7 +17,7 @@
     外の CDN に頼らず自分で配るため、ビルドのときに npm の tarball を 1 回だけ取り、下の integrity (npm の dist.integrity と
     同じ sha512) と合うのを確かめてから 2 つのファイルだけを出力の zxing/ に置く。手元・CI・Docker のどれも同じ道を通る。
     版は Renovate が上げる (renovate.json の customManagers)。integrity は Renovate では上げられないので、版上げの PR は
-    ビルドが落ちる。そのときは README の「zxing-wasm の版上げ」のとおり ZxingWasmIntegrity を書き換える。
+    ビルドが落ちる。そのときは README の「版上げ」のとおり ZxingWasmIntegrity を書き換える。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=zxing-wasm -->
@@ -61,7 +61,7 @@
     @typescript/typescript-<OS>-<CPU> の tarball に実行ファイルと lib.*.d.ts を入れて配っているので、zxing-wasm と同じく
     ビルドのときに今の OS と CPU のものを 1 回だけ取り、下の integrity (npm の dist.integrity) と合うのを確かめてから使う。
     版は Renovate が上げる。integrity は Renovate では上げられないので、版上げの PR はビルドが落ちる。そのときは
-    README の「TypeScript の版上げ」のとおり TypeScriptIntegrity* を書き換える。
+    README の「版上げ」のとおり TypeScriptIntegrity* を書き換える。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=typescript -->
@@ -102,7 +102,7 @@
   </ItemGroup>
 
   <Target Name="FetchTypeScript">
-    <Error Condition="'$(_TscIntegrity)' == ''" Text="この OS と CPU ($(_HostPlatform)) の TypeScript の integrity がありません。Noren.csproj の TypeScriptIntegrity* に足す (README の「TypeScript の版上げ」)" />
+    <Error Condition="'$(_TscIntegrity)' == ''" Text="この OS と CPU ($(_HostPlatform)) の TypeScript の integrity がありません。Noren.csproj の TypeScriptIntegrity* に足す (README の「版上げ」)" />
     <ReadLinesFromFile File="$(_TscStamp)" Condition="Exists('$(_TscStamp)')">
       <Output TaskParameter="Lines" PropertyName="_TscVerified" />
     </ReadLinesFromFile>
@@ -147,7 +147,7 @@
     tsc と同じく 1 回だけ取り、下の integrity と合うのを確かめてから使う。ビルドでは動かさず、次の 2 つで呼ぶ:
       dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck   … 確かめるだけ (CI。lint と整形の差分があれば落ちる)
       dotnet msbuild src/Noren/Noren.csproj -t:BiomeFix     … 直せるものを直して書き戻す
-    版は Renovate が上げる。integrity は README の「Biome の版上げ」のとおり書き換える。
+    版は Renovate が上げる。integrity は README の「版上げ」のとおり書き換える。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=@biomejs/biome -->
@@ -176,7 +176,7 @@
   </PropertyGroup>
 
   <Target Name="FetchBiome">
-    <Error Condition="'$(_BiomeIntegrity)' == ''" Text="この OS と CPU ($(_HostPlatform)) の Biome の integrity がありません。Noren.csproj の BiomeIntegrity* に足す (README の「Biome の版上げ」)" />
+    <Error Condition="'$(_BiomeIntegrity)' == ''" Text="この OS と CPU ($(_HostPlatform)) の Biome の integrity がありません。Noren.csproj の BiomeIntegrity* に足す (README の「版上げ」)" />
     <ReadLinesFromFile File="$(_BiomeStamp)" Condition="Exists('$(_BiomeStamp)')">
       <Output TaskParameter="Lines" PropertyName="_BiomeVerified" />
     </ReadLinesFromFile>
