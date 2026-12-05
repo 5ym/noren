@@ -59,10 +59,10 @@ public class WebhookTests
         public Checkout Checkout { get; }
         public Downloads Downloads { get; }
 
-        public Shop()
+        public Shop(IHttpClientFactory? stripeHttp = null)
         {
             var http = new NoHttp();
-            var stripe = new StripeApi(http);
+            var stripe = new StripeApi(stripeHttp ?? http);
             var notifier = new Notifier(http, NullLogger<Notifier>.Instance);
             var deliverer = new Deliverer(F.Settings, F.Products, Outbox);
             Webhook = new Webhook(F.Orders, stripe, deliverer, notifier, NullLogger<Webhook>.Instance);
@@ -114,9 +114,9 @@ public class WebhookTests
         public void Dispose() => F.Dispose();
     }
 
-    static async Task<Shop> Ready()
+    static async Task<Shop> Ready(IHttpClientFactory? stripeHttp = null)
     {
-        var s = new Shop();
+        var s = new Shop(stripeHttp);
         var p = s.F.Products;
         p.Create("o-dl", "資料", "800", null);
         await p.SaveFile("o-dl", "guide.pdf", new MemoryStream("pdf bytes"u8.ToArray()), default);
@@ -378,5 +378,181 @@ public class WebhookTests
     {
         await Assert.That(Endpoints.PublicEndpoints.ContentDisposition("見本 (1).zip"))
             .IsEqualTo("attachment; filename*=UTF-8''%E8%A6%8B%E6%9C%AC%20(1).zip");
+    }
+
+    // ---- 注文の引き方 (docs/saas.md の 5「Webhook」) ----
+
+    [Test]
+    public async Task 番号だけ書き写した別のSessionでは注文は進まない()
+    {
+        using var s = await Ready();
+        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_real");
+        // 同じ Stripe のアカウントで作られた別の Checkout が、metadata の番号だけ同じにしてある
+        var copy = session(new() { ["id"] = "cs_test_copy" });
+        await Assert.That(await s.Event(copy)).IsEqualTo((200, "unresolvable session"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Open);
+        await Assert.That(s.Outbox.Sent).IsEmpty();
+    }
+
+    [Test]
+    public async Task 金額の合わない決済では納品しない()
+    {
+        using var s = await Ready();
+        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_cheap");
+        await Assert.That(await s.Event(session(new() { ["amount_total"] = 1L }))).IsEqualTo((200, "amount mismatch"));
+        await Assert.That(await s.Event(session(new() { ["amount_total"] = null }))).IsEqualTo((200, "amount mismatch"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Open);
+        await Assert.That(s.Outbox.Sent).IsEmpty();
+        // 正しい金額なら通る
+        await Assert.That(await s.Event(session(null))).IsEqualTo((200, "delivered"));
+    }
+
+    [Test]
+    public async Task SessionIDを書く前に落ちた注文は_番号とnonceと金額が合えば拾う()
+    {
+        using var s = await Ready();
+        var items = s.Items("o-dl");
+        // Checkout.Start が Session を作ったあと、AttachSession の前に落ちた注文
+        var order = s.F.Orders.Create(new() { Channel = Channel.Online, Method = "stripe", Status = Status.Open, Items = items, CheckoutNonce = "nonce-1" });
+        Dictionary<string, object?> Session(string id, string nonce, long amount) => new()
+        {
+            ["id"] = id,
+            ["payment_status"] = "paid",
+            ["amount_total"] = amount,
+            ["payment_method_types"] = new[] { "card" },
+            ["customer_details"] = new Dictionary<string, object?> { ["email"] = "buyer@example.test" },
+            ["metadata"] = new Dictionary<string, object?> { ["order"] = order.Id.ToString(System.Globalization.CultureInfo.InvariantCulture), ["nonce"] = nonce },
+        };
+        await Assert.That(await s.Event(Session("cs_test_lost", "wrong", order.Amount))).IsEqualTo((200, "unresolvable session"));
+        await Assert.That(await s.Event(Session("cs_test_lost", "nonce-1", order.Amount + 1))).IsEqualTo((200, "unresolvable session"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.SessionId).IsNull();
+        await Assert.That(await s.Event(Session("cs_test_lost", "nonce-1", order.Amount))).IsEqualTo((200, "delivered"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.SessionId).IsEqualTo("cs_test_lost");
+        // 一度結んだら、同じ nonce の別の Session ではもう引けない
+        await Assert.That(await s.Event(Session("cs_test_other", "nonce-1", order.Amount))).IsEqualTo((200, "unresolvable session"));
+    }
+
+    [Test]
+    public async Task Checkoutで作る注文にはnonceがあり_metadataに載る()
+    {
+        var form = new List<KeyValuePair<string, string>>();
+        var handler = new CaptureHandler(form);
+        using var s = await Ready(new FixedHttp(handler));
+        var url = await s.Checkout.Start(s.View("o-dl"), s.Items("o-dl"), Origin);
+        await Assert.That(url).IsEqualTo("https://checkout.stripe.test/pay");
+        var order = s.F.Orders.BySession("cs_test_captured")!;
+        await Assert.That(order.CheckoutNonce).IsNotNull();
+        await Assert.That(form.Single(kv => kv.Key == "metadata[nonce]").Value).IsEqualTo(order.CheckoutNonce!);
+    }
+
+    /// <summary>Checkout Session の作成で送った欄を溜め、決まった Session を返す</summary>
+    sealed class CaptureHandler(List<KeyValuePair<string, string>> form) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            foreach (var pair in body.Split('&'))
+            {
+                var kv = pair.Split('=', 2);
+                form.Add(new(Uri.UnescapeDataString(kv[0].Replace('+', ' ')), Uri.UnescapeDataString(kv[1].Replace('+', ' '))));
+            }
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("""{"id":"cs_test_captured","url":"https://checkout.stripe.test/pay"}""", System.Text.Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    // ---- 返金と不審請求 ----
+
+    /// <summary>カードで払い済みにした注文 (PaymentIntent つき)</summary>
+    static async Task<Order> PaidByCard(Shop s, string slug, string paymentIntent)
+    {
+        var (order, session) = s.Open(s.Items(slug), $"cs_test_{paymentIntent}");
+        await Assert.That(await s.Event(session(new() { ["payment_intent"] = paymentIntent }))).IsEqualTo((200, "delivered"));
+        return s.F.Orders.ById(order.Id)!;
+    }
+
+    static Dictionary<string, object?> Charge(string paymentIntent, long refunded) => new()
+    {
+        ["object"] = "charge",
+        ["id"] = $"ch_{paymentIntent}",
+        ["payment_intent"] = paymentIntent,
+        ["amount_refunded"] = refunded,
+        ["refunded"] = refunded > 0,
+    };
+
+    [Test]
+    public async Task 全額の返金で返金済みになり_ダウンロードも受け渡しも止まる_二度来ても同じ()
+    {
+        using var s = await Ready();
+        var order = await PaidByCard(s, "o-dl", "pi_full");
+        await Assert.That(order.PaymentIntentId).IsEqualTo("pi_full");
+        await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf").Path).IsNotNull();
+        await Assert.That(await s.Event(Charge("pi_full", order.Amount), "charge.refunded")).IsEqualTo((200, Status.Refunded));
+        var refunded = s.F.Orders.ById(order.Id)!;
+        await Assert.That(refunded.Status).IsEqualTo(Status.Refunded);
+        await Assert.That(refunded.RefundedAmount).IsEqualTo(order.Amount);
+        await Assert.That(refunded.MoneyNote).IsNull();
+        await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf")).IsEqualTo(((string?)null, 404));
+        await Assert.That(s.F.Orders.Hand(order.Id, "staff")).IsFalse();
+        await Assert.That(await s.Event(Charge("pi_full", order.Amount), "charge.refunded")).IsEqualTo((200, "refunded partially"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Refunded);
+    }
+
+    [Test]
+    public async Task 一部の返金は支払い済みのまま返した額を持つ_順番が入れ替わっても多いほうが残る()
+    {
+        using var s = await Ready();
+        var order = await PaidByCard(s, "o-pin", "pi_part");
+        await Assert.That(await s.Event(Charge("pi_part", 200), "charge.refunded")).IsEqualTo((200, "refunded partially"));
+        await Assert.That(await s.Event(Charge("pi_part", 100), "charge.refunded")).IsEqualTo((200, "refunded partially"));
+        var part = s.F.Orders.ById(order.Id)!;
+        await Assert.That(part.Status).IsEqualTo(Status.Paid);
+        await Assert.That(part.RefundedAmount).IsEqualTo(200);
+        await Assert.That(part.MoneyNote).IsEqualTo("一部返金 ¥200");
+        // 一部返金では受け渡しを止めない
+        await Assert.That(s.F.Orders.Hand(order.Id, "staff")).IsTrue();
+    }
+
+    [Test]
+    public async Task 不審請求を注文に書く()
+    {
+        using var s = await Ready();
+        var order = await PaidByCard(s, "o-dl", "pi_dispute");
+        var dispute = new Dictionary<string, object?> { ["object"] = "dispute", ["id"] = "dp_1", ["payment_intent"] = "pi_dispute", ["status"] = "needs_response" };
+        await Assert.That(await s.Event(dispute, "charge.dispute.created")).IsEqualTo((200, "dispute needs_response"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.MoneyNote).IsEqualTo("不審請求 (要対応)");
+        dispute["status"] = "won";
+        await Assert.That(await s.Event(dispute, "charge.dispute.closed")).IsEqualTo((200, "dispute won"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Dispute).IsEqualTo("won");
+        // ダウンロードは止めない (店がダッシュボードで争うかを決める)
+        await Assert.That(s.Downloads.Resolve(order.Token, "o-dl", "guide.pdf").Path).IsNotNull();
+    }
+
+    [Test]
+    public async Task PaymentIntentを書く前の注文はStripeでSessionを引いて返金する()
+    {
+        var sessions = """{"object":"list","data":[{"id":"cs_test_old","object":"checkout.session","payment_intent":"pi_old"}]}""";
+        using var s = await Ready(new FixedHttp(new FixedHandler(System.Net.HttpStatusCode.OK, sessions, "application/json")));
+        // 版 2 より前に払われた注文 (paymentIntentId が無い)
+        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_old");
+        await Assert.That(await s.Event(session(null))).IsEqualTo((200, "delivered"));
+        await Assert.That(s.F.Orders.ById(order.Id)!.PaymentIntentId).IsNull();
+        await Assert.That(await s.Event(Charge("pi_old", order.Amount), "charge.refunded")).IsEqualTo((200, Status.Refunded));
+        await Assert.That(s.F.Orders.ById(order.Id)!.PaymentIntentId).IsEqualTo("pi_old");
+    }
+
+    [Test]
+    public async Task このアプリで作っていない決済の返金は200で捨てる_Stripeに聞けなければ500で再送させる()
+    {
+        using (var s = await Ready(new FixedHttp(new FixedHandler(System.Net.HttpStatusCode.OK, """{"object":"list","data":[]}""", "application/json"))))
+        {
+            await Assert.That(await s.Event(Charge("pi_other", 100), "charge.refunded")).IsEqualTo((200, "unknown payment"));
+        }
+        using (var s = await Ready(new FixedHttp(new FixedHandler(System.Net.HttpStatusCode.BadGateway, "<html>Bad Gateway</html>", "text/html"))))
+        {
+            await Assert.That(await s.Event(Charge("pi_other", 100), "charge.refunded")).IsEqualTo((500, "lookup failed"));
+        }
     }
 }

@@ -12,8 +12,8 @@ public sealed class StripeException(string message, int status) : Exception(mess
 }
 
 /// <summary>
-/// Stripe の API のうち、使う 3 つ (Checkout Session の作成と取得、PaymentIntent の取得) だけを
-/// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこの 3 つだけ真似ればよい)。
+/// Stripe の API のうち、使う 4 つ (Checkout Session の作成・取得・PaymentIntent からの検索、PaymentIntent の取得) だけを
+/// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこれだけ真似ればよい)。
 /// Webhook の署名の確認だけは公式の Stripe.net (EventUtility.ValidateSignature) に任せる (Checkout.cs の Webhook)。
 /// STRIPE_API_URL を入れると、そこ (stripe-mock や e2e の偽の Stripe) に向く。本番では入れない。
 /// </summary>
@@ -66,6 +66,15 @@ public sealed class StripeApi(IHttpClientFactory http)
         using var client = Client();
         using var res = await client.GetAsync($"v1/checkout/sessions/{Uri.EscapeDataString(id)}", ct);
         return await Read(res, ct);
+    }
+
+    /// <summary>PaymentIntent から Checkout Session を引く (返金・不審請求のイベントから注文を探すとき。無ければ null)</summary>
+    public async Task<JsonObject?> FindSessionByPaymentIntent(string paymentIntentId, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v1/checkout/sessions?payment_intent={Uri.EscapeDataString(paymentIntentId)}&limit=1", ct);
+        var list = await Read(res, ct);
+        return list["data"] is JsonArray { Count: > 0 } data ? data[0] as JsonObject : null;
     }
 
     public async Task<JsonObject> GetPaymentIntent(string id, CancellationToken ct = default)

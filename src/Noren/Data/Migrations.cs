@@ -23,7 +23,19 @@ public static class Migrations
     public sealed record Step(string Sql, bool Breaking = false);
 
     /// <summary>店の DB (noren.db) の変更。i 番目 (0 から) が版 i + 1。</summary>
-    public static readonly IReadOnlyList<Step> Shop = [new(Db.Ddl)];
+    public static readonly IReadOnlyList<Step> Shop =
+    [
+        new(Db.Ddl),
+        // 版 2: 返金と不審請求 (docs/saas.md の 5)。イベントは Session ID を持たないので PaymentIntent で注文を引く。
+        // checkoutNonce は Session ID を書く前に落ちた注文を Webhook で拾うときの取り違えよけ
+        new("""
+            ALTER TABLE purchase ADD COLUMN paymentIntentId TEXT;
+            ALTER TABLE purchase ADD COLUMN checkoutNonce TEXT;
+            ALTER TABLE purchase ADD COLUMN refundedAmount INTEGER NOT NULL DEFAULT 0;
+            ALTER TABLE purchase ADD COLUMN dispute TEXT;
+            CREATE INDEX purchase_payment_intent ON purchase(paymentIntentId);
+            """),
+    ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>
     const string MetaTable = "_noren_schema";

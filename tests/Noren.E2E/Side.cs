@@ -223,6 +223,21 @@ public static partial class Side
             case "/v1/checkout/sessions" when HttpMethods.IsPost(req.Method):
                 await CreateSession(http);
                 return;
+            case "/v1/checkout/sessions" when HttpMethods.IsGet(req.Method):
+                {
+                    // PaymentIntent から Session を引く (返金・不審請求のイベントから注文を探すとき)
+                    var pi = req.Query["payment_intent"].ToString();
+                    var data = new JsonArray();
+                    foreach (var s in Sessions.Values)
+                    {
+                        lock (s)
+                        {
+                            if (s["payment_intent"]?.GetValue<string>() == pi) data.Add(s.DeepClone());
+                        }
+                    }
+                    await Text(http, new JsonObject { ["object"] = "list", ["data"] = data }.ToJsonString(), type: "application/json");
+                    return;
+                }
             case "/hooks/notify" when HttpMethods.IsPost(req.Method):
                 {
                     var post = JsonNode.Parse(await Body(req));
@@ -286,7 +301,12 @@ public static partial class Side
             ["payment_intent"] = null,
             ["customer_details"] = null,
             ["client_reference_id"] = form["client_reference_id"].ToString(),
-            ["metadata"] = new JsonObject { ["order"] = form["metadata[order]"].ToString(), ["origin"] = form["metadata[origin]"].ToString() },
+            ["metadata"] = new JsonObject
+            {
+                ["order"] = form["metadata[order]"].ToString(),
+                ["nonce"] = form["metadata[nonce]"].ToString(),
+                ["origin"] = form["metadata[origin]"].ToString(),
+            },
             ["success_url"] = form["success_url"].ToString().Replace("{CHECKOUT_SESSION_ID}", id, StringComparison.Ordinal),
             ["cancel_url"] = form["cancel_url"].ToString(),
             ["line_items"] = names,

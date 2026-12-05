@@ -9,7 +9,8 @@ public sealed class Orders(Db db)
     const string Cols =
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
-        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy";
+        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, checkoutNonce AS CheckoutNonce, " +
+        "refundedAmount AS RefundedAmount, dispute AS Dispute";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -28,6 +29,8 @@ public sealed class Orders(Db db)
         public string? Name { get; init; }
         /// <summary>作った時点で支払い済み・受け渡し済みにする (会場の現金売り)</summary>
         public string? HandedBy { get; init; }
+        /// <summary>Checkout へ進む注文のランダムな値 (Order.CheckoutNonce)</summary>
+        public string? CheckoutNonce { get; init; }
     }
 
     static List<Order> WithItems(SqliteConnection c, IEnumerable<Order> orders)
@@ -52,6 +55,44 @@ public sealed class Orders(Db db)
     public Order? ByCode(string code) => One("code", code);
     public Order? BySession(string sessionId) => One("sessionId", sessionId);
 
+    /// <summary>返金・不審請求のイベントから引く。1 つの PaymentIntent は 1 つの注文にしか書かない (AttachPaymentIntent)</summary>
+    public Order? ByPaymentIntent(string paymentIntentId)
+    {
+        using var c = db.Open();
+        var o = c.Query<Order>($"SELECT {Cols} FROM purchase WHERE paymentIntentId = @paymentIntentId ORDER BY id LIMIT 1", new { paymentIntentId }).SingleOrDefault();
+        return o is null ? null : WithItems(c, [o])[0];
+    }
+
+    /// <summary>
+    /// Session ID のまだ無い注文に Session を結ぶ (Checkout.Start で Session を作ってから書くまでの間に落ちた注文)。
+    /// その Session がほかの注文に結ばれていない・この注文にまだ何も結ばれていないときだけ書き、書けたかを返す
+    /// </summary>
+    public bool AttachSessionIfMissing(long id, string sessionId) =>
+        Run(
+            "UPDATE purchase SET sessionId = @sessionId WHERE id = @id AND sessionId IS NULL AND NOT EXISTS (SELECT 1 FROM purchase WHERE sessionId = @sessionId)",
+            new { id, sessionId }) > 0;
+
+    /// <summary>支払いの PaymentIntent を書く。もう別の値が入っていれば書き換えない</summary>
+    public void AttachPaymentIntent(long id, string paymentIntentId) =>
+        Run("UPDATE purchase SET paymentIntentId = @paymentIntentId WHERE id = @id AND paymentIntentId IS NULL", new { id, paymentIntentId });
+
+    /// <summary>
+    /// 返した額の合計 (Stripe の amount_refunded) を書く。同じイベントが二度来ても、順番が入れ替わっても、多いほうが残る。
+    /// 全額なら、支払い済みの注文を「返金済み」にする。返金済みに変わったかを返す
+    /// </summary>
+    public bool Refund(long id, long refundedTotal)
+    {
+        using var c = db.Open();
+        c.Execute("UPDATE purchase SET refundedAmount = MAX(refundedAmount, @refundedTotal) WHERE id = @id", new { id, refundedTotal });
+        return c.Execute(
+            "UPDATE purchase SET status = 'refunded' WHERE id = @id AND status = 'paid' AND amount > 0 AND refundedAmount >= amount",
+            new { id }) > 0;
+    }
+
+    /// <summary>不審請求の状態 (Stripe の dispute の status) を書く</summary>
+    public void SetDispute(long id, string status) =>
+        Run("UPDATE purchase SET dispute = @status WHERE id = @id", new { id, status });
+
     /// <summary>1 つのトランザクションで注文と明細を書く。合計はここで数える。</summary>
     public Order Create(NewOrder input)
     {
@@ -62,8 +103,8 @@ public sealed class Orders(Db db)
         {
             var newId = c.ExecuteScalar<long>(
                 """
-                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy)
-                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy)
+                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy, checkoutNonce)
+                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @CheckoutNonce)
                 RETURNING id
                 """,
                 new
@@ -80,6 +121,7 @@ public sealed class Orders(Db db)
                     paidAt = input.Status == Status.Paid ? now : (long?)null,
                     handedAt = input.HandedBy is null ? (long?)null : now,
                     input.HandedBy,
+                    input.CheckoutNonce,
                 }, tx);
             foreach (var i in input.Items)
             {

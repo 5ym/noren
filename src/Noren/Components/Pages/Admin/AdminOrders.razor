@@ -56,6 +56,10 @@
     RenderFragment Card(Order o) => @<li class="panel order">
         <div class="order-head">
             <span class="badge @Status.Tone(o.Status)">@Status.Label(o.Status)</span>
+            @if (o.MoneyNote is { } note)
+            {
+                <span class="badge warn">@note</span>
+            }
             <span class="small muted">@Method.Label(o.Method) · @(o.Channel == Channel.Counter ? "会場で販売" : "オンライン")</span>
             <strong class="order-amount nums">@Catalog.Yen(o.Amount)</strong>
         </div>

@@ -10,6 +10,7 @@ namespace Noren.Domain;
 ///   paid    … 支払い済み (無料の申し込みも含む)
 ///   failed  … 入金されずに終わった (コンビニの払込期限切れなど)
 ///   expired … 決済画面のまま失効した
+///   refunded … 全額を返金した (店が Stripe のダッシュボードで返したものを Webhook で知る)
 /// </summary>
 public static class Status
 {
@@ -19,6 +20,7 @@ public static class Status
     public const string Paid = "paid";
     public const string Failed = "failed";
     public const string Expired = "expired";
+    public const string Refunded = "refunded";
 
     public static string Label(string s) => s switch
     {
@@ -28,6 +30,7 @@ public static class Status
         Paid => "支払い済み",
         Failed => "未入金で終了",
         Expired => "失効",
+        Refunded => "返金済み",
         _ => s,
     };
 
@@ -37,6 +40,21 @@ public static class Status
         Pending or Unpaid => "warn",
         Paid => "ok",
         _ => "",
+    };
+}
+
+/// <summary>不審請求 (Stripe の dispute) の状態の表示。status をそのまま持つので、ここに無い値も来る</summary>
+public static class Dispute
+{
+    public static string Label(string s) => s switch
+    {
+        "warning_needs_response" or "warning_under_review" => "問い合わせ",
+        "needs_response" => "要対応",
+        "under_review" => "審査中",
+        "won" => "店の勝ち",
+        "lost" => "店の負け",
+        "warning_closed" => "終了",
+        _ => s,
     };
 }
 
@@ -106,7 +124,23 @@ public sealed record Order
     /// <summary>会場で渡した (物販は受け取り、チケットは入場) とき</summary>
     public long? HandedAt { get; init; }
     public string? HandedBy { get; init; }
+    /// <summary>Stripe の PaymentIntent。返金と不審請求のイベントは Session ID を持たないので、これで注文を引く</summary>
+    public string? PaymentIntentId { get; init; }
+    /// <summary>Checkout を作るときのランダムな値。Session ID を書く前に落ちた注文を Webhook で拾うときの取り違えよけ</summary>
+    public string? CheckoutNonce { get; init; }
+    /// <summary>返した額の合計 (円)。全額なら状態は refunded、一部なら paid のまま</summary>
+    public long RefundedAmount { get; init; }
+    /// <summary>不審請求 (Stripe の dispute の状態。無ければ null)</summary>
+    public string? Dispute { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
+
+    /// <summary>一部返金・不審請求の注意書き。どちらも無ければ null</summary>
+    public string? MoneyNote => (RefundedAmount, Dispute) switch
+    {
+        (_, { } d) => $"不審請求 ({Domain.Dispute.Label(d)})",
+        ( > 0, _) when Status != Domain.Status.Refunded => $"一部返金 {Catalog.Yen(RefundedAmount)}",
+        _ => null,
+    };
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>
     public bool NeedsHanding => Items.Any(i => i.Kind != Domain.Kind.Download);

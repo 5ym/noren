@@ -41,6 +41,10 @@
     }
     <p class="cluster">
         <span class="badge @Status.Tone(order.Status)">@Status.Label(order.Status)</span>
+        @if (order.MoneyNote is { } note)
+        {
+            <span class="badge warn">@note</span>
+        }
         @if (order.HandedAt is not null)
         {
             <span class="badge ok">@(word)済み</span>

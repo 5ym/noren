@@ -35,6 +35,10 @@ else if (undone)
 
 <div class="cluster state">
     <span class="badge big @Status.Tone(order.Status)">@Status.Label(order.Status)</span>
+    @if (order.MoneyNote is { } note)
+    {
+        <span class="badge big warn">@note</span>
+    }
     @if (onSite)
     {
         @if (order.HandedAt is { } handed)

@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Noren.Data;
 using Noren.Domain;
@@ -63,6 +65,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             Method = "stripe",
             Status = Status.Open,
             Items = items,
+            CheckoutNonce = Rand.Token(16),
         });
         var image = product.ImageUrl;
         try
@@ -89,6 +92,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
             // そのリクエストからはこのサイトのホスト名が分からない
             form.Add(new("metadata[order]", id));
+            form.Add(new("metadata[nonce]", order.CheckoutNonce!));
             form.Add(new("metadata[origin]", origin));
             form.Add(new("success_url", $"{origin}/thanks?session_id={{CHECKOUT_SESSION_ID}}"));
             form.Add(new("cancel_url", $"{origin}/items/{product.Slug}"));
@@ -116,7 +120,11 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     ///   async_payment_succeeded … 入金待ちだった注文が支払われた
     ///   async_payment_failed    … 入金されずに終わった (コンビニの払込期限切れなど)
     ///   expired                 … 決済画面のまま失効した (24 時間)
-    /// Stripe のダッシュボードで Webhook にこの 4 つを登録しておく。
+    /// 扱う返金と不審請求のイベント (店が Stripe のダッシュボードで返した・客がカード会社に申し立てた)。
+    ///   charge.refunded        … 返した。全額なら注文を「返金済み」にし、ダウンロードと受け渡しを止める
+    ///   charge.dispute.created … 不審請求が来た
+    ///   charge.dispute.closed  … 不審請求が終わった (店の勝ち・負け)
+    /// Stripe のダッシュボードで Webhook にこの 7 つを登録しておく (docs/deploy.md)。
     /// </summary>
     static readonly HashSet<string> Handled =
     [
@@ -124,6 +132,9 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         "checkout.session.async_payment_succeeded",
         "checkout.session.async_payment_failed",
         "checkout.session.expired",
+        "charge.refunded",
+        "charge.dispute.created",
+        "charge.dispute.closed",
     ];
 
     /// <summary>
@@ -145,13 +156,74 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         }
     }
 
-    /// <summary>metadata の注文番号で引く。無ければ Session ID で</summary>
+    /// <summary>
+    /// Session の注文を引く。Session ID で引くのが基本 (docs/saas.md の 5「Webhook」)。
+    /// metadata の注文番号だけを信じると、同じ Stripe のアカウントで作った別の Checkout (番号だけ書き写したもの) で注文が進んでしまう。
+    /// Session ID がまだ注文に無い (Checkout.Start で Session を作ってから書くまでの間に落ちた) ときだけ、
+    /// 番号・ランダムな値 (nonce)・金額が全部合えば、その Session を注文に結ぶ。
+    /// </summary>
     Order? FindOrder(JsonNode session)
     {
-        var byId = long.TryParse(session["metadata"].Str("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0
-            ? orders.ById(id)
-            : null;
-        return byId ?? (session.Str("id") is { } sid ? orders.BySession(sid) : null);
+        if (session.Str("id") is not { } sid) return null;
+        if (orders.BySession(sid) is { } bySession) return bySession;
+        if (!long.TryParse(session["metadata"].Str("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) || id <= 0) return null;
+        if (orders.ById(id) is not { SessionId: null, CheckoutNonce: { } nonce } candidate) return null;
+        if (session["metadata"].Str("nonce") is not { } given
+            || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(nonce))) return null;
+        if (session.Long("amount_total") != candidate.Amount) return null;
+        if (!orders.AttachSessionIfMissing(candidate.Id, sid)) return orders.BySession(sid);
+        log.LogWarning("Session ID の無い注文に Session を結びました: {Order} {Session}", candidate.Id, sid);
+        return orders.ById(candidate.Id);
+    }
+
+    /// <summary>
+    /// 返金・不審請求のイベント (charge か dispute) の注文を引く。PaymentIntent を書いてある注文はそれで、
+    /// 無ければ (書く前の注文) Stripe で PaymentIntent の Session を引いて、その Session ID で引く。
+    /// </summary>
+    async Task<Order?> FindOrderByPaymentIntent(string paymentIntentId)
+    {
+        if (orders.ByPaymentIntent(paymentIntentId) is { } order) return order;
+        var session = await stripe.FindSessionByPaymentIntent(paymentIntentId);
+        if (session?.Str("id") is not { } sid || orders.BySession(sid) is not { } bySession) return null;
+        orders.AttachPaymentIntent(bySession.Id, paymentIntentId);
+        return bySession;
+    }
+
+    /// <summary>返金と不審請求。注文の状態を変え、店に知らせる。メールは送らない (返金の知らせは Stripe が客に送る)</summary>
+    async Task<(int Status, string Body)> HandleCharge(string type, JsonNode obj)
+    {
+        if (obj.Str("payment_intent") is not { } pi) return (200, "ignored");
+        Order? order;
+        try
+        {
+            order = await FindOrderByPaymentIntent(pi);
+        }
+        catch (Exception e)
+        {
+            // Stripe に聞けなかった。再送で引き直す
+            log.LogWarning(e, "返金・不審請求の注文を Stripe で引けませんでした: {PaymentIntent}", pi);
+            return (500, "lookup failed");
+        }
+        if (order is null)
+        {
+            // このアプリで作った決済ではない (同じ Stripe を別の用途にも使っている)
+            log.LogInformation("注文の無い {Type}: {PaymentIntent}", type, pi);
+            return (200, "unknown payment");
+        }
+        var what = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {order.Email ?? "(メール不明)"}";
+        if (type == "charge.refunded")
+        {
+            var refunded = obj.Long("amount_refunded") ?? 0;
+            var full = orders.Refund(order.Id, refunded);
+            if (full) notifier.Send($"↩️ 返金 (全額) {what}");
+            else if (refunded > order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
+            return (200, full ? Status.Refunded : "refunded partially");
+        }
+        // charge.dispute.created / closed。dispute の status をそのまま持つ
+        var status = obj.Str("status") ?? "unknown";
+        orders.SetDispute(order.Id, status);
+        notifier.Send($"{(type == "charge.dispute.created" ? "🚨 不審請求" : "⚖️ 不審請求の結果")} ({Dispute.Label(status)}) {what}\nStripe のダッシュボードで対応してください");
+        return (200, "dispute " + status);
     }
 
     /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>
@@ -195,6 +267,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (type is null || !Handled.Contains(type)) return (200, "ignored");
         var session = ev?["data"]?["object"];
         if (session is null) return (200, "ignored");
+        if (type.StartsWith("charge.", StringComparison.Ordinal)) return await HandleCharge(type, session);
         var order = FindOrder(session);
         var email = session["customer_details"].Str("email");
         var what = order is null ? "(注文不明)" : string.Join("・", order.Items.Select(i => i.Label));
@@ -228,6 +301,16 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, "unresolvable session");
         }
 
+        if (amountTotal != order.Amount)
+        {
+            // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、合わないのはこちらで作っていない決済。
+            // 番号を書き写した別の Checkout などで注文を進めない。再送されても直らないので 200 で止め、ログと通知で気づく
+            log.LogError("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
+            notifier.Send($"🚨 金額の合わない決済 {summary} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
+            return (200, "amount mismatch");
+        }
+        if (session.Str("payment_intent") is { } paymentIntent) orders.AttachPaymentIntent(order.Id, paymentIntent);
+
         var name = session["customer_details"].Str("name");
         var paymentStatus = session.Str("payment_status");
         if (paymentStatus is not ("paid" or "no_payment_required"))
@@ -242,11 +325,6 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, "not paid yet");
         }
 
-        if (amountTotal is not null && amountTotal != order.Amount)
-        {
-            // こちらで作った明細どおりに決済画面を作るので、普通は合う (クーポンなどで変わりうる)
-            log.LogWarning("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
-        }
         orders.CompleteCheckout(order.Id, email, name, method, Status.Paid);
         var current = orders.ById(order.Id)!;
         // 先に送る権利を取る。同時に届いた 2 通目はここで止まる
