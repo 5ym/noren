@@ -44,13 +44,13 @@ noren を、1 つの店を自分で動かすアプリ (セルフホスト) の�
 | -- | ---- | -------------- |
 | 2  | DB の版の仕組み (`Data/Migrations.cs`) | 無し (今の DDL が版 1) |
 | 3  | `ShopContext` と、店のデータのクラスをリクエストごとに作る形 | 無し |
-| 4  | Webhook の注文の引き方を固くする、返金と不審請求 | 金額の合わない決済で納品しない。返金・不審請求が注文に出る。Stripe の送り先に足すイベントが 3 つ |
+| 4  | Webhook の注文の引き方を固くする、返金と不審請求 | 金額の合わない決済で納品しない。返金・不審請求が注文に出る。Stripe の送り先に足すイベントが 4 つ |
 
 ### 第 1 段が頼る決まり (後の段も守る)
 
 - **DB の変更は足すだけ。** 表・列・索引を足すだけにし、消す・名前を変える・意味を変えるはしない (前のアプリに戻せ、入れ替えの数秒間に古いプロセスが開いても困らないため)。足すだけで済まない変更は下の `minReader` を上げ、別のリリースに分ける
 - **店のデータは `ShopContext` からだけ取る。** `Db` と商品のフォルダは `ShopContext` が持ち、`Data/` の外で `new Db(` しない。後の `saas` で店を決める入口を 1 か所にするための下ごしらえ
-- **Webhook の本文は、注文を進める根拠にしない。** 注文は Session ID で引き、金額を照らす。`metadata` の番号は取り違えを拾う手がかりにだけ使う
+- **Webhook の本文は信じない。** 注文は Session ID で引き、金額を照らす。`metadata` の番号では引かない。返金と不審請求の額や状態は Stripe から取り直す
 - **注文を止める向き (返金・不審請求) のイベントは、決済を進める向きより緩く受ける。** 返金を落とすと、お金を返したのに受け取れる注文が残るため
 
 ### PR 2: DB の版
@@ -66,47 +66,48 @@ noren を、1 つの店を自分で動かすアプリ (セルフホスト) の�
 
 ### PR 3: ShopContext
 
-- `ShopContext` は 1 つの店の `Db` と商品のフォルダを持つ。`IShopResolver.Current()` が今の店を返し、`single` の `SingleShop` はいつも同じ店 (id `default`) を返す
+- `ShopContext` は 1 つの店の `Db` と商品のフォルダを持つ。`IShopResolver.Current()` が今の店を返す。`single` の `SingleShop` は**起動のときに 1 回だけ** `Db` (WAL の設定と版の移行もここで 1 回) と `ShopContext` を作って持ち、`Current()` はいつも同じもの (id `default`) を返す。リクエストごとに `new Db` しない (毎回の移行の確認と書く権利の取り合いを避けるため)。移行が失敗すれば、ここで起動が止まる
 - 商品・設定・注文・控え・ダウンロード・納品・Checkout・Webhook と、設定を読む SMTP の送り手は **scoped** (リクエストごと) に登録し、`Db` は DI に登録しない。通知 (`Notifier`) と `StripeApi` は店のデータを持たないので singleton のまま
 - `ValidateScopes` と `ValidateOnBuild` を入れ、singleton が scoped のものを掴んだら起動の時点で止まるようにする
 - 起動のときの商品の種の投入 (`SeedIfEmpty`) は、`SingleShop` の店に対して行う
 - 失敗のとき: DI の組み方の誤りは起動で止まる (`ValidateOnBuild`)。リクエストの外 (バックグラウンド) から店のデータを取る道は第 1 段には無い (後の段で `ShopContext.ForBackground` を足すときに設計する)
-- テスト: 店のデータのクラスが全部 scoped で `Db` が登録されていない (構成)、ルートのコンテナからは取れない、切り替えられる resolver で 2 つの店に同じ slug・同じ形の注文を作っても互いに見えない、`Data/` の外に `new Db(` と `Db.FromEnvironment` が無い (ソースを走査)、今の単体と e2e が全部通る
+- テスト: 店のデータのクラスが全部 scoped で `Db` が登録されていない (構成)、`SingleShop.Current()` は何度呼んでも同じ `ShopContext`、ルートのコンテナからは取れない、切り替えられる resolver で 2 つの店に同じ slug・同じ形の注文を作っても互いに見えない、`Data/` の外に `new Db(` と `Db.FromEnvironment` が無い (ソースを走査)、今の単体と e2e が全部通る
 
 ### PR 4: Webhook の注文の引き方、返金と不審請求
 
-DB の版 2 で `purchase` に足す列: `paymentIntentId` (索引つき)・`checkoutNonce`・`refundedAmount` (既定 0)・`dispute`。注文の状態に `refunded` (返金済み) を足す。
+DB の版 2 で `purchase` に足す列: `paymentIntentId` (索引つき)・`refundedAmount` (既定 0)・`dispute`。注文の状態に `refunded` (返金済み) を足す。
 
 **注文の引き方** (`checkout.session.*`):
 
-1. Session ID (`purchase.sessionId`) で引く。これが基本
-2. 引けないときだけ、`Checkout.Start` が Session を作ってから Session ID を書くまでの間に落ちた注文を拾う: `metadata[order]` の注文が、Session ID がまだ空で、`metadata[nonce]` が注文の `checkoutNonce` と同じ (時間が一定の比較) で、`amount_total` が注文の金額と同じとき、その Session を注文に結ぶ。
-   結ぶのは、その注文の Session ID が空で、ほかの注文にその Session が結ばれていないときだけ (1 つの UPDATE で確かめる)。`checkoutNonce` は注文を作るときに 16 バイトのランダムな値で作り、Checkout の `metadata[nonce]` に載せる
-3. どれでも引けなければ、今と同じく 200 で止め、店に知らせる (再送されても直らないため)
+- Session ID (`purchase.sessionId`) だけで引く。`metadata[order]` の番号では引かない (同じ Stripe のアカウントで作った別の Checkout に番号を書き写せば、注文が進んでしまうため)。引けなければ、今と同じく 200 で止め、店に知らせる (再送されても直らないため)
+- `Checkout.Start` は Session を作り、注文に Session ID を書いてから決済画面の URL を返す (間で落ちる・例外になると、URL は客に渡らず、例外なら注文も消す)。だから Session ID の無い注文の Session で客が払うことは無く、番号で拾う道は要らない。この順番はコードのコメントとテストで固定する
+- 納品の前に `amount_total` が注文の金額と同じことを確かめ、違えば (無いときも) **状態を進めず** (`CompleteCheckout` を呼ばない)、納品もせず、200 で止めて店に知らせる。
+  今は警告だけで「支払い済み」にして納品しているが、こちらは明細どおりに Checkout を作りクーポンも出さないので、合わないのはこちらで作っていない決済。「支払い済み」にすると、メールを送らなくても thanks のページの注文のリンクとダウンロードが開いてしまう
+- 失効 (`expired`) と未入金で終了 (`async_payment_failed`) は、Session ID で引けた注文だけを扱い、金額は見ない (状態を終わらせるだけで、お金も納品も動かないため)
+- 支払いが済んだ Session の `payment_intent` を注文に書く (`paymentIntentId`。既に入っていれば書き換えない)
 
-納品の前に `amount_total` が注文の金額と同じことを確かめ、違えば (無いときも) 納品せず 200 で止めて店に知らせる。今は警告だけで納品しているが、こちらは明細どおりに Checkout を作りクーポンも出さないので、合わないのはこちらで作っていない決済。
-失効 (`expired`) と未入金で終了 (`async_payment_failed`) は上の 1 と 2 で引けた注文だけを扱い、金額は見ない (状態を終わらせるだけで、お金も納品も動かないため)。
-支払いが済んだ Session の `payment_intent` を注文に書く (`paymentIntentId`。既に入っていれば書き換えない)。
+**返金と不審請求** (`charge.refunded`・`charge.refund.updated`・`charge.dispute.created`・`charge.dispute.closed`):
 
-**返金と不審請求** (`charge.refunded`・`charge.dispute.created`・`charge.dispute.closed`):
-
-- これらのイベントは Session ID を持たず `payment_intent` を持つ。`paymentIntentId` で注文を引き、無ければ (版 2 より前に払われた注文) `GET /v1/checkout/sessions?payment_intent=<id>` で Session を引いて Session ID で注文を引き、`paymentIntentId` を書いておく
+- **本文の額や状態は使わず、Stripe から今の値を取り直す**: 返金は `GET /v1/charges/<id>` (`charge.refund.updated` の本文は refund なので、その `charge`) の `amount_refunded`、不審請求は `GET /v1/disputes/<id>` の `status`。
+  これで、同じイベントが二度来ても、順番が入れ替わっても (closed のあとに created の再送が届いても)、返金が失敗・取り消しで額が減っても、今の値になる
+- 取り直したものの `payment_intent` で注文を引く。`paymentIntentId` で引き、無ければ (版 2 より前に払われた注文) `GET /v1/checkout/sessions?payment_intent=<id>` で Session を引いて Session ID で注文を引き、`paymentIntentId` を書いておく
 - Stripe に聞けなかった (落ちている・遅い) ときは 500 を返し、Stripe の再送で引き直す。引けた Session の注文が無い (このアプリで作っていない決済) ときは 200 で捨てる
-- `charge.refunded`: Stripe の返した額の累計 (`amount_refunded`) を `refundedAmount` に書く。`MAX` で書くので、同じイベントが二度来ても、順番が入れ替わっても多いほうが残る。
-  全額 (金額が 0 より大きく、返した額が金額以上) なら注文を「返金済み」にする。決済前・入金待ちの注文でも「返金済み」にする (納品のメールの失敗で再送を待つ間に店が返した、など)。
-  納品の直前に注文を読み直し、「返金済み」ならメールを送らない。一部の返金は「支払い済み」のまま、注文に「一部返金 ¥x」と出す
+- 返金: 取り直した `amount_refunded` で `refundedAmount` を上書きする。全額 (金額が 0 より大きく、返した額が金額以上) なら注文を「返金済み」にする。決済前・入金待ちの注文でも「返金済み」にする (納品のメールの失敗で再送を待つ間に店が返した、など)。
+  納品の直前に注文を読み直し、「返金済み」ならメールを送らない。一部の返金は「支払い済み」のまま、注文に「一部返金 ¥x」と出す。
+  返金が失敗・取り消されて全額でなくなったら、「返金済み」の注文を、払った記録 (`paidAt`) があれば「支払い済み」に、無ければ「決済前」に戻し、店に「メールが届いているかを確かめてください」と知らせる
 - 「返金済み」の注文は、ダウンロードできず、会場で受け渡せない (どちらも「支払い済み」だけを通す今の条件のまま)。一部の返金では止めない (どの品を返したかはアプリに分からないため)
-- `charge.dispute.created` と `charge.dispute.closed`: Stripe の dispute の `status` をそのまま `dispute` に書き、注文に「不審請求 (要対応・審査中・店の勝ち・店の負け など)」と出す。ダウンロードは止めない (店がダッシュボードで争うかを決める)
-- どれも店に知らせる (今の `NOTIFY_WEBHOOK_URL`)。客へのメールは送らない (返金の知らせは Stripe が客に送る)
+- 不審請求: 取り直した `status` を `dispute` に書き、注文に「不審請求 (要対応・審査中・店の勝ち・店の負け など)」と出す。ダウンロードは止めない (店がダッシュボードで争うかを決める)
+- どれも状態が変わったときに店に知らせる (今の `NOTIFY_WEBHOOK_URL`)。客へのメールは送らない (返金の知らせは Stripe が客に送る)
 - 管理画面・注文のページ・スタッフの注文の画面に、返金と不審請求の印を出す
-- セルフホストの持ち主は、Stripe のダッシュボードの Webhook の送り先に `charge.refunded`・`charge.dispute.created`・`charge.dispute.closed` を足す (deploy.md と README に書く)。足さなくても今までどおり動き、返金が注文に出ないだけ
+- セルフホストの持ち主は、Stripe のダッシュボードの Webhook の送り先に `charge.refunded`・`charge.refund.updated`・`charge.dispute.created`・`charge.dispute.closed` を足す (deploy.md と README に書く)。足さなくても今までどおり動き、返金が注文に出ないだけ。
+  **アプリを上げてから足す**: 前のアプリは知らないイベントを 200 で捨て、Stripe はそれを再送しないため。前の版に戻すときは外す。取りこぼしたイベントは、Stripe のダッシュボードの「イベント」から再送できる (取り直す作りなので、何度送っても今の値になる)
 
 テスト:
 
-- 単体: 番号だけ書き写した別の Session では注文が進まない、金額が違う・無い決済では納品しない、Session ID を書く前に落ちた注文を nonce と金額で拾う (nonce 違い・金額違いでは拾わない、一度結んだら別の Session では引けない)、Checkout の `metadata[nonce]` が注文の値と同じ、
-  全額の返金で返金済みになりダウンロードと受け渡しが止まる (二度来ても同じ)、一部の返金は順番が入れ替わっても多いほうが残り受け渡しは止まらない、納品より先に全額の返金が来たらメールを送らない、不審請求の印、
-  `paymentIntentId` の無い注文を Stripe で Session を引いて返金する、このアプリで作っていない決済の返金は 200、Stripe に聞けなければ 500
-- e2e: 偽の Stripe で払い、`charge.refunded` を送ると注文のページに「返金済み」と出てダウンロードのリンクが 404 になる。偽の Stripe は `metadata[nonce]` を写し、`GET /v1/checkout/sessions?payment_intent=` に答える
+- 単体: 番号だけ書き写した別の Session では注文が進まない、金額が違う・無い決済では状態が進まず (支払い済みにならない・ダウンロードは 404) 納品しない、`Checkout.Start` が URL を返す前に Session ID を注文に書いている、
+  全額の返金で返金済みになりダウンロードと受け渡しが止まる (二度来ても同じ)、本文に嘘の額があっても Stripe の今の額を書く、一部の返金は受け渡しを止めない、返金が失敗したら支払い済みに戻る、納品より先に全額の返金が来たらメールを送らない、
+  不審請求は closed のあとに created の再送が来ても終わった状態のまま、`paymentIntentId` の無い注文を Stripe で Session を引いて返金する、このアプリで作っていない決済の返金は 200、Stripe に聞けなければ 500
+- e2e: 偽の Stripe で払い、`charge.refunded` を送ると注文のページに「返金済み」と出てダウンロードのリンクが 404 になる。偽の Stripe は `GET /v1/charges/<id>`・`/v1/disputes/<id>`・`/v1/checkout/sessions?payment_intent=` に答える
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -558,14 +559,11 @@ Stripe は 2026-12 の docs で、新しいプラットフォームには Standa
   `saas` では、(1) `session.id` が注文の `sessionId` と同じ、(2) `amount_total` が注文の金額と同じ、(3) 手数料を取る注文なら PaymentIntent の `application_fee_amount` が決めた額と同じ、
   (4) PaymentIntent の `application` がプラットフォームの Connect のアプリの id と同じ (プラットフォームが作った決済で、店が自分で作ったものではない)、の 4 つがそろわなければ納品しない。
   (4) を満たさないイベント (店が同じ Stripe を別の用途にも使っている) は、知らせずに 200 を返して捨てる。
-  (3) と (4) が要るのは「納品する」ときと「`sessionId` が空の注文を nonce で拾う」ときだけ。失効 (`expired`) と未入金で終了 (`async_payment_failed`) は (1) だけで扱う
+  (3) と (4) が要るのは「納品する」ときだけ。失効 (`expired`) と未入金で終了 (`async_payment_failed`) は (1) だけで扱う
   (開いただけで失効した Session には PaymentIntent が無く、(4) を当てると全部捨てられて `open` の注文が残るため。Session ID はプラットフォームが作ったものとしか合わないので (1) で足りる)。
   ただし返金と不審請求 (`charge.*`) は注文を止める向きにしか働かないので、(4) では捨てず、PaymentIntent で注文を引けたら扱う (取り込んだ店の、`application` の無い注文の返金でもダウンロードを止めるため)。(4) を満たして (1)〜(3) が合わないときだけ、店の owner とプラットフォームに知らせる。
   `single` も (1) と (2) にそろえる (自分の店の Stripe なので害は小さいが、同じ道にする)。
   取る手数料の額は、注文を作るときに注文に書いておく (`feeAmount`。プランの率が後で変わっても、取り込んだ店の手数料の無い注文でも、その注文の値で比べる)
-- 今の `Checkout.Start` は Session を作ってから `AttachSession` で注文に Session ID を書くので、その間でプロセスが落ちると、払われた注文の `sessionId` が空のまま残る。
-  これを拾うため、注文を作るときにランダムな値 (`checkoutNonce`) も注文に書き、`metadata` に載せる。`sessionId` が空の注文に限り、`metadata[order]` と `metadata[nonce]`・金額・手数料・`application` (上の (4)) が全部合えば、その Session を注文につなぐ。
-  店はダッシュボードで metadata を読めるので、nonce は守りではなく取り違えを防ぐためのもの。店が自分で作った Checkout をつながせない守りは (4) (`saas`)。`single` は自分の店の Stripe なので (4) は無い
 - `livemode` がプラットフォームのキーの種類 (本番かテストか) と違うイベントは、200 を返して捨てる (Connect の本番の送り先には、連結アカウントのテストのイベントも届き、テストのカードで払わずに Checkout を終えられるため)
 - アカウントのイベント (上の「連結アカウントの形」) で `card_payments` の状態を `stripe_account` に写す。`active` でない店では Checkout を作らず、商品のページに「今は買えません」と出し、owner に知らせる。お金を取る商品の公開の条件 (7) もこの値で決める
 - メールのリンクの origin は、いつも control の店の正式な origin で組む。`saas` では `metadata[origin]` を読まない (店が作った Checkout の metadata で、プラットフォームの送信ドメインから他所へのリンクを送らせないため)
@@ -789,7 +787,7 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
 | 1  | この文書                                                                                                         | -                                                                                                                                              |
 | 2  | DB の版の仕組み (`PRAGMA user_version` と `minReader`)。今の DDL を版 1 にする                                    | 空のファイル・今の形のファイル (版を持たない DB) の両方から最新になる。2 回流しても同じ。途中の版で落ちたら戻る。足すだけの新しい版の DB は古いアプリでも開け、`minReader` が上の DB は開かない。2 つのプロセスが同時に開いても版は 1 回だけ流れる |
 | 3  | `ShopContext` を入れ、`Db`・商品のフォルダを singleton から外す (`single` だけ。動きは変わらない)                  | 今の単体と e2e が全部通る。DI の構成のテスト (店のデータが singleton に無い)                                                                    |
-| 4  | Webhook の注文の引き方 (Session ID・金額・`checkoutNonce`)、`paymentIntentId`、`charge.refunded` (全額は「返金済み」・一部は返した額) と不審請求 (`charge.dispute.*`)、返金済みのダウンロードと受け渡しを止める、deploy.md のイベント (`single` でも役に立つ) | 正しい署名の Webhook で状態が変わる。二度来ても同じ。一部返金と全額返金。番号は合うが Session ID か金額が違う Checkout では納品しない。`sessionId` が空の注文を nonce で拾う。返金済みの注文のダウンロードは開かない |
+| 4  | Webhook の注文の引き方、返金と不審請求 (上の「第 1 段」の PR 4) | 上の「第 1 段」の PR 4 |
 | 5  | control の DB の土台 (`Control` の名前空間・版の仕組み・`single` では `BUYER_LOGIN` のときだけ `DB_PATH` の横に作る)、控えをトークンのハッシュで持つ | control の版。`BUYER_LOGIN` が無いと control.db を作らない。控えの id が DB に平文で無い                                                       |
 | 6  | 買う人のメールのログイン (`single` で `BUYER_LOGIN=email` のときだけ)、`CLIENT_IP_HEADER`                       | コードの期限・回数・アドレスごとの総当たりの上限・使い回し・別のブラウザでのリンク・GET で使われない・回数の上限・アドレスの有無を漏らさない・届かなかったアドレス。`BUYER_LOGIN` が無いと口が無い。e2e は偽の SMTP からコードを読んでログインし、自分の注文の一覧を見る |
 | 7  | 買う人の OIDC (`single` の `BUYER_OIDC_*`。一般の OIDC と同じくアドレスではつながない)                    | 偽の IdP でログインし、自分の注文の一覧を見る。`email_verified` が真でも、同じアドレスのメールのログインの買う人とはつながない。`BUYER_OIDC_*` が無いと口が無い |
