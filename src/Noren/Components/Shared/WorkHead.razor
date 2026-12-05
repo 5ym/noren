@@ -14,7 +14,7 @@
     @* スタッフのトップは大きなタイルで選ぶので、タブは出さない *@
     @if (Current != "/staff")
     {
-        @foreach (var (href, label, icon) in Area == "admin" ? AdminTabs : StaffTabs)
+        @foreach (var (href, label, icon) in Area == "admin" ? (Http?.User()?.Owner == true ? [.. AdminTabs, MembersTab] : AdminTabs) : StaffTabs)
         {
             <a href="@href" aria-current="@(Current == href ? "page" : null)"><Icon Name="@icon" Size="1.125rem" />@label</a>
         }
@@ -47,6 +47,9 @@
         ("/admin/orders", "注文", "list"),
         ("/admin/settings", "お店の設定", "settings"),
     ];
+
+    // saas の店のオーナーだけ (docs/saas.md の「PR 12a」)
+    static readonly (string, string, string) MembersTab = ("/admin/members", "メンバー", "users");
 
     /// <summary>staff か admin</summary>
     [Parameter, EditorRequired] public string Area { get; set; } = "staff";

@@ -168,6 +168,31 @@ public static class Migrations
             );
             CREATE INDEX provision_log_created ON provision_log(createdAt);
             """),
+        // 版 6: 店のメンバーの招待と操作の記録 (docs/saas.md の「PR 12a」)。招待の行の鍵はトークンのハッシュだけ (消した招待の鍵を使い回さない)
+        new("""
+            CREATE TABLE invite (
+              tokenHash TEXT PRIMARY KEY,
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              email TEXT NOT NULL,
+              role TEXT NOT NULL,
+              createdBy INTEGER NOT NULL,
+              acceptedBy INTEGER REFERENCES admin_user(id),
+              acceptedAt INTEGER,
+              createdAt INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            CREATE INDEX invite_shop ON invite(shopId);
+            CREATE TABLE audit (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              shopId TEXT,
+              userId INTEGER,
+              action TEXT NOT NULL,
+              detail TEXT NOT NULL,
+              createdAt INTEGER NOT NULL
+            );
+            ALTER TABLE login_ticket ADD COLUMN inviteHash TEXT;
+            ALTER TABLE login_ticket ADD COLUMN email TEXT;
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>
