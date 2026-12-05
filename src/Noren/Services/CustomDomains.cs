@@ -275,9 +275,10 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
     {
         var name = hostname?.Trim().ToLowerInvariant() ?? "";
         if (shops.Platform.Find(token) is null) return new(Platform.Outcome.Forbidden);
-        if (!Data.Exists(name)) return new(Platform.Outcome.Invalid, Message: "そのドメインはどの店にもありません");
+        if (Data.ShopOf(name) is not { } shopId) return new(Platform.Outcome.Invalid, Message: "そのドメインはどの店にもありません");
         if (await cf.Find(name, ct) is { } live) await cf.Delete(live.Id, ct);
-        return shops.Platform.ReleaseDomain(token, name);
+        // 消すのは始めに読んだ店の行だけ (その間に外されて別の店が足した行は消さない。Cloudflare は 1 時間ごとの仕事が作り直す)
+        return shops.Platform.ReleaseDomain(token, name, shopId);
     }
 
     /// <summary>行のあるドメインをみな整える (1 時間ごとの仕事)。確かめないまま期限が過ぎた行は整えずに消す。1 つが落ちても続ける</summary>

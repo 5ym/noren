@@ -171,13 +171,12 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
 
     /// <summary>
     /// 店のドメインを放す (docs/saas.md の「PR 18」の「戻れないとき」。Cloudflare は呼ぶ側が先に消した)。
-    /// 行を消し、正式なドメインならサブドメインに戻す
+    /// 呼ぶ側が始めに読んだ店 (shopId) の行だけを消し、正式なドメインならサブドメインに戻す
     /// </summary>
-    public Result ReleaseDomain(string? token, string hostname) => AsAdmin(token, (c, tx, me) =>
+    public Result ReleaseDomain(string? token, string hostname, string shopId) => AsAdmin(token, (c, tx, me) =>
     {
-        if (c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @hostname", new { hostname }, tx) is not { } shopId
-            || !Domains.RemoveIn(c, tx, hostname, shopId))
-            return new Result(Outcome.Invalid, Message: "そのドメインはどの店にもありません");
+        if (!Domains.RemoveIn(c, tx, hostname, shopId))
+            return new Result(Outcome.Invalid, Message: "そのドメインはその間に外されました (もう一度確かめてください)");
         Admins.Audit(c, tx, shopId, me, "platform.domain.release", new { hostname });
         return new Result(Outcome.Done, Message: $"{hostname} を放しました");
     });
