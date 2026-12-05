@@ -209,7 +209,9 @@ public class OnboardingTests
         var root = new StripeApi(stripe, connected: saas);
         var pay = new ShopStripe(saas ? root.For("acct_a") : root, saas, feeBp: 1000);
         var orders = new Orders(shop.Db);
-        var checkout = new Noren.Services.Checkout(orders, pay, new Deliverer(new Settings(shop.Db), products, new Outbox()),
+        var settings = new Settings(shop.Db);
+        TokushohoTests.Fill(settings);
+        var checkout = new Noren.Services.Checkout(orders, pay, settings, new Deliverer(settings, products, new Outbox()),
             new Notifier(new NoHttp(), NullLogger<Notifier>.Instance), NullLogger<Noren.Services.Checkout>.Instance);
         var product = products.Get("shirt")!;
         await Task.CompletedTask;

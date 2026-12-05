@@ -22,10 +22,36 @@ public sealed record Shop
     public required string AboutHtml { get; init; }
     /// <summary>特定商取引法に基づく表記。行の見出しは <see cref="ShopDefaults.TokushohoRows"/></summary>
     public required IReadOnlyDictionary<string, string> Tokushoho { get; init; }
+    /// <summary>所在地と電話番号を公開せず、請求があれば開示する (docs/saas.md の「PR 17b」)。本当の値は Tokushoho に持ち、表記には開示の文を出す</summary>
+    public bool ContactPrivate { get; init; }
+
+    /// <summary>
+    /// saas で売るのに欠けている表記の欄の名前 (docs/saas.md の「PR 17b」)。問い合わせ先と、動作環境のほかの全部の欄が要る。
+    /// 空か見本のまま (「(管理画面で設定してください)」、所在地・電話番号の開示の文) なら欠けている
+    /// </summary>
+    public IReadOnlyList<string> MissingForSale()
+    {
+        var missing = new List<string>();
+        if (string.IsNullOrWhiteSpace(Email)) missing.Add("問い合わせ先");
+        foreach (var (key, label) in ShopDefaults.TokushohoRows)
+        {
+            if (key == "environment") continue;
+            var value = Tokushoho.GetValueOrDefault(key)?.Trim() ?? "";
+            if (value == "" || value == ShopDefaults.Placeholder || (key is "address" or "phone" && value == ShopDefaults.DisclosureSample))
+                missing.Add(label);
+        }
+        return missing;
+    }
 }
 
 public static class ShopDefaults
 {
+    /// <summary>販売業者・運営責任者の見本 (欠けている扱い)</summary>
+    public const string Placeholder = "(管理画面で設定してください)";
+
+    /// <summary>所在地・電話番号の見本の開示の文 (saas では欠けている扱い。本当の値を書き、公開しないなら ContactPrivate を入れる)</summary>
+    public const string DisclosureSample = "請求があった場合、遅滞なく開示します。下記の連絡先までご請求ください。";
+
     public static readonly (string Key, string Label)[] TokushohoRows =
     [
         ("seller", "販売業者"),
@@ -63,10 +89,10 @@ public static class ShopDefaults
             "<p>コンビニ払い・銀行振込を選んだ場合は、入金の確認が取れた時点でお送りします。</p>",
         Tokushoho = new Dictionary<string, string>
         {
-            ["seller"] = "(管理画面で設定してください)",
-            ["manager"] = "(管理画面で設定してください)",
-            ["address"] = "請求があった場合、遅滞なく開示します。下記の連絡先までご請求ください。",
-            ["phone"] = "請求があった場合、遅滞なく開示します。下記の連絡先までご請求ください。",
+            ["seller"] = Placeholder,
+            ["manager"] = Placeholder,
+            ["address"] = DisclosureSample,
+            ["phone"] = DisclosureSample,
             ["price"] = "各商品ページに表示した金額(消費税込)",
             ["fees"] = "なし(銀行振込の振込手数料はお客様のご負担です)",
             ["payment"] = "クレジットカードほか、決済ページ(Stripe)に表示される方法。当日払いの予約は会場で現金",

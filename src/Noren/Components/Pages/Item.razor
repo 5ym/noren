@@ -17,6 +17,8 @@
     var free = p.Price == 0;
     var onSite = p.Kind != Kind.Download;
     var images = product.Images.Select(n => Catalog.ImageUrlOf(p, n)).ToList();
+    // saas の店は特商法の表記が埋まるまで売らない (docs/saas.md の「PR 17b」)
+    var ready = !Saas || shop.MissingForSale().Count == 0;
 }
 
 <PageTitle>@p.Name | @shop.Name</PageTitle>
@@ -72,7 +74,7 @@
             {
                 <div role="alert" class="notice err"><span class="notice-icon" aria-hidden="true">✕</span><span>@error</span></div>
             }
-            @if (product.Available)
+            @if (product.Available && ready)
             {
                 @* 素の form。JS が無くても動き、送ったあとは Stripe か注文ページへ移る *@
                 <form method="post" @formname="buy" @onsubmit="Submit" class="stack">
@@ -100,6 +102,18 @@
                             }
                         </fieldset>
                     }
+                    @* 最終確認 (特商法 12 条の 6。docs/saas.md の「PR 17b」)。数量と値段はこの画面にあり、支払・引渡し・返品をボタンの直前に出す *@
+                    <dl class="confirm small">
+                        @foreach (var (key, label) in ConfirmRows)
+                        {
+                            @if (shop.Tokushoho.GetValueOrDefault(key) is { Length: > 0 } value)
+                            {
+                                <dt>@label</dt>
+                                <dd>@value</dd>
+                            }
+                        }
+                    </dl>
+                    <p class="small muted">お申し込みの前に<a href="/tokushoho">特定商取引法に基づく表記</a>をご確認ください。</p>
                     @if (free)
                     {
                         @if (CanReserve)
@@ -163,7 +177,7 @@
             else
             {
                 <button type="button" class="btn big full" disabled>準備中</button>
-                <p class="small muted">この商品はまだ販売を始めていません。</p>
+                <p class="small muted">@(ready ? "この商品はまだ販売を始めていません。" : "この店は準備中です。")</p>
             }
         </div>
 
@@ -236,6 +250,9 @@
         // saas は買う人のアドレスを画面に載せるので、残さない (docs/saas.md の「PR 16」)
         if (Saas) Http.Response.Headers.CacheControl = "no-store";
     }
+
+    /// <summary>最終確認に出す表記の行</summary>
+    static readonly (string, string)[] ConfirmRows = [("payment", "支払方法"), ("timing", "支払時期"), ("delivery", "引渡時期"), ("returns", "返品・キャンセル")];
 
     Buyers? buyers;
     Buyer? buyer;
