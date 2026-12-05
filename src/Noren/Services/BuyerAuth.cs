@@ -197,6 +197,10 @@ public static class BuyerAuth
             case Root + "/consent" when post:
                 await Consent(x);
                 return;
+            case Root + "/report" when get || post:
+                // 報告・問い合わせ (docs/saas.md の「PR 17a」)。店の外に置き、ログインも店への同意も要らない
+                await ReportIntake.Handle(http, x.Shops, x.Turnstile, x.Config.ClientIp(req), post);
+                return;
             case Root + "/logout" when post:
                 await Logout(x);
                 return;
@@ -481,7 +485,7 @@ public static class BuyerAuth
         await EmailPage(x, 200, shop, bind, origin, null, ShowCode(x, shop, bind));
     }
 
-    static Task Page(HttpContext http, int status, string body, bool turnstile = false)
+    internal static Task Page(HttpContext http, int status, string body, bool turnstile = false, string title = "ログイン")
     {
         http.Response.StatusCode = status;
         http.Response.ContentType = Html;
@@ -493,12 +497,12 @@ public static class BuyerAuth
             <meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta name="robots" content="noindex">
-            <title>ログイン</title>
+            <title>{{title}}</title>
             <style>
             body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem 1rem; color: #1f2328; background: #fff; }
             main { max-width: 28rem; margin: 0 auto; display: grid; gap: 1rem; }
             form { display: grid; gap: .5rem; }
-            input, button { font: inherit; padding: .6rem .75rem; border-radius: .5rem; border: 1px solid #8c959f; }
+            input, button, select, textarea { font: inherit; padding: .6rem .75rem; border-radius: .5rem; border: 1px solid #8c959f; }
             button { background: #f6f8fa; cursor: pointer; }
             button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
             .err { color: #b3261e; }
@@ -506,7 +510,7 @@ public static class BuyerAuth
             {{script}}
             </head>
             <body><main>
-            <h1>ログイン</h1>
+            <h1>{{title}}</h1>
             {{body}}
             </main></body>
             </html>

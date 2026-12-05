@@ -123,7 +123,8 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `DATAPROTECTION_CERT_PATH` / `DATAPROTECTION_KEY_PATH` / `DATAPROTECTION_OLD_CERTS` | フォームの改ざん防止などの鍵の束を包む PEM の証明書と RSA の秘密鍵、替える前の証明書 (`saas` では必ず)。[docs/deploy.md](docs/deploy.md) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | `saas` の店の管理者とスタッフの Google のログイン (`auth.<SAAS_BASE_DOMAIN>` の窓口)。[docs/deploy.md](docs/deploy.md) |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | 同じく Microsoft (Entra ID の `common`) のログイン。Google とどちらも無ければ管理画面とスタッフ画面は閉じる。[docs/deploy.md](docs/deploy.md) |
-| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | `saas` の買う人のログイン (`auth.<SAAS_BASE_DOMAIN>` でメールのコードかリンク) の前の Cloudflare Turnstile。無ければ `/me` は閉じる。[docs/deploy.md](docs/deploy.md) |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | `saas` の買う人のログイン (`auth.<SAAS_BASE_DOMAIN>` でメールのコードかリンク) と店の報告・問い合わせの口の前の Cloudflare Turnstile。無ければ `/me` と報告の口は閉じる。[docs/deploy.md](docs/deploy.md) |
+| `PLATFORM_NOTIFY_WEBHOOK_URL` | `saas` で店の報告・問い合わせを受けたことを流す、運営者の chat の incoming webhook (任意。種類と slug だけ)。[docs/deploy.md](docs/deploy.md) |
 | `PLATFORM_FEE_PERCENT` | `saas` でプラットフォームが取る手数料の百分率 (0 以上 100 未満、小数 2 桁まで)。`saas` で `STRIPE_SECRET_KEY` を入れるときは必須。`saas` の `STRIPE_SECRET_KEY` はプラットフォームのキーで、Webhook は `api.<SAAS_BASE_DOMAIN>/stripe/webhook` (thin)。[docs/deploy.md](docs/deploy.md) |
 | `STRIPE_INVOICE_TAX_ID` / `STRIPE_INVOICE_TAX_RATE` | `saas` の手数料の適格請求書の登録番号の税 ID (`txi_…`) と、消費税 10% の税込みの税率 (`txr_…`)。2 つとも入れると、連結アカウントごとに月 1 枚の請求書を出す。[docs/deploy.md](docs/deploy.md) |
 | `MAIL_FROM_DOMAIN` / `SERVICE_NAME` | `saas` のメールの送信ドメインと、表示名に出すサービスの名前 (必須)。店のメールは「店の名前 (via `SERVICE_NAME`) <noreply@`MAIL_FROM_DOMAIN`>」、ログインのメールは `noreply@login.<MAIL_FROM_DOMAIN>`。`saas` の `SMTP_HOST`・`SMTP_USER`・`SMTP_PASSWORD` は Amazon SES の SMTP で必須 (port は 587 か 465)。[docs/deploy.md](docs/deploy.md) |

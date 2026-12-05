@@ -141,6 +141,8 @@ if (saas is not null) app.UsePlatformHost(saas);
 if (saas is not null) app.UseApiHost(saas);
 // Host から店を決める。認証と門番は店のデータを使うので、それより前
 app.UseShop();
+// 止めた店 (saas) の公開の画面と新しい注文を断る (docs/saas.md の「PR 17a」)。静的なファイルを見分けるので、MapStaticAssets の口が決まった後で読む
+app.UsePauseGate();
 // saas の、他所からの状態の変更を断る (店の origin が要るので入口の後)
 app.UseCrossOriginGuard();
 // OIDC の戻り (/login/callback) をハンドラが受ける

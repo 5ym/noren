@@ -254,12 +254,13 @@ public static partial class Side
                     http.Response.Redirect($"{back}?code={code}&state={state.Value}");
                     return;
                 }
-            // ---- 偽の Turnstile の siteverify (saas の買う人のログイン)。答えが ok で秘密が合えば通す ----
+            // ---- 偽の Turnstile の siteverify (saas の買う人のログインと報告の口)。答えが ok (ログイン) か ok-report (報告) で秘密が合えば通す ----
             case "/turnstile/siteverify" when HttpMethods.IsPost(req.Method):
                 {
                     var form = await req.ReadFormAsync();
-                    var ok = form["secret"] == TurnstileSecret && form["response"] == "ok";
-                    await Json(http, new { success = ok, action = "buyer-login", hostname = "auth.localhost" });
+                    var response = form["response"].ToString();
+                    var ok = form["secret"] == TurnstileSecret && response is "ok" or "ok-report";
+                    await Json(http, new { success = ok, action = response == "ok-report" ? "report" : "buyer-login", hostname = "auth.localhost" });
                     return;
                 }
             case "/idp/token" when HttpMethods.IsPost(req.Method):

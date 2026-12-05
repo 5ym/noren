@@ -72,9 +72,14 @@ public static class Site
 /// </summary>
 public sealed class Notifier(IHttpClientFactory http, ILogger<Notifier> log)
 {
-    public void Send(string text)
+    public void Send(string text) => SendTo(Env.Get("NOTIFY_WEBHOOK_URL"), text);
+
+    /// <summary>saas の運用者の chat へ (PLATFORM_NOTIFY_WEBHOOK_URL。報告を受けたとき。docs/saas.md の「PR 17a」)。店の注文の知らせは流さない</summary>
+    public void SendPlatform(string text) => SendTo(Env.Get("PLATFORM_NOTIFY_WEBHOOK_URL"), text);
+
+    void SendTo(string? webhook, string text)
     {
-        var url = Env.Get("NOTIFY_WEBHOOK_URL")?.Trim();
+        var url = webhook?.Trim();
         if (string.IsNullOrEmpty(url)) return;
         _ = Task.Run(async () =>
         {

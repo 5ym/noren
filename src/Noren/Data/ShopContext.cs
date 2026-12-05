@@ -1,3 +1,5 @@
+using System.Net;
+using Microsoft.AspNetCore.StaticAssets;
 using Noren.Services;
 
 namespace Noren.Data;
@@ -7,7 +9,7 @@ namespace Noren.Data;
 /// DI ではリクエストごと (scoped) にだけ入れ、<see cref="Db"/> そのものは DI に入れない。
 /// こうしておくと、店のデータのクラスは DI の上で「今の店」の DB しか受け取れない。
 /// </summary>
-public sealed class ShopContext(string id, Db db, string productsDir, string? origin = null)
+public sealed class ShopContext(string id, Db db, string productsDir, string? origin = null, string? slug = null, bool paused = false)
 {
     /// <summary>セルフホスト (single) の店の id。</summary>
     public const string DefaultId = "default";
@@ -21,6 +23,10 @@ public sealed class ShopContext(string id, Db db, string productsDir, string? or
     public string ProductsDir { get; } = productsDir;
     /// <summary>店の正式な origin (saas)。single は null で、今の PUBLIC_URL の道を使う (<see cref="Site.Origin(HttpRequest)"/>)</summary>
     public string? Origin { get; } = origin;
+    /// <summary>店の今の正式な slug (saas)。single は null</summary>
+    public string? Slug { get; } = slug;
+    /// <summary>プラットフォームの管理者が止めた店 (saas。docs/saas.md の「PR 17a」)。入口の次の門番 (<see cref="ShopServices.UsePauseGate"/>) が見る</summary>
+    public bool Paused { get; } = paused;
 
     /// <summary>入口が決めた、このリクエストの店。決まっていなければ null</summary>
     public static ShopContext? Of(HttpContext? http) => http?.Items[ItemKey] as ShopContext;
@@ -135,5 +141,41 @@ public static class ShopServices
         }
         shop.Attach(http);
         await next(http);
+    });
+
+    /// <summary>止めた店でも通す下 (docs/saas.md の「PR 17a」)。管理・スタッフ・ログイン・もうある注文・特商法の表記・QR の読み取り</summary>
+    static readonly string[] OpenWhilePaused =
+        ["/admin", "/staff", "/login", "/logout", "/invite", "/orders", "/dl", "/thanks", "/tokushoho", Zxing.RequestPath];
+
+    /// <summary>
+    /// 止めた店 (saas) は、新しい注文を受けず、公開の画面を出さない。もうある注文と管理は今のとおり。
+    /// 入口 (<see cref="UseShop"/>) の次の 1 か所で、通す下と静的なファイル (MapStaticAssets の口) のほかを 503 にする
+    /// </summary>
+    public static void UsePauseGate(this IApplicationBuilder app) => app.Use(async (http, next) =>
+    {
+        if (ShopContext.Of(http) is not { Paused: true } shop
+            || OpenWhilePaused.Any(p => http.Request.Path.StartsWithSegments(p, StringComparison.OrdinalIgnoreCase))
+            || http.GetEndpoint()?.Metadata.GetMetadata<StaticAssetDescriptor>() is not null)
+        {
+            await next(http);
+            return;
+        }
+        http.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        http.Response.Headers.CacheControl = "no-store";
+        http.Response.ContentType = "text/html; charset=utf-8";
+        var report = ReportIntake.Url(http.RequestServices, shop.Slug) is { } url
+            ? $"<p><a href=\"{WebUtility.HtmlEncode(url)}\">この店について運営に知らせる・問い合わせる</a></p>"
+            : "";
+        await http.Response.WriteAsync($$"""
+            <!DOCTYPE html>
+            <html lang="ja">
+            <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex"><title>この店は今、止まっています</title></head>
+            <body style="font-family: system-ui, sans-serif; max-width: 40rem; margin: 2rem auto; padding: 0 1rem">
+            <h1>この店は今、止まっています</h1>
+            <p>ご注文済みの方は、メールの注文ページのリンクから注文を開けます。</p>
+            {{report}}
+            </body>
+            </html>
+            """);
     });
 }

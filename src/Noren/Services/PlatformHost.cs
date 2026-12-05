@@ -75,7 +75,7 @@ public static class PlatformHost
         switch (path)
         {
             case "" when get:
-                await Home(http, platform, membership, token, null, null);
+                await Home(http, shops, membership, token, null, null);
                 return;
             case "/login/start" when post:
                 {
@@ -127,8 +127,21 @@ public static class PlatformHost
                     await (result.Outcome switch
                     {
                         Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
-                        Platform.Outcome.Invalid => Home(http, platform, membership, token, null, result.Message, 400),
-                        _ => Home(http, platform, membership, token, result.Link, null, notice: result.Message),
+                        Platform.Outcome.Invalid => Home(http, shops, membership, token, null, result.Message, 400),
+                        _ => Home(http, shops, membership, token, result.Link, null, notice: result.Message),
+                    });
+                    return;
+                }
+            case "/shop/pause" or "/shop/resume" when post:
+                {
+                    // 店を止める・戻す (docs/saas.md の「PR 17a」)
+                    var form = await req.ReadFormAsync();
+                    var result = platform.SetPaused(token, form["slug"].FirstOrDefault(), path == "/shop/pause");
+                    await (result.Outcome switch
+                    {
+                        Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
+                        Platform.Outcome.Invalid => Home(http, shops, membership, token, null, result.Message, 400),
+                        _ => Home(http, shops, membership, token, null, null, notice: result.Message),
                     });
                     return;
                 }
@@ -138,8 +151,9 @@ public static class PlatformHost
         }
     }
 
-    static Task Home(HttpContext http, Platform platform, IMembership membership, string? token, string? link, string? error, int status = 200, string? notice = null)
+    static Task Home(HttpContext http, Shops shops, IMembership membership, string? token, string? link, string? error, int status = 200, string? notice = null)
     {
+        var platform = shops.Platform;
         var b = new StringBuilder();
         if (platform.Find(token) is not { } name)
         {
@@ -171,8 +185,49 @@ public static class PlatformHost
             <section><h2>新しい店</h2>
             <form method="post" action="/shop"><label>slug <input name="slug" required pattern="[a-z0-9-]{1,32}" autocomplete="off"></label>
             <button type="submit">店を作って最初の owner を招く</button></form></section>
+            <section><h2>店を止める・戻す</h2>
+            <p class="muted">止めた店は、お店の画面と新しい注文が止まります (管理・スタッフ・ご注文済みの注文のページとダウンロードは動きます)。Stripe には何もしません。</p>
+            <form method="post"><label>止める・戻す店の slug <input name="slug" required pattern="[a-z0-9-]{1,32}" autocomplete="off"></label>
+            <button type="submit" formaction="/shop/pause">止める</button>
+            <button type="submit" formaction="/shop/resume">戻す</button></form></section>
             """);
+        ReportList(http, shops, b);
         return Page(http, status, b.ToString());
+    }
+
+    /// <summary>報告・問い合わせの一覧 (新しい順に 50 件と「前へ」。docs/saas.md の「PR 17a」)。外の人が書いた値はみな Enc を通す</summary>
+    static void ReportList(HttpContext http, Shops shops, StringBuilder b)
+    {
+        var before = long.TryParse(http.Request.Query["before"], NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : (long?)null;
+        var rows = shops.Reports.List(before);
+        b.Append("<section><h2>報告・問い合わせ</h2>");
+        if (rows.Count == 0) b.Append("<p class=\"muted\">ありません。</p>");
+        foreach (var r in rows)
+        {
+            b.Append(CultureInfo.InvariantCulture, $"""
+                <article class="report"><p><strong>{Enc(Reports.Label(r.Kind))}</strong> · {Enc(r.Slug)}{(r.Paused ? " (止めています)" : "")} · {Site.JstMedium(r.CreatedAt)} · <a href="mailto:{Enc(r.Email)}">{Enc(r.Email)}</a></p>
+                <p class="body">{Enc(r.Body)}</p>
+                """);
+            if (r.Kind == "disclosure") b.Append(Disclosure(shops, r.ShopId));
+            b.Append("</article>");
+        }
+        if (rows.Count > 0) b.Append(CultureInfo.InvariantCulture, $"<p><a href=\"/?before={rows[^1].Id}\">前へ</a></p>");
+        b.Append("</section>");
+    }
+
+    /// <summary>開示の請求に答えるための、店の表記の販売業者・所在地・電話番号・問い合わせ先 (公開しない値も)。店の DB を開けなければ「読めません」</summary>
+    static string Disclosure(Shops shops, string shopId)
+    {
+        try
+        {
+            var shop = new Settings(shops.ForBackground(shopId, "開示の請求に答える (app.)").Db).Shop();
+            var t = shop.Tokushoho;
+            return $"<p class=\"muted\">店の表記: 販売業者 {Enc(t.GetValueOrDefault("seller"))} / 所在地 {Enc(t.GetValueOrDefault("address"))} / 電話番号 {Enc(t.GetValueOrDefault("phone"))} / 問い合わせ先 {Enc(shop.Email)}</p>";
+        }
+        catch (Exception e) when (e is ShopException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            return "<p class=\"err\">店の表記を読めません</p>";
+        }
     }
 
     static Task Page(HttpContext http, int status, string body)
@@ -197,6 +252,8 @@ public static class PlatformHost
             button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
             .err { color: #b3261e; }
             .muted { color: #59636e; }
+            .report { border-top: 1px solid #d0d7de; padding-top: .5rem; }
+            .report .body { white-space: pre-wrap; overflow-wrap: anywhere; }
             </style>
             </head>
             <body><main>

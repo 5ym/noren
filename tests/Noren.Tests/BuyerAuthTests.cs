@@ -34,6 +34,7 @@ public class BuyerAuthTests
             var (success, action, host) = response switch
             {
                 "ok" => (true, TurnstileConfig.Action, $"auth.{Base}"),
+                "ok-report" => (true, TurnstileConfig.ReportAction, $"auth.{Base}"),
                 "bad-action" => (true, "other", $"auth.{Base}"),
                 "bad-host" => (true, TurnstileConfig.Action, "evil.test"),
                 _ => (false, TurnstileConfig.Action, $"auth.{Base}"),
