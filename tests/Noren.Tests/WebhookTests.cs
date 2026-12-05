@@ -516,6 +516,19 @@ public class WebhookTests
     }
 
     [Test]
+    public async Task 納品より先に全額の返金が来たらメールを送らない()
+    {
+        using var s = await Ready();
+        var (order, session) = s.Open(s.Items("o-dl"), "cs_test_early");
+        // completed がまだ処理されていない (メールの失敗で再送を待っている) 間に、店が全額を返した
+        s.F.Orders.AttachPaymentIntent(order.Id, "pi_early");
+        await Assert.That(await s.Event(Charge("pi_early", order.Amount), "charge.refunded")).IsEqualTo((200, Status.Refunded));
+        await Assert.That(await s.Event(session(new() { ["payment_intent"] = "pi_early" }))).IsEqualTo((200, Status.Refunded));
+        await Assert.That(s.F.Orders.ById(order.Id)!.Status).IsEqualTo(Status.Refunded);
+        await Assert.That(s.Outbox.Sent).IsEmpty();
+    }
+
+    [Test]
     public async Task 不審請求を注文に書く()
     {
         using var s = await Ready();

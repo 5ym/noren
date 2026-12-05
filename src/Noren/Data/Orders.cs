@@ -78,14 +78,14 @@ public sealed class Orders(Db db)
 
     /// <summary>
     /// 返した額の合計 (Stripe の amount_refunded) を書く。同じイベントが二度来ても、順番が入れ替わっても、多いほうが残る。
-    /// 全額なら、支払い済みの注文を「返金済み」にする。返金済みに変わったかを返す
+    /// 全額なら注文を「返金済み」にする (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。返金済みに変わったかを返す
     /// </summary>
     public bool Refund(long id, long refundedTotal)
     {
         using var c = db.Open();
         c.Execute("UPDATE purchase SET refundedAmount = MAX(refundedAmount, @refundedTotal) WHERE id = @id", new { id, refundedTotal });
         return c.Execute(
-            "UPDATE purchase SET status = 'refunded' WHERE id = @id AND status = 'paid' AND amount > 0 AND refundedAmount >= amount",
+            "UPDATE purchase SET status = 'refunded' WHERE id = @id AND status IN ('open', 'pending', 'paid') AND amount > 0 AND refundedAmount >= amount",
             new { id }) > 0;
     }
 

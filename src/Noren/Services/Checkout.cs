@@ -327,6 +327,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
 
         orders.CompleteCheckout(order.Id, email, name, method, Status.Paid);
         var current = orders.ById(order.Id)!;
+        // 納品より先に全額を返された (メールの再送を待つ間に店が返した など)。もう送らない
+        if (current.Status == Status.Refunded) return (200, Status.Refunded);
         // 先に送る権利を取る。同時に届いた 2 通目はここで止まる
         if (!orders.ClaimMail(current.Id)) return (200, "already delivered");
 
