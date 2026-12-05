@@ -470,7 +470,8 @@ public static class BuyerServices
         services.AddSingleton(new BuyerLoginConfig(turnstile is not null, saas.ControlPath, ipHeader));
         if (turnstile is null) return services;
         services.AddSingleton(sp => ((Shops)sp.GetRequiredService<IShopResolver>()).Buyers);
-        services.AddSingleton(sp => new Turnstile(turnstile, new HttpClient(), saas.AuthHost, sp.GetRequiredService<ILogger<Turnstile>>()));
+        // 長く動いても Cloudflare の DNS の変更を拾うよう、つなぎ直す
+        services.AddSingleton(sp => new Turnstile(turnstile, new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }), saas.AuthHost, sp.GetRequiredService<ILogger<Turnstile>>()));
         services.AddKeyedSingleton<IMailSender, PlatformMail>(PlatformMail.Key);
         return services;
     }
