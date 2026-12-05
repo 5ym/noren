@@ -53,6 +53,13 @@ public sealed partial class Domains(Db control)
         return c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE hostname = @hostname", new { hostname }) > 0;
     }
 
+    /// <summary>その名前の行を持つ店 (無ければ null)</summary>
+    public string? ShopOf(string hostname)
+    {
+        using var c = control.Open();
+        return c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @hostname", new { hostname });
+    }
+
     /// <summary>期限切れの行を使おうとしたときの言葉</summary>
     public const string ExpiredMessage = "確かめないまま期限が過ぎました。続けるなら「外す」で外してから足し直してください (近く自動で外れます)";
 
