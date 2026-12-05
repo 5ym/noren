@@ -1,6 +1,6 @@
 # SaaS にする計画
 
-**状態: 決定 (2026-12-05)。下の「決めたこと」のとおりに、10 の PR の順で作ります。**
+**状態: 「第 1 段」の節だけが決定 (2026-12-05)。それより後は未確定の下書きで、作る前にそれぞれ設計のレビューをします。**
 
 noren を、1 つの店を自分で動かすアプリ (セルフホスト) のまま、たくさんの店が 1 つのサービスに載る SaaS にもする計画です。
 この文書は設計だけで、コードの変更はありません。書き方は [dotnet-rewrite.md](dotnet-rewrite.md) と同じく、候補を並べて理由を添え、1 つを勧めます。
@@ -34,6 +34,84 @@ noren を、1 つの店を自分で動かすアプリ (セルフホスト) の�
 | 店の設定         | `setting` テーブル (名前・問い合わせ先・特定商取引法の表記など)                                                                 | 店ごとに要る (今の形をそのまま店ごとに持てばよい)                     |
 | プロセス         | 1 つ。SQLite と手元のディスクなので台数を増やす作りではない (docs/deploy.md)                                                     | -                                                                     |
 | 返金             | アプリには無い。Stripe のダッシュボードで返す                                                                                   | 店が自分で返したことを、アプリが知らない (今も同じ)                   |
+
+## 第 1 段 (決定。いま作るのはここだけ)
+
+**この節だけが決定で、設計のレビューの対象です。** 下の「ここから下は未確定」より後 (1〜10 の節と、10 の表の PR 5 から後) は下書きで、作る前にそれぞれ設計のレビューをします。
+第 1 段は `single` (セルフホスト) の中だけで閉じ、`NOREN_MODE` も control の DB も `saas` のコードもまだ入れません。マージしたあとも、今のセルフホストはそのまま動きます (返金と不審請求が注文に出るようになるだけ)。
+
+| PR | 中身 | 動きの変わり方 |
+| -- | ---- | -------------- |
+| 2  | DB の版の仕組み (`Data/Migrations.cs`) | 無し (今の DDL が版 1) |
+| 3  | `ShopContext` と、店のデータのクラスをリクエストごとに作る形 | 無し |
+| 4  | Webhook の注文の引き方を固くする、返金と不審請求 | 金額の合わない決済で納品しない。返金・不審請求が注文に出る。Stripe の送り先に足すイベントが 3 つ |
+
+### 第 1 段が頼る決まり (後の段も守る)
+
+- **DB の変更は足すだけ。** 表・列・索引を足すだけにし、消す・名前を変える・意味を変えるはしない (前のアプリに戻せ、入れ替えの数秒間に古いプロセスが開いても困らないため)。足すだけで済まない変更は下の `minReader` を上げ、別のリリースに分ける
+- **店のデータは `ShopContext` からだけ取る。** `Db` と商品のフォルダは `ShopContext` が持ち、`Data/` の外で `new Db(` しない。後の `saas` で店を決める入口を 1 か所にするための下ごしらえ
+- **Webhook の本文は、注文を進める根拠にしない。** 注文は Session ID で引き、金額を照らす。`metadata` の番号は取り違えを拾う手がかりにだけ使う
+- **注文を止める向き (返金・不審請求) のイベントは、決済を進める向きより緩く受ける。** 返金を落とすと、お金を返したのに受け取れる注文が残るため
+
+### PR 2: DB の版
+
+- SQLite のファイルの見出しの `PRAGMA user_version` に版を持つ。`Migrations.Shop` は版 1 つにつき 1 つの変更 (`Step`) の並びで、i 番目が版 i + 1。前の版は書き換えず、末尾に足す
+- 版 1 は今の `CREATE TABLE IF NOT EXISTS` そのもの。版を持たない今の DB (`user_version` が 0) は、版 1 を流しても何も変わらず版 1 になる。データの移し替えは無い
+- 開くたびに、足りない版を古い順に 1 つずつ流す。版ごとに 1 つのトランザクションにし、`PRAGMA user_version` の書き換えも同じトランザクションの中で行う (途中で落ちたらその版は丸ごと戻り、次に開いたときにその版から流し直す)
+- 入れ替えの数秒間、古いプロセスと新しいプロセスが同じファイルを開くことがある。書く前に `BEGIN IMMEDIATE` (Microsoft.Data.Sqlite の `BeginTransaction()`) で書く権利を取ってから版を読み直し、先に流した側の版を二度流さない
+- ファイルの版がアプリより新しいときは何も流さない。足すだけの版なら、古いアプリもそのまま開ける。
+  足すだけで済まない版 (`Step.Breaking`) を流すときは、そのファイルを読めるアプリの版の下限 (`minReader`) を表 `_noren_schema` に書き、それより古いアプリは開かずに例外で止まる (知らない形に書いて壊さないため)。第 1 段に足すだけで済まない版は無い
+- 失敗のとき: 版の SQL が失敗したら、その版は戻り、例外で起動が止まる (半端な形のまま動かさない)。ディスクが一杯・読み取り専用でも同じ
+- テスト (単体): 空のファイル、版を持たない今の DB (データが残る)、二度開いても同じ、足りない版だけを順に流す、失敗した版は戻り版の番号も前のまま、足すだけの新しい版は古いアプリで開ける、足すだけで済まない新しい版は古いアプリで止まる、8 つ同時に開いても各版は 1 回だけ流れる
+
+### PR 3: ShopContext
+
+- `ShopContext` は 1 つの店の `Db` と商品のフォルダを持つ。`IShopResolver.Current()` が今の店を返し、`single` の `SingleShop` はいつも同じ店 (id `default`) を返す
+- 商品・設定・注文・控え・ダウンロード・納品・Checkout・Webhook と、設定を読む SMTP の送り手は **scoped** (リクエストごと) に登録し、`Db` は DI に登録しない。通知 (`Notifier`) と `StripeApi` は店のデータを持たないので singleton のまま
+- `ValidateScopes` と `ValidateOnBuild` を入れ、singleton が scoped のものを掴んだら起動の時点で止まるようにする
+- 起動のときの商品の種の投入 (`SeedIfEmpty`) は、`SingleShop` の店に対して行う
+- 失敗のとき: DI の組み方の誤りは起動で止まる (`ValidateOnBuild`)。リクエストの外 (バックグラウンド) から店のデータを取る道は第 1 段には無い (後の段で `ShopContext.ForBackground` を足すときに設計する)
+- テスト: 店のデータのクラスが全部 scoped で `Db` が登録されていない (構成)、ルートのコンテナからは取れない、切り替えられる resolver で 2 つの店に同じ slug・同じ形の注文を作っても互いに見えない、`Data/` の外に `new Db(` と `Db.FromEnvironment` が無い (ソースを走査)、今の単体と e2e が全部通る
+
+### PR 4: Webhook の注文の引き方、返金と不審請求
+
+DB の版 2 で `purchase` に足す列: `paymentIntentId` (索引つき)・`checkoutNonce`・`refundedAmount` (既定 0)・`dispute`。注文の状態に `refunded` (返金済み) を足す。
+
+**注文の引き方** (`checkout.session.*`):
+
+1. Session ID (`purchase.sessionId`) で引く。これが基本
+2. 引けないときだけ、`Checkout.Start` が Session を作ってから Session ID を書くまでの間に落ちた注文を拾う: `metadata[order]` の注文が、Session ID がまだ空で、`metadata[nonce]` が注文の `checkoutNonce` と同じ (時間が一定の比較) で、`amount_total` が注文の金額と同じとき、その Session を注文に結ぶ。
+   結ぶのは、その注文の Session ID が空で、ほかの注文にその Session が結ばれていないときだけ (1 つの UPDATE で確かめる)。`checkoutNonce` は注文を作るときに 16 バイトのランダムな値で作り、Checkout の `metadata[nonce]` に載せる
+3. どれでも引けなければ、今と同じく 200 で止め、店に知らせる (再送されても直らないため)
+
+納品の前に `amount_total` が注文の金額と同じことを確かめ、違えば (無いときも) 納品せず 200 で止めて店に知らせる。今は警告だけで納品しているが、こちらは明細どおりに Checkout を作りクーポンも出さないので、合わないのはこちらで作っていない決済。
+失効 (`expired`) と未入金で終了 (`async_payment_failed`) は上の 1 と 2 で引けた注文だけを扱い、金額は見ない (状態を終わらせるだけで、お金も納品も動かないため)。
+支払いが済んだ Session の `payment_intent` を注文に書く (`paymentIntentId`。既に入っていれば書き換えない)。
+
+**返金と不審請求** (`charge.refunded`・`charge.dispute.created`・`charge.dispute.closed`):
+
+- これらのイベントは Session ID を持たず `payment_intent` を持つ。`paymentIntentId` で注文を引き、無ければ (版 2 より前に払われた注文) `GET /v1/checkout/sessions?payment_intent=<id>` で Session を引いて Session ID で注文を引き、`paymentIntentId` を書いておく
+- Stripe に聞けなかった (落ちている・遅い) ときは 500 を返し、Stripe の再送で引き直す。引けた Session の注文が無い (このアプリで作っていない決済) ときは 200 で捨てる
+- `charge.refunded`: Stripe の返した額の累計 (`amount_refunded`) を `refundedAmount` に書く。`MAX` で書くので、同じイベントが二度来ても、順番が入れ替わっても多いほうが残る。
+  全額 (金額が 0 より大きく、返した額が金額以上) なら注文を「返金済み」にする。決済前・入金待ちの注文でも「返金済み」にする (納品のメールの失敗で再送を待つ間に店が返した、など)。
+  納品の直前に注文を読み直し、「返金済み」ならメールを送らない。一部の返金は「支払い済み」のまま、注文に「一部返金 ¥x」と出す
+- 「返金済み」の注文は、ダウンロードできず、会場で受け渡せない (どちらも「支払い済み」だけを通す今の条件のまま)。一部の返金では止めない (どの品を返したかはアプリに分からないため)
+- `charge.dispute.created` と `charge.dispute.closed`: Stripe の dispute の `status` をそのまま `dispute` に書き、注文に「不審請求 (要対応・審査中・店の勝ち・店の負け など)」と出す。ダウンロードは止めない (店がダッシュボードで争うかを決める)
+- どれも店に知らせる (今の `NOTIFY_WEBHOOK_URL`)。客へのメールは送らない (返金の知らせは Stripe が客に送る)
+- 管理画面・注文のページ・スタッフの注文の画面に、返金と不審請求の印を出す
+- セルフホストの持ち主は、Stripe のダッシュボードの Webhook の送り先に `charge.refunded`・`charge.dispute.created`・`charge.dispute.closed` を足す (deploy.md と README に書く)。足さなくても今までどおり動き、返金が注文に出ないだけ
+
+テスト:
+
+- 単体: 番号だけ書き写した別の Session では注文が進まない、金額が違う・無い決済では納品しない、Session ID を書く前に落ちた注文を nonce と金額で拾う (nonce 違い・金額違いでは拾わない、一度結んだら別の Session では引けない)、Checkout の `metadata[nonce]` が注文の値と同じ、
+  全額の返金で返金済みになりダウンロードと受け渡しが止まる (二度来ても同じ)、一部の返金は順番が入れ替わっても多いほうが残り受け渡しは止まらない、納品より先に全額の返金が来たらメールを送らない、不審請求の印、
+  `paymentIntentId` の無い注文を Stripe で Session を引いて返金する、このアプリで作っていない決済の返金は 200、Stripe に聞けなければ 500
+- e2e: 偽の Stripe で払い、`charge.refunded` を送ると注文のページに「返金済み」と出てダウンロードのリンクが 404 になる。偽の Stripe は `metadata[nonce]` を写し、`GET /v1/checkout/sessions?payment_intent=` に答える
+
+# ここから下は未確定 (作る前にそれぞれ設計レビューする)
+
+ここから下 (「2 つの動き方」、1〜10 の節、10 の表の PR 5 から後、下の「決めたこと」) は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。
+決めたことの表は持ち主の決定ですが、その実現の細かい所は下書きです。
 
 ## 2 つの動き方
 
@@ -107,7 +185,7 @@ C にするなら Npgsql だけを使い、今の `Data/Sql.cs` と同じ薄い�
 | `login_failure`     | アドレスごとの、コードのまちがいの数 (24 時間)                                               |
 | `login_ticket`      | 2 の引換券 (ハッシュ・店・人・種類 (管理・買う人)・IdP の `auth_time`・ログインし直しのためか・頼んだブラウザの値のハッシュ・戻る Host・期限・使った日) |
 | `session`           | ログインの控え。今の `session` に `shopId` と種類 (管理・買う人) を足した形。**id はトークンのハッシュで持つ** (DB やバックアップが漏れても控えを使えない。control の新しい表なので、足すだけの決まりに触れない。`single` の店の DB の `session` は今のまま)。延ばす書き込みは 1 日に 1 回まで |
-| `stripe_account`    | 店 ↔ 連結アカウント: アカウントの id・店・つないだ日・外した日・決済できるか (`charges_enabled`)。**アカウントの id は UNIQUE で、行は消さない**: 1 つのアカウントはずっと最初につないだ 1 つの店のもの (外したあとでも、別の店からつなぐのは断る。店を 3 つ持つ人も店ごとに別の Stripe のアカウントが要る)。同じ店が同じアカウントをつなぎ直すときは、その行の外した日を空に戻す。店の今のアカウントは外した日が空の行。店がアカウントを替えても古い行は残るので、あとから来る入金・返金・不審請求のイベントも、その行から店を引ける |
+| `stripe_account`    | 店 ↔ 連結アカウント: アカウントの id・店・作った日・外した日・決済できるか (`card_payments` の状態)。アカウントはプラットフォームが `/v2/core/accounts` で作ったものだけで、店が id を入れる道は無い。**アカウントの id は UNIQUE で、行は消さない** (店がアカウントを作り直しても古い行は残るので、あとから来る入金・返金・不審請求のイベントも、その行から店を引ける)。店の今のアカウントは外した日が空の行 |
 | `mail_suppression`  | 届かなかった・迷惑メールと言われたアドレス                                                    |
 | `mail_due`          | 送る箱 (6) に送るものがある店と、次に送る時刻。送る側はこれだけを見る                         |
 | `usage`             | 店ごとの使った量 (メールの通数・ファイルの大きさ) の月ごとの数                                |
@@ -125,6 +203,7 @@ C にするなら Npgsql だけを使い、今の `Data/Sql.cs` と同じ薄い�
 フォームの改ざん防止と、店の SMTP のパスワードの暗号の鍵 (DataProtection) は、`saas` では `CONTROL_DB_PATH` の横の `keys/` に置きます (`single` は今の `DB_PATH` の横のまま)。
 この鍵を失うと預かったパスワードが読めなくなるので、control の DB と同じくバックアップします。
 鍵束は平文で置かず、クラスタの Secret から渡す証明書で包みます (`ProtectKeysWithCertificate`、ASP.NET Core に組み込み)。ボリュームのバックアップが漏れても、Secret が無ければ鍵を読めません。
+証明書が無いと包んだ鍵束は読めないので、証明書 (秘密鍵つき) も Secret とは別の所にバックアップします。証明書を替えるときは、新しい証明書で包み、古い証明書は `UnprotectKeysWithAnyCertificate` に渡して読めるまま残す手順を deploy.md に書きます (古いものを先に外すと、預かった店の SMTP のパスワードと開いているフォームが全部読めなくなるため)。
 
 ### テーブルの形の変更
 
@@ -149,7 +228,7 @@ C にするなら Npgsql だけを使い、今の `Data/Sql.cs` と同じ薄い�
   | `api.<SAAS_BASE_DOMAIN>`          | 外からの知らせ (Stripe の Connect の Webhook・SES の知らせ)      |
   | `account.<SAAS_BASE_DOMAIN>`      | 買う人の全部の店の注文 (後の PR 20)                               |
 - **Host 以外で店を決める道は 1 つだけ**: `ShopContext.ForBackground(shopId, reason)`。プラットフォームの Host の処理とリクエストでない流れが店のファイルに触るときは、必ずここを通る。
-  渡してよい `shopId` は control の信頼できる行から引いたものだけ: Connect の Webhook の `account` → `stripe_account`、SES の知らせ → `mail_due`・`mail_suppression`、送る箱 → `mail_outbox`、
+  渡してよい `shopId` は control の信頼できる行から引いたものだけ: Connect の Webhook の `account` → `stripe_account`、SES の知らせ → `mail_due`・`mail_suppression`、送る箱 → `mail_due`、
   プラットフォームの管理の操作 → `platform_audit` に書いてから。リクエストの値 (クエリ・本文・Host) から作らない。`reason` はログに出す。
   呼んでよい型を一覧にして、構成のテストで「一覧にない型から呼ばれていない」を確かめる (`new Db(` を探すテストと同じやり方)
 
@@ -221,7 +300,6 @@ Google などの OIDC は、戻り先の URL をあらかじめ全部登録し�
   | `/staff/square`                  | 注文を支払い済み・受け渡し済み | 1 回きりの値・スタッフの控え                                          |
   | `/login/complete?ticket=`        | ログインの控えを作る       | 引換券とブラウザのクッキーの結び付き・1 回きり・店 (下の窓口)        |
   | OIDC の `/login/callback` など   | ログインの控えを作る       | OIDC の `state`・nonce・相関のクッキー (ハンドラの守り)              |
-  | 店の Host の `/stripe/callback`  | 連結アカウントをつなぐ     | `state` の行と今の owner の控えの結び付き・5 分以内のログイン (5)     |
 - メールのリンク・Stripe の戻り先・QR の URL は、店の正式な origin で組む。独自ドメインを替えても、古いドメインは `shop_domain` に残して正式なものへ送る (印刷した QR を生かす)
 
 ### 証明書と独自ドメイン
@@ -258,7 +336,9 @@ Google などの OIDC は、戻り先の URL をあらかじめ全部登録し�
 | 一般の OIDC (店が自分の IdP を持ち込む) | 後で (上のプラン) | 店ごとに issuer・client を登録する画面が要る。セルフホストから移った店が今の IdP を使い続けたいときに出す                                                                                |
 | GitHub など OAuth 2.0 だけのもの        | 入れない         | ID トークンが無く、OIDC の確認の道に乗らない                                                                                                                                              |
 
-人の鍵はメールアドレスではなく `(issuer, subject)` です (アドレスは変わるし、IdP によっては確かめていない)。1 人が Google と Microsoft の両方をつなぐのは、ログイン中に「別の方法をつなぐ」で足す形にします。
+人の鍵はメールアドレスではなく `(issuer, subject)` です (アドレスは変わるし、IdP によっては確かめていない)。
+ただし Microsoft の ID トークンの `sub` はアプリの登録 (client_id) ごとに違う値なので、Microsoft だけは `subject` に `<tid>:<oid>` (oid はアプリをまたいで同じ) を入れる。`PLATFORM_ADMINS` も同じ形で書く (アプリの登録を作り直しても、Microsoft でつないだ人が入れなくなるのを防ぐため)。
+1 人が Google と Microsoft の両方をつなぐのは、ログイン中に「別の方法をつなぐ」で足す形にします。
 
 Microsoft の `common` を使うときの発行元の確認の候補:
 
@@ -422,18 +502,34 @@ Stripe は 2026-12 の docs で、新しいプラットフォームには Standa
 
 | 候補                                                                           | よい所                                                                                                                            | 悪い所                                                                                           |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| **フルのダッシュボード・手数料と損失は店 (昔の Standard)**                       | 店は普通の Stripe のアカウントを持ち、返金・不審請求・入金を自分の Stripe で扱う。店の確認 (本人確認) は Stripe。損失はプラットフォームに来ない。今 Stripe を使っているセルフホストの店が、そのアカウントのままつなげる (v1 の OAuth) | 画面の流れの一部が Stripe に移る。店ごとに Stripe の設定 (支払い方法など) を自分でしてもらう     |
+| **フルのダッシュボード・手数料と損失は店 (昔の Standard)**                       | 店は普通の Stripe のアカウントを持ち、返金・不審請求・入金を自分の Stripe で扱う。店の確認 (本人確認) は Stripe。損失はプラットフォームに来ない。返金・不審請求を店が自分のダッシュボードで扱える | 画面の流れの一部が Stripe に移る。店ごとに Stripe の設定 (支払い方法など) を自分でしてもらう     |
 | Express のダッシュボード・損失はプラットフォーム (昔の Express)                  | 店の手間が少ない。日本も対象                                                                                                       | 不正・不審請求・返金の責任がプラットフォームに来る。追加の費用がある                             |
 | ダッシュボード無し (昔の Custom)                                                | 見た目を全部自分で作れる                                                                                                          | 本人確認の情報や不審請求の対応を全部自分で持つ。小さなプラットフォームには重すぎる              |
 
-**フルのダッシュボードで、手数料と損失は店が持つ形 (昔の Standard) を勧めます。** 小さなプラットフォームが不正と返金の責任を負わずに済み、セルフホストの店が今の Stripe のアカウントのまま移れるからです。
-Accounts v2 は v1 の OAuth (既にあるアカウントをつなぐ) を使えないので、新しく作る店は v2 (または v1 の Account Links) で作り、既にあるアカウントは v1 の OAuth でつなぎます。
-OAuth の戻り先も事前に登録が要りワイルドカードは使えないので、戻りは `app.<SAAS_BASE_DOMAIN>/stripe/callback` の 1 か所で受けます。
-`state` はランダムな値にし、DB に owner の控え・shopId・期限 (10 分) と一緒に書いて 1 回だけ使います。
-店の控えのクッキーは店の Host にしか付かないので、`app.` の戻りは何も確かめずにつながず、`state` から店を引いて、`code` と `state` をそのまま店の正式な origin の `/stripe/callback` へ送り直すだけにします。
-店の Host が、`state` の行の owner の控えと今の控えが同じで、5 分以内のログイン (3) があるときだけ、`code` を Stripe で引き換えてつなぎます (Stripe の `oauth/token` は `redirect_uri` を求めない)
-(結ばないと、他人が自分の Stripe のアカウントを他人の店につながせ、売り上げを自分の口座に入れる手口が通るため)。Account Links で作るときの戻り先も同じ形です。
-日本のプラットフォーム・日本の店で Accounts v2 が使えるかは、作り始める前に Stripe の docs とダッシュボードで確かめます。
+**フルのダッシュボードで、手数料と損失は店が持つ形 (昔の Standard) を勧めます。** 小さなプラットフォームが不正と返金の責任を負わずに済むからです。
+
+**持ち主の決定 (2026-12-05): Accounts v2 と v2 のイベント (thin events) だけにそろえる。v1 の OAuth・`charges_enabled`・`account.updated` は使わない。**
+
+- 作り方: プラットフォームが `POST /v2/core/accounts` で店のアカウントを作る。`dashboard: "full"`、`defaults.responsibilities.fees_collector: "stripe"`・`losses_collector: "stripe"`、
+  `configuration.merchant.capabilities.card_payments.requested: true` (コンビニ払いは `konbini_payments`)。作った時点で `stripe_account` に書く (アカウントの id は Stripe が返したものなので、店が別のアカウントを差し込む道は無い)
+- 本人確認と口座の登録は Account Links v2 (`POST /v2/core/account_links`、`use_case.type: "account_onboarding"`) の画面で店がする。
+  戻り先 (`return_url`・`refresh_url`) は店の正式な origin の `/admin/stripe` で、**戻りは「戻ってきた」の印にすぎず、何も決めない**。決済できるかは下のイベントで決める。
+  リンクを作る操作の前に 5 分以内のログイン (3) を求める。手続きに 10〜30 分かかってよいように、戻りの側では時刻を確かめない (戻りで状態を変えないので、守るものが無い)
+- 決済できるかは `configuration.merchant.capabilities.card_payments.status` (`active` のときだけ決済できる) で、`stripe_account` に写す。
+  `v2.core.account[configuration.merchant].capability_status_updated`・`v2.core.account[requirements].updated`・`v2.core.account.closed` を受け、thin events なので受けたら `GET /v2/core/accounts/<id>?include=configuration.merchant` で今の状態を読み直して写す
+- 既にある Stripe のアカウントはつながない (v2 では OAuth が使えないため)。**取り込む店 (9) も新しいアカウントを作る**。足りない所は下の「v2 にして残る穴」
+- 日本の店で Accounts v2 は使える (Stripe の changelog で、日本のコンビニ払い・PayPay・カナ漢字の明細の表記が v2 に入っている)。作り始める前に、テストのプラットフォームで `card_payments` と `konbini_payments` が `active` になるまでを一度通す
+
+**v2 にして残る穴 (作る前に確かめる):**
+
+- **取り込む店の古いアカウント**: 取り込む店は新しいアカウントになるので、セルフホストの間の注文の返金・不審請求は古いアカウントで起き、プラットフォームには届かない。
+  9 の手順で、店の古い Stripe の送り先を「セルフホストを止めるまで」残すことはできない (セルフホストを止めるため)。取り込んだ注文の返金は、店が古いアカウントのダッシュボードで返し、管理画面で注文に「返金済み」を手で付ける道を PR 19 で作る
+- **`account.application.deauthorized` にあたるもの**: フルのダッシュボードの v2 のアカウントで、店がプラットフォームとのつながりを切ったときに何が来るかが docs で読み取れない (v1 の `v1.account.application.deauthorized` は OAuth のアプリにだけ送られる)。
+  PR 14 の前にテストのアカウントで確かめ、来るイベント (`v2.core.account.closed` か `capability_status_updated`) で決済を止める
+- **`application` の照合 (下の (4))**: v2 のアカウントでプラットフォームが `Stripe-Account` で作った PaymentIntent の `application` が、プラットフォームの id になることを、PR 13 の前にテストのアカウントで確かめる
+- **Stripe.net**: 安定版の 53.2.0 (今入っているもの) に、`Stripe.V2.Core.Accounts`・thin events の型 (`V1CheckoutSessionCompletedEventNotification`・`V1ChargeRefundedEventNotification`・`V2CoreAccountIncludingConfigurationMerchantCapabilityStatusUpdatedEventNotification` など) と `ParseEventNotification` が入っている。
+  ただし今のアプリは API を HttpClient で自前で呼び、Stripe.net は署名の確認だけに使っている。v2 の API (JSON の本文・`Stripe-Version`・`Stripe-Context`) も同じく自前で呼び、thin events の署名と読み取りだけ Stripe.net に任せる (依存は増えない)。
+  v2 の API は `Stripe-Version` を明示して呼ぶので、使う版を設定に 1 つ持ち、e2e の偽の Stripe もその版の形にそろえる
 
 ### お金の流れ
 
@@ -452,13 +548,18 @@ OAuth の戻り先も事前に登録が要りワイルドカードは使えな�
 
 ### Webhook
 
-- `saas`: プラットフォームに「連結アカウントのイベント」の送り先を 1 つ (`/api/stripe/connect-webhook`) 作る。署名の秘密は 1 つ (`STRIPE_CONNECT_WEBHOOK_SECRET`)。署名の確認は今と同じ Stripe.net
-- イベントの `account` から `stripe_account` で店を引き、その店のファイルの中で注文を探す。知らない `account` は 200 を返して捨てる (再送させない)
+- `saas`: プラットフォームに thin events の送り先を 1 つ (`api.<SAAS_BASE_DOMAIN>/api/stripe/events`) 作り、プラットフォームのイベント (`v2.core.account*`) と連結アカウントのイベント
+  (`v1.checkout.session.completed`・`async_payment_succeeded`・`async_payment_failed`・`expired`、`v1.charge.refunded`・`v1.charge.dispute.created`・`closed`、`v1.application_fee.refunded`) を受ける。
+  署名の秘密は 1 つ (`STRIPE_EVENTS_SECRET`)。署名の確認と読み取りは Stripe.net の `ParseEventNotification`
+- thin events は中身を持たないので、**本文の値は何も信じず**、通知の `context` (連結アカウントの id) で `stripe_account` から店を引き、`related_object` の id で Stripe から今の Session・Charge・Dispute を
+  `Stripe-Context` つきで読み直してから扱う。知らない `context` は 200 を返して捨てる (再送させない)。Stripe に読めなければ 500 で再送させる
 - **注文は Session ID で引く。** 今の `Webhook.FindOrder` は `metadata[order]` の番号を先に見て、金額が違っても警告だけで納品します。
   フルのダッシュボードの店は自分のアカウントで Checkout を自由に作れるので、1 円の Checkout に `metadata[order]=<番号>` を付ければ、手数料を払わずに注文を「支払い済み」にできてしまう。
   `saas` では、(1) `session.id` が注文の `sessionId` と同じ、(2) `amount_total` が注文の金額と同じ、(3) 手数料を取る注文なら PaymentIntent の `application_fee_amount` が決めた額と同じ、
   (4) PaymentIntent の `application` がプラットフォームの Connect のアプリの id と同じ (プラットフォームが作った決済で、店が自分で作ったものではない)、の 4 つがそろわなければ納品しない。
   (4) を満たさないイベント (店が同じ Stripe を別の用途にも使っている) は、知らせずに 200 を返して捨てる。
+  (3) と (4) が要るのは「納品する」ときと「`sessionId` が空の注文を nonce で拾う」ときだけ。失効 (`expired`) と未入金で終了 (`async_payment_failed`) は (1) だけで扱う
+  (開いただけで失効した Session には PaymentIntent が無く、(4) を当てると全部捨てられて `open` の注文が残るため。Session ID はプラットフォームが作ったものとしか合わないので (1) で足りる)。
   ただし返金と不審請求 (`charge.*`) は注文を止める向きにしか働かないので、(4) では捨てず、PaymentIntent で注文を引けたら扱う (取り込んだ店の、`application` の無い注文の返金でもダウンロードを止めるため)。(4) を満たして (1)〜(3) が合わないときだけ、店の owner とプラットフォームに知らせる。
   `single` も (1) と (2) にそろえる (自分の店の Stripe なので害は小さいが、同じ道にする)。
   取る手数料の額は、注文を作るときに注文に書いておく (`feeAmount`。プランの率が後で変わっても、取り込んだ店の手数料の無い注文でも、その注文の値で比べる)
@@ -466,14 +567,14 @@ OAuth の戻り先も事前に登録が要りワイルドカードは使えな�
   これを拾うため、注文を作るときにランダムな値 (`checkoutNonce`) も注文に書き、`metadata` に載せる。`sessionId` が空の注文に限り、`metadata[order]` と `metadata[nonce]`・金額・手数料・`application` (上の (4)) が全部合えば、その Session を注文につなぐ。
   店はダッシュボードで metadata を読めるので、nonce は守りではなく取り違えを防ぐためのもの。店が自分で作った Checkout をつながせない守りは (4) (`saas`)。`single` は自分の店の Stripe なので (4) は無い
 - `livemode` がプラットフォームのキーの種類 (本番かテストか) と違うイベントは、200 を返して捨てる (Connect の本番の送り先には、連結アカウントのテストのイベントも届き、テストのカードで払わずに Checkout を終えられるため)
-- `account.updated` を受け、`charges_enabled` を `stripe_account` に写す。決済できない店では Checkout を作らず、商品のページに「今は買えません」と出し、owner に知らせる。お金を取る商品の公開の条件 (7) もこの値で決める
+- アカウントのイベント (上の「連結アカウントの形」) で `card_payments` の状態を `stripe_account` に写す。`active` でない店では Checkout を作らず、商品のページに「今は買えません」と出し、owner に知らせる。お金を取る商品の公開の条件 (7) もこの値で決める
 - メールのリンクの origin は、いつも control の店の正式な origin で組む。`saas` では `metadata[origin]` を読まない (店が作った Checkout の metadata で、プラットフォームの送信ドメインから他所へのリンクを送らせないため)
-- 店がアカウントの接続を切った (`account.application.deauthorized`) ら、店の決済を止め、owner に知らせる
+- 店のアカウントが閉じられた (`v2.core.account.closed`)・つながりが切れたら、店の決済を止め、owner に知らせる (何が来るかは上の「v2 にして残る穴」で確かめる)
 - `single`: 今の `/api/stripe/webhook` と今のキーのまま。`saas` では店のどの Host (正式でない Host も、2 の 301 より前に) でも `/api/stripe/webhook` を受け、署名も確かめず何も変えずに 200 (`ignored`) を返す
   (取り込んだ店の Stripe に古い送り先が残っていると、Stripe は 2xx 以外ならどの状態コードでも 3 日再送し、送り先を止めたと店にメールが行くため。9 の手順 6 で消してもらう)
 - **プラットフォームの呼び出しと連結アカウントの呼び出しを分ける**: `StripeApi` の呼び出しは 2 種類にし、型で分ける。
-  連結アカウントの側 (Checkout Session の作成・取得・一覧、PaymentIntent の取得) は `Stripe-Account` のヘッダが必須で、無ければ呼ぶ前に例外。
-  プラットフォームの側 (`application_fees` の返金、`oauth/token`・Accounts・Account Links) はヘッダを付けない。PR 13〜15 のテストは、偽の Stripe で「前者には必ず付き、後者には付かない」の両方を確かめる
+  連結アカウントの側 (Checkout Session の作成・取得・一覧、PaymentIntent・Charge・Dispute の取得) は `Stripe-Account` のヘッダ (v1 の API。v2 の API では `Stripe-Context`) が必須で、無ければ呼ぶ前に例外。
+  プラットフォームの側 (`application_fees` の返金、`/v2/core/accounts`・`/v2/core/account_links`・`/v2/core/events`) はヘッダを付けない。PR 13〜15 のテストは、偽の Stripe で「前者には必ず付き、後者には付かない」の両方を確かめる
 
 ### 返金
 
@@ -604,6 +705,7 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
 `saas` の店の登録を誰にでも開けるのは、10 の PR 17 (上限・特商法の表記の確認・店を止める操作・売り手の確認) と PR 15 (適格請求書の明細) と PR 12 (プラットフォームの管理者) までが入り、
 利用規約・プライバシーポリシー・特商法の表記 (プラットフォームのもの) を出し、適格請求書発行事業者の登録番号を取り、5 の「日本の決まり」で専門家に確かめると書いたことが済んでからです。
 それまでの `saas` は、プラットフォームの管理者が招待した店だけが作れる形 (`SAAS_SIGNUP=invite`、既定) で動かします。
+**招待だけでも、`saas` で本物の客を受けるのは PR 17 まで入ってから**です。それまでは `NOREN_MODE=saas` を検証の環境だけで動かします (PR 9 より前は same-site の CSRF の守りが無く、PR 16 より前はメールの抑止と枠が無く、PR 17 より前はアップロードの上限が無いため)。
 
 ## 8. ファイルの置き場
 
@@ -647,7 +749,7 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
    ただし、取り込むファイルは店の持ち主が作った、信用できないファイルとして扱う: `PRAGMA trusted_schema = OFF` で開き、`PRAGMA integrity_check` を流し、
    決まったテーブルと索引のほかの物 (トリガー・ビュー・知らない表) があれば断る。そのうえで、ファイルをそのまま使わず、新しく作った店のファイルに行を写す。`session` の中身は写さない。
    商品のファイルは、`PRODUCTS_DIR/<slug>/files|images/` の形のふつうのファイルだけを写す (シンボリックリンクは断る)
-3. 今の Stripe のアカウントを v1 の OAuth でつなぐ (フルのダッシュボードの連結アカウントになる)。商品と注文はそのまま
+3. 店の新しい Stripe のアカウントを作り、本人確認を済ませる (5 の「連結アカウントの形」。v2 では今のアカウントをつなげない)。商品と注文はそのまま。取り込んだ注文の返金は古いアカウントで起きるので、店が管理画面で「返金済み」を手で付ける (5 の「v2 にして残る穴」)
 4. 今のドメイン (`shop.example.com`) を店の独自ドメインにし、DNS を Cloudflare for SaaS へ向ける。今までに送ったメールのリンク (`/orders/<token>`・`/dl/…`) と、印刷した QR (`/staff/o/<code>`) が同じ所を開く
 5. 今の管理者・スタッフを招待する (IdP のロールは使わなくなる。店が自分の IdP を使い続けたいなら、上のプランの「一般の OIDC」)
 6. 手順 2 のとおり、決済前と入金待ちの注文が無くなってから切り替える (セルフホストの側で商品の公開を止め、入金待ちが済むか期限が切れるのを待つ)。
@@ -668,7 +770,7 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | 管理者と買う人の Google のログイン                    |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | Microsoft (`common`)                            |
 | `APPLE_*`                               | Apple (後で)                                             |
-| `STRIPE_SECRET_KEY` / `STRIPE_CONNECT_WEBHOOK_SECRET` / `STRIPE_CONNECT_CLIENT_ID` | プラットフォームの Stripe と、OAuth でつなぐときの ID |
+| `STRIPE_SECRET_KEY` / `STRIPE_EVENTS_SECRET` / `STRIPE_API_VERSION` | プラットフォームの Stripe、thin events の送り先の署名の秘密、v2 の API を呼ぶ版 |
 | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ZONE_ID` | 独自ドメイン (Cloudflare for SaaS)                  |
 | `MAIL_FROM_DOMAIN`                      | プラットフォームの送信ドメイン。未定なので設定で入れる    |
 | `MAIL_EVENTS_SECRET`                    | SES の知らせ (EventBridge の API destination) の秘密の値 (6) |
@@ -697,7 +799,7 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
 | 11 | 買う人を `auth.` に載せる: メールのログインと OIDC を auth. で行う、買う人の Google・Microsoft・Apple と 1 人として扱う決まり・確かめ直しの 1 年、ボットの確認 (Turnstile)、auth の 30 日の控え、初めての店の確認の画面 (`buyer_consent`) と提供の記録 (`provision_log`)                         | 初めての店では確認の画面を出し、黙って引換券を出さない。2 回目は黙って通る。全部の店からのログアウト。偽の IdP で `email_verified` の真・偽・無し、gmail.com・`hd`・外のアドレス、つなぐ・つながないの表を全部。Apple の `form_post` とクッキー。ボットの確認が無い・違うと送らない |
 | 12 | 店の登録 (`SAAS_SIGNUP=invite`) と招待、メンバーの画面、ログインし直しを求める操作、プラットフォームの管理者 (`PLATFORM_ADMINS`・`app.` の管理の画面・操作の記録)、owner が IdP を失ったときの戻し方 | 招待の期限・使い回し・別の店の招待・GET で使われない・アドレスが違うと承認待ち・最後の owner を外せない。`auth_time` が無い・古いと断る。`PLATFORM_ADMINS` に無い人は管理の画面に入れない。管理の操作が記録に残る |
 | 13 | Stripe Connect の決済: `StripeApi` を連結アカウントの側とプラットフォームの側に分ける、direct charges と `feeAmount`、Connect の Webhook の店の引き方と 4 つの照らし合わせ、`livemode` | 偽の Stripe で連結アカウントの側の呼び出しには必ず `Stripe-Account` のヘッダが載り、プラットフォームの側には載らない。手数料が載る。Webhook の `account` で店を引く・知らない `account`・別の店の注文の番号・手数料が違う・`application` が違う決済は納品しない (`application` が違うものは知らせずに捨てる)。`livemode` が違うイベントを捨てる。外した古いアカウントのイベントも店を引ける |
-| 14 | 連結アカウントを作る・つなぐ: Accounts v2 と v1 の OAuth、`app.` の戻りと `state`、`stripe_account` の履歴、`account.updated`・deauthorized | `state` が違う・別の店・使い回し・owner でない・5 分以内のログインが無いと断る。同じアカウントを別の店でつなげない。同じ店でのつなぎ直し。`account.updated` で決済を止める・戻す |
+| 14 | 連結アカウントを作る: `/v2/core/accounts` と Account Links v2、`stripe_account`、アカウントのイベント (`capability_status_updated`・`requirements`・`closed`) で決済を止める・戻す | 作った id だけが `stripe_account` に入る。リンクを作る前に 5 分以内のログインが要る・owner でないと断る。戻りでは何も変わらない。`card_payments` が `active` でないと Checkout を作らない。thin events の本文の値を信じず、読み直した状態で決める |
 | 15 | 手数料の台帳 (`fee_ledger`)、全額の返金で手数料を返す、月ごとの適格請求書の明細 (登録番号・税率ごとの税の額・返した手数料) を owner に出して写しを残す | 手数料の返金は 1 回だけ。明細の合計が台帳と合う。税は税率ごとに 1 回で計算する (注文ごとに丸めて足した値と違う例で確かめる)。返した手数料が明細に載る。店を消しても台帳と明細の写しが残る |
 | 16 | メール: 送信ドメインと「店の名前 (via サービス名)」・Reply-To、送る箱 (`mail_outbox` と `mail_due`)、届かなかった知らせ (EventBridge の API destination)、抑止を外す道、上限、ログインのメールと注文のメールの configuration set を分ける、店の SMTP (SSRF の守り) | 偽の SMTP で差出人と Reply-To。送る箱の再送。知らせの秘密の値が違う・無いと断る。上限を超えたときの振る舞い。私的な住所の SMTP を断る |
 | 17 | 上限と使った量 (`usage`)、特商法の表記の必須の欄と最終確認の画面、売り手の確認、店を止める操作、「この店を報告する」                         | 上限の手前と超えたとき。Content-Length の無い・大きすぎるアップロードを読む前に断り、流している途中で超えたら止めて消す。表記の欠けで公開できない。止めた店の公開ページ・Webhook の扱い |
