@@ -120,6 +120,33 @@ public static class Migrations
               createdAt INTEGER NOT NULL
             );
             """),
+        // 版 4: 店の管理者 (docs/saas.md の「PR 10a」)。人は (provider, subject)、役は店ごとの member、auth から店へ渡す 1 回きりの引換券
+        new("""
+            CREATE TABLE admin_user (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              provider TEXT NOT NULL,
+              subject TEXT NOT NULL,
+              name TEXT NOT NULL,
+              createdAt INTEGER NOT NULL,
+              UNIQUE (provider, subject)
+            );
+            CREATE TABLE member (
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              userId INTEGER NOT NULL REFERENCES admin_user(id),
+              role TEXT NOT NULL,
+              createdAt INTEGER NOT NULL,
+              PRIMARY KEY (shopId, userId)
+            );
+            CREATE TABLE login_ticket (
+              tokenHash TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              shopId TEXT NOT NULL,
+              bindHash TEXT NOT NULL,
+              userId INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            ALTER TABLE session ADD COLUMN userId INTEGER REFERENCES admin_user(id);
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>

@@ -81,11 +81,11 @@ public static class Oidc
     const string ShownReason = "noren.login.reason";
 
     /// <summary>
-    /// 戻る先は自分のところの絶対パスだけ。//evil や /\evil で外へ飛ばす踏み台にしない。
+    /// 戻る先は自分のところの絶対パスだけ。//evil・/\evil・/%09/evil (ブラウザはタブと改行を取り除く) で外へ飛ばす踏み台にしない。
     /// 決まっていなければ "/" (ログインのあとロールに合った画面へ送る)。
     /// </summary>
     public static string SafeReturn(string? to) =>
-        to is null || !to.StartsWith('/') || (to.Length > 1 && to[1] is '/' or '\\') ? "/" : to;
+        to is null || !to.StartsWith('/') || (to.Length > 1 && to[1] == '/') || to.Any(ch => ch == '\\' || char.IsControl(ch) && ch <= '\u007f') ? "/" : to;
 
     static IReadOnlyList<string>? Strings(JsonNode? v) =>
         v is JsonArray a ? a.OfType<JsonValue>().Select(x => x.TryGetValue<string>(out var s) ? s : null).OfType<string>().ToList() : null;

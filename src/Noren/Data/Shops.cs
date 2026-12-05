@@ -24,6 +24,12 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// <summary>店の origin のスキーム。手元と e2e の localhost だけ http</summary>
     public string Scheme => BaseDomain.Split(':')[0] == "localhost" ? "http" : "https";
 
+    /// <summary>ログインの窓口の Host (port 込み)。IdP とのやり取りはここだけ (docs/saas.md の「PR 10a」)</summary>
+    public string AuthHost => "auth." + BaseDomain;
+
+    /// <summary>ログインの窓口の origin。IdP の戻り先はここから組む</summary>
+    public string AuthOrigin => $"{Scheme}://{AuthHost}";
+
     public static SaasConfig? FromEnvironment() => From(Env.Get);
 
     public static SaasConfig? From(Func<string, string?> env)
@@ -73,6 +79,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>control の DB を開き (版の移行もここで 1 回)、店を引けるようにする</summary>
     public static Shops Open(SaasConfig config, ILogger<Shops> log) => new(new Db(config.ControlPath, Migrations.Control), config, log);
 
+    /// <summary>店の管理者 (同じ control の DB)</summary>
+    public Admins Admins { get; } = new(control);
+
     /// <summary>店の DB はプロセスで 1 つを使い回す (版の移行は初めて開いたときに 1 回)</summary>
     readonly ConcurrentDictionary<string, Lazy<Db>> dbs = new(StringComparer.Ordinal);
 
@@ -107,6 +116,14 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
             if (c.Execute("UPDATE shop SET slug = @slug WHERE id = @id", new { slug, id }, tx) != 1) throw new ShopException("店が見つかりません");
             if (owner is null) c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
         });
+    }
+
+    /// <summary>店の id から、control の slug で組んだ正式な origin。知らない店は null</summary>
+    public string? OriginOf(string? shopId)
+    {
+        if (string.IsNullOrEmpty(shopId)) return null;
+        using var c = control.Open();
+        return c.ExecuteScalar<string?>("SELECT slug FROM shop WHERE id = @shopId", new { shopId }) is { } slug ? Origin(slug) : null;
     }
 
     public ShopLookup Find(HttpRequest request) =>

@@ -79,7 +79,12 @@ public class OidcRoleTests
         await Assert.That(Oidc.SafeReturn("//evil.example")).IsEqualTo("/");
         await Assert.That(Oidc.SafeReturn("/\\evil.example")).IsEqualTo("/");
         await Assert.That(Oidc.SafeReturn("https://evil.example")).IsEqualTo("/");
+        // ブラウザは URL のタブと改行を取り除くので、/<TAB>/evil は //evil になる
+        await Assert.That(Oidc.SafeReturn("/\t/evil.example")).IsEqualTo("/");
+        await Assert.That(Oidc.SafeReturn("/\n/evil.example")).IsEqualTo("/");
+        await Assert.That(Oidc.SafeReturn("/a\\b")).IsEqualTo("/");
         await Assert.That(Oidc.SafeReturn("/admin/x")).IsEqualTo("/admin/x");
+        await Assert.That(Oidc.SafeReturn("/admin/x?q=日本")).IsEqualTo("/admin/x?q=日本");
     }
 }
 
@@ -90,11 +95,11 @@ public class OidcRoleTests
 /// </summary>
 public class OidcLoginTests
 {
-    const string ClientId = "noren-test";
-    const string ClientSecret = "shhh";
+    internal const string ClientId = "noren-test";
+    internal const string ClientSecret = "shhh";
 
     /// <summary>偽の IdP。discovery・authorize・token・jwks の 4 つ</summary>
-    sealed class FakeIdp : IAsyncDisposable
+    internal sealed class FakeIdp : IAsyncDisposable
     {
         readonly WebApplication app;
         public RSA Key { get; } = RSA.Create(2048);
@@ -206,12 +211,14 @@ public class OidcLoginTests
             // アプリと同じく、店のデータは今の店 (SingleShop) からリクエストごとに作る
             b.Host.UseDefaultServiceProvider(o => { o.ValidateScopes = true; o.ValidateOnBuild = true; });
             b.Services.AddNorenShop(new SingleShop(f.Db, Path.Combine(f.Dir, "products")));
-            b.Services.AddNorenOidc(new OidcConfig { Issuer = idp.Issuer, ClientId = ClientId, ClientSecret = ClientSecret });
+            var config = new OidcConfig { Issuer = idp.Issuer, ClientId = ClientId, ClientSecret = ClientSecret };
+            b.Services.AddNorenOidc(config);
+            b.Services.AddAdminLogin(null, config, null);
             var app = b.Build();
             app.UseShop();
             app.UseAuthentication();
             app.UseAuthGate();
-            app.MapAuth();
+            app.MapAuth(null);
             app.MapGet("/admin", () => "admin page");
             app.MapGet("/staff/{**rest}", () => "staff page");
             await app.StartAsync();

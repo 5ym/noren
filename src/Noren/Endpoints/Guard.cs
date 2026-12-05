@@ -63,10 +63,10 @@ public static class Guard
     public static readonly IReadOnlyList<string> StateChangingGets = ["/staff/square"];
 
     /// <summary>
-    /// GET で状態を変える OIDC の戻り。Sec-Fetch-Dest があって document でないときだけ断る。
-    /// 戻りは state・nonce・PKCE でも結ばれているので、Fetch Metadata を送らない古いブラウザ (Safari 16.4 より前) のために、無いときは通す
+    /// GET で状態を変えるログインの戻り (OIDC の戻りと、saas の引換券を受ける /login/complete)。Sec-Fetch-Dest があって document でないときだけ断る。
+    /// 戻りは state・nonce・PKCE (引換券は 1 回きりと bind のクッキー) でも結ばれているので、Fetch Metadata を送らない古いブラウザ (Safari 16.4 より前) のために、無いときは通す
     /// </summary>
-    public static readonly IReadOnlyList<string> OidcCallbacks = [Oidc.CallbackPath, BuyerOidc.CallbackPath];
+    public static readonly IReadOnlyList<string> OidcCallbacks = [Oidc.CallbackPath, BuyerOidc.CallbackPath, "/login/complete"];
 
     /// <summary>ルーティングと同じく、大文字と小文字と末尾の / を区別しない</summary>
     static bool In(IReadOnlyList<string> paths, PathString path) =>

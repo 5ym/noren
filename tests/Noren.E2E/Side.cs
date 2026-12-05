@@ -41,6 +41,9 @@ public static partial class Side
     /// <summary>買う人の OIDC の戻り口 (Services/BuyerOidc.cs の CallbackPath)</summary>
     static readonly string BuyerCallback = $"{AppHost.Url}/me/oidc/callback";
 
+    /// <summary>saas の管理者の Google の戻り口 (auth. の窓口。Services/AdminLogin.cs)</summary>
+    static readonly string SaasCallback = $"http://auth.{AppHost.SaasBase}/oidc/google";
+
     static readonly RSA Key = RSA.Create(2048);
     const string Kid = "e2e";
 
@@ -180,7 +183,7 @@ public static partial class Side
             case "/idp/authorize":
                 {
                     // 戻す先はアプリの戻り口だけ。違う redirect_uri は本物の IdP と同じく断る (送られてきた値へは飛ばさない)
-                    var back = q["redirect_uri"] == Callback ? Callback : q["redirect_uri"] == BuyerCallback ? BuyerCallback : null;
+                    var back = new[] { Callback, BuyerCallback, SaasCallback }.FirstOrDefault(c => q["redirect_uri"] == c);
                     if (back is null)
                     {
                         await Json(http, new { error = "invalid_request", error_description = "bad redirect_uri" }, 400);
