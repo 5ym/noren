@@ -228,7 +228,9 @@ public static partial class AdminLogin
             var value = Rand.Token();
             http.SetCookie(HandoffCookie, value, HandoffTtl);
             var to = Oidc.SafeReturn(form["to"].FirstOrDefault());
-            return Results.Redirect($"{saas.AuthOrigin}/start?shop={shop.Id}&bind={Sessions.Hash(value)}&to={Uri.EscapeDataString(to)}", preserveMethod: false);
+            // POST のあとの移動は 303 (GET で auth へ)
+            http.Response.Headers.Location = $"{saas.AuthOrigin}/start?shop={shop.Id}&bind={Sessions.Hash(value)}&to={Uri.EscapeDataString(to)}";
+            return Results.StatusCode(StatusCodes.Status303SeeOther);
         }).DisableAntiforgery();
 
         app.MapGet("/login/complete", (HttpContext http, ShopContext shop, Admins admins) =>

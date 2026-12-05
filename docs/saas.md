@@ -202,7 +202,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 3. 戻りで ID トークンを PR 7 と同じ組み立てで確かめたら、`admin_user` を `(provider, sub)` で作るか引いて `name` を書き替え、60 秒・1 回きりの引換券 (256 ビット。DB にはハッシュ) を作り、**state の shop の control の slug から組んだ正式な origin** の `/login/complete?t=<券>&to=<to>` へ送る。auth は控えを持たない (毎回 IdP を通す)
 4. 店の `/login/complete` (PR 9 の OIDC の戻りと同じ扱い。`Sec-Fetch-Dest` があって `document` でないときだけ 403。Fetch Metadata を送らない古いブラウザでもログインできる) は、券を 1 本の `DELETE … RETURNING` で消してから確かめる (外れた券も二度と使えない): 期限内・`shopId` が今の店・`kind` が `admin`・`bindHash` が `__Host-noren_handoff` のハッシュと同じ (時間が一定の比較)。`__Host-noren_handoff` は結果によらず消す。通れば、今の店の `member` に居るときだけ前の控えを消して控えを作り、`SafeReturn(to)` (無ければ役の画面) へ。居なければ 403「この店のメンバーではありません」。ほかの外れは 403「ログインをやり直してください」
 5. `/logout` (POST) は control の控えを消す
-6. `to` は `SafeReturn` を通す。`/` で始まり、`//` で始まらず、`\` と制御文字 (U+0000〜U+001F・U+007F) を含まないものだけ (ブラウザはタブと改行を取り除くので `/%09/evil` が `//evil` になる)。`single` の `/login` も同じ
+6. `to` は `SafeReturn` を通す。`/` で始まり、`//` で始まらず、`\` と制御文字 (U+0000〜U+001F・U+007F) を含まないものだけ (ブラウザはタブと改行を取り除くので `/%09/evil` が `//evil` になる)。ASCII でない文字は UTF-8 の `%XX` にする (Location に書けず、券を使ったあとで 500 になるため)。`single` の `/login` も同じ
 
 テスト:
 
