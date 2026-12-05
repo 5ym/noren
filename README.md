@@ -255,6 +255,8 @@ docker compose up --build   # http://localhost:3000(.env があれば読む)
 
 外まわり(Stripe のダッシュボード、IdP、SMTP、Square、リバースプロキシ)の設定は [docs/deploy.md](docs/deploy.md)。
 
+たくさんの店が載る SaaS にする計画(案)は [docs/saas.md](docs/saas.md)。
+
 ## テスト
 
 2 層。どちらも外への通信は無い。
