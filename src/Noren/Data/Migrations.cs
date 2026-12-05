@@ -105,6 +105,19 @@ public static class Migrations
             );
             ALTER TABLE login_challenge ADD COLUMN linkBuyerId INTEGER;
             """),
+        // 版 3: saas の店 (docs/saas.md の「PR 8」)。shop.slug が正式な slug、shop_slug は使った slug を全部持ち行を消さない
+        new("""
+            CREATE TABLE shop (
+              id TEXT PRIMARY KEY,
+              slug TEXT NOT NULL UNIQUE,
+              createdAt INTEGER NOT NULL
+            );
+            CREATE TABLE shop_slug (
+              slug TEXT PRIMARY KEY,
+              shopId TEXT NOT NULL REFERENCES shop(id),
+              createdAt INTEGER NOT NULL
+            );
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>

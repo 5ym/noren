@@ -11,6 +11,7 @@ namespace Noren.E2E;
 ///   4173  アプリ本体
 ///   4174  偽 IdP・偽 Stripe・通知の受け口 (Side)
 ///   4175  偽 SMTP (Side)
+///   4176  NOREN_MODE=saas のアプリ (店は *.localhost:4176。SaasTests)
 ///
 /// アプリのビルドは、このプロジェクトのビルドが先に済ませる (Noren.E2E.csproj の ProjectReference)。
 /// </summary>
@@ -19,6 +20,12 @@ public static class AppHost
     public const int Port = 4173;
     public static readonly string Url = $"http://127.0.0.1:{Port}";
 
+    /// <summary>saas のアプリの SAAS_BASE_DOMAIN。店は http://&lt;slug&gt;.localhost:4176 (Chromium は *.localhost を 127.0.0.1 に引く)</summary>
+    public const string SaasBase = "localhost:4176";
+
+    /// <summary>saas の店の origin</summary>
+    public static string SaasShop(string slug) => $"http://{slug}.{SaasBase}";
+
     /// <summary>リポジトリの直下 (Noren.slnx のあるところ)</summary>
     public static readonly string Root = FindRoot();
 
@@ -26,6 +33,7 @@ public static class AppHost
     public static IBrowser Browser { get; private set; } = null!;
 
     static Process? app;
+    static Process? saas;
 
     static string FindRoot()
     {
@@ -45,13 +53,7 @@ public static class AppHost
 
         var configuration = typeof(AppHost).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
             .First(a => a.Key == "Configuration").Value!;
-        var start = new ProcessStartInfo("dotnet")
-        {
-            WorkingDirectory = Root,
-            UseShellExecute = false,
-        };
-        foreach (var arg in new[] { "run", "--project", "src/Noren", "-c", configuration, "--no-build", "--no-launch-profile" })
-            start.ArgumentList.Add(arg);
+        var start = App(configuration);
         // アプリは環境変数しか見ない。向き先を全部ローカルの偽物にする
         var env = new Dictionary<string, string>
         {
@@ -93,22 +95,52 @@ public static class AppHost
         Console.WriteLine($"[e2e] 偽 IdP/SMTP を上げた。.NET のアプリを {Url} で起動する");
         app = Process.Start(start) ?? throw new InvalidOperationException("dotnet run を起動できません");
 
-        await WaitHealthy();
+        await WaitHealthy(app, Url);
+
+        // saas のアプリ。店は前もって作り (登録の画面はまだ無い)、別の商品を入れておく
+        var saasDir = Path.Combine(tmp, "saas");
+        SaasSeed.Run(new Noren.Data.SaasConfig(SaasBase, Path.Combine(saasDir, "control.db"), Path.Combine(saasDir, "shops")));
+        var saasStart = App(configuration);
+        foreach (var (k, v) in new Dictionary<string, string>
+        {
+            ["PORT"] = "4176",
+            ["HOST"] = "127.0.0.1",
+            ["ASPNETCORE_ENVIRONMENT"] = "Production",
+            ["Logging__LogLevel__Default"] = "Warning",
+            ["NOREN_MODE"] = "saas",
+            ["SAAS_BASE_DOMAIN"] = SaasBase,
+            ["DB_PATH"] = Path.Combine(saasDir, "noren.db"),
+        }) saasStart.Environment[k] = v;
+        saas = Process.Start(saasStart) ?? throw new InvalidOperationException("dotnet run (saas) を起動できません");
+        await WaitHealthy(saas, "http://127.0.0.1:4176");
 
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();
-        Browser = await Playwright.Chromium.LaunchAsync();
+        // *.localhost は 127.0.0.1 へ (IPv6 の ::1 を先に試して待たない)
+        Browser = await Playwright.Chromium.LaunchAsync(new() { Args = ["--host-resolver-rules=MAP *.localhost 127.0.0.1"] });
     }
 
-    static async Task WaitHealthy()
+    static ProcessStartInfo App(string configuration)
+    {
+        var start = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = Root,
+            UseShellExecute = false,
+        };
+        foreach (var arg in new[] { "run", "--project", "src/Noren", "-c", configuration, "--no-build", "--no-launch-profile" })
+            start.ArgumentList.Add(arg);
+        return start;
+    }
+
+    static async Task WaitHealthy(Process process, string url)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(2) };
         var until = DateTime.UtcNow.AddSeconds(120);
         while (DateTime.UtcNow < until)
         {
-            if (app!.HasExited) throw new InvalidOperationException($"アプリが起動の途中で終わった (exit {app.ExitCode})");
+            if (process.HasExited) throw new InvalidOperationException($"アプリが起動の途中で終わった (exit {process.ExitCode})");
             try
             {
-                if ((await http.GetAsync($"{Url}/api/health")).IsSuccessStatusCode) return;
+                if ((await http.GetAsync($"{url}/api/health")).IsSuccessStatusCode) return;
             }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
             {
@@ -116,7 +148,7 @@ public static class AppHost
             }
             await Task.Delay(300);
         }
-        throw new TimeoutException($"{Url}/api/health が 120 秒のうちに返らない");
+        throw new TimeoutException($"{url}/api/health が 120 秒のうちに返らない");
     }
 
     [After(HookType.TestSession)]
@@ -124,10 +156,13 @@ public static class AppHost
     {
         if (Browser is not null) await Browser.CloseAsync();
         Playwright?.Dispose();
-        if (app is { HasExited: false })
+        foreach (var p in new[] { app, saas })
         {
-            app.Kill(entireProcessTree: true);
-            await app.WaitForExitAsync();
+            if (p is { HasExited: false })
+            {
+                p.Kill(entireProcessTree: true);
+                await p.WaitForExitAsync();
+            }
         }
         await Side.Stop();
     }

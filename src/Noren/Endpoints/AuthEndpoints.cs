@@ -22,13 +22,15 @@ public static class AuthEndpoints
 
     /// <summary>
     /// フォームの送信が自分のところからかを、Origin で確かめる。
-    /// 比べる相手は PUBLIC_URL の origin (無ければリクエストの origin)。Host ヘッダは信じない。
+    /// 比べる相手は <see cref="Site.Origin(HttpRequest)"/> (saas は店の正式な origin、single は PUBLIC_URL の origin で、無ければリクエストの origin)。Host ヘッダは信じない。
     /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からの POST には付かない
     /// </summary>
-    public static bool SameOrigin(HttpContext http) => SameOrigin(http, Env.Get("PUBLIC_URL"));
+    public static bool SameOrigin(HttpContext http) => Matches(http, Site.Origin(http.Request));
 
-    public static bool SameOrigin(HttpContext http, string? publicUrl) =>
-        http.Request.Headers.Origin.FirstOrDefault() is not { } origin || string.Equals(origin, Site.Origin(http.Request, publicUrl), StringComparison.OrdinalIgnoreCase);
+    public static bool SameOrigin(HttpContext http, string? publicUrl) => Matches(http, Site.Origin(http.Request, publicUrl));
+
+    static bool Matches(HttpContext http, string expected) =>
+        http.Request.Headers.Origin.FirstOrDefault() is not { } origin || string.Equals(origin, expected, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>クッキーからログイン中の人を読み、/admin と /staff を守る</summary>
     public static void UseAuthGate(this WebApplication app)

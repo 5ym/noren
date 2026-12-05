@@ -20,11 +20,19 @@ builder.WebHost.UseUrls($"http://{Env.Get("HOST") ?? "0.0.0.0"}:{port}");
 // ファイルのアップロード (PUT /admin/<slug>/files/<name>) は数百 MB になる。本文の大きさは縛らない
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = null);
 
-// セルフホスト (single) の店は 1 つ。店のデータは DI にリクエストごとに入る (Data/ShopContext.cs)
-var shop = SingleShop.FromEnvironment();
-var seedShop = shop.Current();
-new Products(seedShop.Db, seedShop.ProductsDir).SeedIfEmpty();
-builder.Services.AddNorenShop(shop);
+// 店の決め方。NOREN_MODE が無いか single なら店は 1 つ (今のまま)、saas なら Host から引く (docs/saas.md の「PR 8」)。
+// 店のデータは DI にリクエストごとに入る (Data/ShopContext.cs)
+var saas = SaasConfig.FromEnvironment();
+if (saas is null)
+{
+    var shop = SingleShop.FromEnvironment();
+    new Products(shop.Current.Db, shop.Current.ProductsDir).SeedIfEmpty();
+    builder.Services.AddNorenShop(shop);
+}
+else
+{
+    builder.Services.AddNorenShop(sp => Shops.Open(saas, sp.GetRequiredService<ILogger<Shops>>()));
+}
 builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
 var buyerLogin = BuyerLoginConfig.FromEnvironment();
 builder.Services.AddBuyerLogin(buyerLogin);
@@ -35,10 +43,10 @@ builder.Host.UseDefaultServiceProvider(o =>
     o.ValidateScopes = true;
     o.ValidateOnBuild = true;
 });
-// フォームの改ざん防止の鍵を DB と同じボリュームに置く。メモリだけだと、入れ替えのたびに開いていた画面のフォームが通らなくなる
+// フォームの改ざん防止の鍵を DB と同じボリュームに置く (saas は control の DB の横)。メモリだけだと、入れ替えのたびに開いていた画面のフォームが通らなくなる
 builder.Services.AddDataProtection()
     .SetApplicationName("noren")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(Env.Get("DB_PATH") ?? "data/noren.db"))!, "keys")));
+    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(saas?.ControlPath ?? Env.Get("DB_PATH") ?? "data/noren.db"))!, "keys")));
 builder.Services.AddRazorComponents();
 // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
 builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
@@ -53,30 +61,41 @@ builder.Services.Configure<ForwardedHeadersOptions>(o =>
 
 var app = builder.Build();
 
-foreach (var name in new[] { "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET" })
-    if (Env.Get(name) is null) app.Logger.LogWarning("{Name} が空です。カードなどのオンライン決済は動きません", name);
-// PUBLIC_URL が空だと、メールのリンク・OIDC の戻り先・Origin の確認を Host ヘッダから作る。
-// Host を偽られると他人宛のメールに別のドメインが載るので、本番では必ず入れる。AllowedHosts (Host の絞り込み) には頼らない。
-// 空で動いてよいのは手元 (ASPNETCORE_ENVIRONMENT=Development) だけで、それ以外は起動しない
-if (Env.Get("PUBLIC_URL") is not { } publicUrl)
+if (saas is not null)
 {
-    if (!app.Environment.IsDevelopment())
-        throw new InvalidOperationException("PUBLIC_URL が空です。このサイトの URL (https://shop.example など) を入れてください (空で動かせるのは ASPNETCORE_ENVIRONMENT=Development だけです)");
-    app.Logger.LogWarning("PUBLIC_URL が空です。メールのリンクはリクエストの Host から作ります (Development だけ)");
+    // control の DB をここで開く (版の移行に失敗すれば起動が止まる)
+    app.Services.GetRequiredService<IShopResolver>();
+    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。管理画面・スタッフ画面・/me・オンライン決済・メールの送信は、それぞれを店ごとにする PR まで閉じています");
 }
-// 間違ったまま動くと、最初の注文や Webhook で 500 になる。起動のときに止める
-else if (!Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https"))
-    throw new InvalidOperationException($"PUBLIC_URL が http(s) の URL ではありません: {publicUrl}");
-if (Env.Get("SMTP_HOST") is null)
-    app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します");
-if (!app.Services.GetRequiredService<OidcConfig>().Enabled)
-    app.Logger.LogWarning("OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET が揃っていません。管理画面とスタッフ画面は開けません");
-if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
-    app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店全体の上限だけ)");
-if (app.Services.GetRequiredService<BuyerOidcConfig>() is { Configured: true, Enabled: false })
-    app.Logger.LogWarning("BUYER_OIDC_* は BUYER_LOGIN=email のときだけ使います (アドレスをつなぐのにメールの確認が要るため)。買う人の OIDC は閉じています");
+else
+{
+    foreach (var name in new[] { "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET" })
+        if (Env.Get(name) is null) app.Logger.LogWarning("{Name} が空です。カードなどのオンライン決済は動きません", name);
+    // PUBLIC_URL が空だと、メールのリンク・OIDC の戻り先・Origin の確認を Host ヘッダから作る。
+    // Host を偽られると他人宛のメールに別のドメインが載るので、本番では必ず入れる。AllowedHosts (Host の絞り込み) には頼らない。
+    // 空で動いてよいのは手元 (ASPNETCORE_ENVIRONMENT=Development) だけで、それ以外は起動しない
+    if (Env.Get("PUBLIC_URL") is not { } publicUrl)
+    {
+        if (!app.Environment.IsDevelopment())
+            throw new InvalidOperationException("PUBLIC_URL が空です。このサイトの URL (https://shop.example など) を入れてください (空で動かせるのは ASPNETCORE_ENVIRONMENT=Development だけです)");
+        app.Logger.LogWarning("PUBLIC_URL が空です。メールのリンクはリクエストの Host から作ります (Development だけ)");
+    }
+    // 間違ったまま動くと、最初の注文や Webhook で 500 になる。起動のときに止める
+    else if (!Uri.TryCreate(publicUrl.Trim(), UriKind.Absolute, out var parsed) || parsed.Scheme is not ("http" or "https"))
+        throw new InvalidOperationException($"PUBLIC_URL が http(s) の URL ではありません: {publicUrl}");
+    if (Env.Get("SMTP_HOST") is null)
+        app.Logger.LogWarning("SMTP_HOST が空です。メールは送らず標準出力に出します");
+    if (!app.Services.GetRequiredService<OidcConfig>().Enabled)
+        app.Logger.LogWarning("OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET が揃っていません。管理画面とスタッフ画面は開けません");
+    if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
+        app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店全体の上限だけ)");
+    if (app.Services.GetRequiredService<BuyerOidcConfig>() is { Configured: true, Enabled: false })
+        app.Logger.LogWarning("BUYER_OIDC_* は BUYER_LOGIN=email のときだけ使います (アドレスをつなぐのにメールの確認が要るため)。買う人の OIDC は閉じています");
+}
 
 app.UseForwardedHeaders();
+// Host から店を決める。認証と門番は店のデータを使うので、それより前
+app.UseShop();
 // OIDC の戻り (/login/callback) をハンドラが受ける
 app.UseAuthentication();
 app.UseAuthGate();

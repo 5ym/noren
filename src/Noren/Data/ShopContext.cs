@@ -7,22 +7,41 @@ namespace Noren.Data;
 /// DI ではリクエストごと (scoped) にだけ入れ、<see cref="Db"/> そのものは DI に入れない。
 /// こうしておくと、店のデータのクラスは DI の上で「今の店」の DB しか受け取れない。
 /// </summary>
-public sealed class ShopContext(string id, Db db, string productsDir)
+public sealed class ShopContext(string id, Db db, string productsDir, string? origin = null)
 {
     /// <summary>セルフホスト (single) の店の id。</summary>
     public const string DefaultId = "default";
+
+    /// <summary>入口 (<see cref="ShopServices.UseShop"/>) が店を置く HttpContext.Items のキー</summary>
+    const string ItemKey = "noren.shop";
 
     public string Id { get; } = id;
     public Db Db { get; } = db;
     /// <summary>商品のファイルと画像の置き場 (PRODUCTS_DIR)。</summary>
     public string ProductsDir { get; } = productsDir;
+    /// <summary>店の正式な origin (saas)。single は null で、今の PUBLIC_URL の道を使う (<see cref="Site.Origin(HttpRequest)"/>)</summary>
+    public string? Origin { get; } = origin;
+
+    /// <summary>入口が決めた、このリクエストの店。決まっていなければ null</summary>
+    public static ShopContext? Of(HttpContext? http) => http?.Items[ItemKey] as ShopContext;
+
+    internal void Attach(HttpContext http) => http.Items[ItemKey] = this;
 }
+
+/// <summary>Host から引いた結果。Shop も RedirectTo も無ければ、店にならない Host (404)</summary>
+public readonly record struct ShopLookup(ShopContext? Shop, string? RedirectTo);
 
 /// <summary>リクエストの店を決める。入口の 1 か所だけがこれを使う (docs/saas.md の 1「店をまたいで見えないことの守り方」)。</summary>
 public interface IShopResolver
 {
-    /// <summary>今のリクエストの店。決まらないときは例外 (店の DB に触らせない)。</summary>
-    ShopContext Current();
+    /// <summary>リクエストの Host から店を引く。入口 (<see cref="ShopServices.UseShop"/>) だけが呼ぶ</summary>
+    ShopLookup Find(HttpRequest request);
+
+    /// <summary>
+    /// Host 以外で店を開く唯一の道 (docs/saas.md の「PR 8」)。shopId は control の信頼できる行から引いたものだけを渡し、
+    /// リクエストの値から作らない。知らない店は例外。呼んでよい型はテスト (ShopContextTests) の一覧で縛る
+    /// </summary>
+    ShopContext ForBackground(string shopId, string reason);
 }
 
 /// <summary>セルフホスト (single)。いつも同じ 1 つの店 (DB_PATH と PRODUCTS_DIR)。</summary>
@@ -30,7 +49,12 @@ public sealed class SingleShop(Db db, string productsDir) : IShopResolver
 {
     readonly ShopContext shop = new(ShopContext.DefaultId, db, productsDir);
 
-    public ShopContext Current() => shop;
+    public ShopContext Current => shop;
+
+    public ShopLookup Find(HttpRequest request) => new(shop, null);
+
+    public ShopContext ForBackground(string shopId, string reason) =>
+        shopId == ShopContext.DefaultId ? shop : throw new ShopException($"店が見つかりません: {shopId}");
 
     /// <summary>環境変数 DB_PATH・PRODUCTS_DIR の店。</summary>
     public static SingleShop FromEnvironment() => new(Db.FromEnvironment(), Products.DirFromEnvironment());
@@ -40,12 +64,17 @@ public static class ShopServices
 {
     /// <summary>
     /// 店のデータと、それを使うサービスを DI に入れる。店のデータを使うものは全部 scoped (リクエストごと) で、
-    /// 今の店 (<see cref="IShopResolver.Current"/>) から作る。店に依らないもの (Stripe の API・メールの送り手・通知) は singleton。
+    /// 入口が決めた今の店 (<see cref="ShopContext.Of"/>) から作る。店に依らないもの (Stripe の API・メールの送り手・通知) は singleton。
     /// </summary>
-    public static IServiceCollection AddNorenShop(this IServiceCollection services, IShopResolver resolver)
+    public static IServiceCollection AddNorenShop(this IServiceCollection services, IShopResolver resolver) =>
+        services.AddNorenShop(_ => resolver);
+
+    public static IServiceCollection AddNorenShop(this IServiceCollection services, Func<IServiceProvider, IShopResolver> resolver)
     {
         services.AddSingleton(resolver);
-        services.AddScoped(sp => sp.GetRequiredService<IShopResolver>().Current());
+        services.AddHttpContextAccessor();
+        services.AddScoped(sp => ShopContext.Of(sp.GetRequiredService<IHttpContextAccessor>().HttpContext)
+            ?? throw new InvalidOperationException("このリクエストの店が決まっていません (入口の UseShop を通っていない)"));
         services.AddScoped(sp => new Products(sp.GetRequiredService<ShopContext>().Db, sp.GetRequiredService<ShopContext>().ProductsDir));
         services.AddScoped(sp => new Settings(sp.GetRequiredService<ShopContext>().Db));
         services.AddScoped(sp => new Orders(sp.GetRequiredService<ShopContext>().Db));
@@ -61,4 +90,37 @@ public static class ShopServices
         services.AddScoped<IMailSender, SmtpSender>();
         return services;
     }
+
+    /// <summary>
+    /// 入口。Host から店を決め、HttpContext.Items に置く。認証より前に置く。
+    /// /api/health だけは店を決めずにここで答える。正式でない Host は 301、店にならない Host は 404 (店を使う /not-found の画面は出さない)
+    /// </summary>
+    public static void UseShop(this IApplicationBuilder app) => app.Use(async (http, next) =>
+    {
+        // 生きているかの確認は Host に依らずここで答える (後ろの門番は店を使うので通さない)
+        if (http.Request.Path.Equals("/api/health", StringComparison.OrdinalIgnoreCase))
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            await http.Response.WriteAsJsonAsync(new { status = "ok" });
+            return;
+        }
+        var found = http.RequestServices.GetRequiredService<IShopResolver>().Find(http.Request);
+        if (found.RedirectTo is { } to)
+        {
+            // 店が古い slug に戻すことがあるので、ブラウザに 301 を覚えさせない (覚えた 301 と今の 301 が輪になる)
+            http.Response.Headers.CacheControl = "no-store";
+            http.Response.StatusCode = StatusCodes.Status301MovedPermanently;
+            http.Response.Headers.Location = to;
+            return;
+        }
+        if (found.Shop is not { } shop)
+        {
+            http.Response.StatusCode = StatusCodes.Status404NotFound;
+            http.Response.ContentType = "text/plain; charset=utf-8";
+            await http.Response.WriteAsync("Not Found");
+            return;
+        }
+        shop.Attach(http);
+        await next(http);
+    });
 }

@@ -4,7 +4,7 @@ using Noren.Services;
 
 namespace Noren.Endpoints;
 
-/// <summary>画面ではない URL (生きているかの確認・Webhook・ダウンロード・商品画像)。</summary>
+/// <summary>画面ではない URL (Webhook・ダウンロード・商品画像)。</summary>
 public static class PublicEndpoints
 {
     /// <summary>Webhook の本文の上限 (1 MB)</summary>
@@ -18,12 +18,6 @@ public static class PublicEndpoints
 
     public static void MapPublic(this WebApplication app)
     {
-        app.MapGet("/api/health", (HttpContext http) =>
-        {
-            http.Response.Headers.CacheControl = "no-store";
-            return Results.Json(new { status = "ok" });
-        });
-
         // Stripe のダッシュボードの Webhook 先。扱うイベントは Services/Checkout.cs の Webhook
         app.MapPost("/api/stripe/webhook", async (HttpContext http, Webhook webhook) =>
         {

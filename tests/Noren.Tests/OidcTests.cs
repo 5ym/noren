@@ -208,6 +208,7 @@ public class OidcLoginTests
             b.Services.AddNorenShop(new SingleShop(f.Db, Path.Combine(f.Dir, "products")));
             b.Services.AddNorenOidc(new OidcConfig { Issuer = idp.Issuer, ClientId = ClientId, ClientSecret = ClientSecret });
             var app = b.Build();
+            app.UseShop();
             app.UseAuthentication();
             app.UseAuthGate();
             app.MapAuth();

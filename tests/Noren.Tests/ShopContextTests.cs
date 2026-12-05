@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Noren.Data;
 using Noren.Domain;
@@ -19,11 +20,14 @@ public class ShopContextTests
         typeof(Downloads), typeof(Deliverer), typeof(Checkout), typeof(Webhook), typeof(IMailSender),
     ];
 
-    /// <summary>店をテストの中で切り替えられる resolver (SaaS で Host ごとに店が変わるのと同じ形)。</summary>
-    sealed class SwitchShop(ShopContext first) : IShopResolver
+    /// <summary>入口 (UseShop) が店を置いたリクエストと同じ形のスコープを作る</summary>
+    static IServiceScope Scope(ServiceProvider sp, ShopContext shop)
     {
-        public ShopContext Shop { get; set; } = first;
-        public ShopContext Current() => Shop;
+        var scope = sp.CreateScope();
+        var http = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        shop.Attach(http);
+        sp.GetRequiredService<IHttpContextAccessor>().HttpContext = http;
+        return scope;
     }
 
     static ServiceCollection Services(IShopResolver resolver)
@@ -54,15 +58,29 @@ public class ShopContextTests
     }
 
     [Test]
-    public async Task SingleShopはいつも同じ店を返し_リクエストごとにDbを作らない()
+    public async Task SingleShopはHostに依らずいつも同じ店を返す()
+    {
+        using var f = new Fixture();
+        var single = new SingleShop(f.Db, Path.Combine(f.Dir, "products"));
+        var a = new DefaultHttpContext();
+        a.Request.Host = new HostString("shop.example");
+        var b = new DefaultHttpContext();
+        b.Request.Host = new HostString("evil.example");
+        var first = single.Find(a.Request).Shop;
+        await Assert.That(single.Find(b.Request).Shop).IsSameReferenceAs(first);
+        await Assert.That(first!.Db).IsSameReferenceAs(f.Db);
+        await Assert.That(single.ForBackground(ShopContext.DefaultId, "test")).IsSameReferenceAs(first);
+        await Assert.That(() => single.ForBackground("other", "test")).Throws<ShopException>();
+    }
+
+    [Test]
+    public async Task 入口が店を置いていないリクエストでは店のデータを作らない()
     {
         using var f = new Fixture();
         using var sp = Build(Services(new SingleShop(f.Db, Path.Combine(f.Dir, "products"))));
-        using var a = sp.CreateScope();
-        using var b = sp.CreateScope();
-        var first = a.ServiceProvider.GetRequiredService<ShopContext>();
-        await Assert.That(b.ServiceProvider.GetRequiredService<ShopContext>()).IsSameReferenceAs(first);
-        await Assert.That(first.Db).IsSameReferenceAs(f.Db);
+        using var scope = sp.CreateScope();
+        sp.GetRequiredService<IHttpContextAccessor>().HttpContext = new DefaultHttpContext { RequestServices = scope.ServiceProvider };
+        await Assert.That(() => scope.ServiceProvider.GetRequiredService<Orders>()).Throws<InvalidOperationException>();
     }
 
     [Test]
@@ -73,7 +91,7 @@ public class ShopContextTests
         using var sp = Build(Services(new SingleShop(f.Db, Path.Combine(f.Dir, "products"))));
         // 外 (root) から店のデータを取ろうとすると断られる。リクエストの外で店のデータに触る道が無い
         await Assert.That(() => sp.GetRequiredService<Orders>()).Throws<InvalidOperationException>();
-        using var scope = sp.CreateScope();
+        using var scope = Scope(sp, new SingleShop(f.Db, Path.Combine(f.Dir, "products")).Current);
         foreach (var type in ShopData)
         {
             await Assert.That(scope.ServiceProvider.GetService(type)).IsNotNull().Because(type.Name);
@@ -97,10 +115,9 @@ public class ShopContextTests
 
         var shopA = new ShopContext("a", a.Db, Path.Combine(a.Dir, "products"));
         var shopB = new ShopContext("b", b.Db, Path.Combine(b.Dir, "products"));
-        var resolver = new SwitchShop(shopA);
-        using var sp = Build(Services(resolver));
+        using var sp = Build(Services(new SingleShop(a.Db, Path.Combine(a.Dir, "products"))));
 
-        using (var scope = sp.CreateScope())
+        using (var scope = Scope(sp, shopA))
         {
             var s = scope.ServiceProvider;
             await Assert.That(s.GetRequiredService<Products>().Get("same")!.Name).IsEqualTo("店 A の商品");
@@ -112,8 +129,7 @@ public class ShopContextTests
             await Assert.That(s.GetRequiredService<Orders>().ByCode(orderB.Code)).IsNull();
         }
 
-        resolver.Shop = shopB;
-        using (var scope = sp.CreateScope())
+        using (var scope = Scope(sp, shopB))
         {
             var s = scope.ServiceProvider;
             await Assert.That(s.GetRequiredService<Products>().Get("same")!.Name).IsEqualTo("店 B の商品");
@@ -156,6 +172,24 @@ public class ShopContextTests
             .ToList();
         await Assert.That(Directory.Exists(data)).IsTrue();
         await Assert.That(Join.Of(offenders)).IsEqualTo("");
+    }
+
+    /// <summary>Host 以外で店を開いてよい型 (src/Noren からの相対パス)。足すときは、渡す shopId が control の行から来ることを確かめてから</summary>
+    static readonly string[] BackgroundCallers = [];
+
+    [Test]
+    public async Task ForBackgroundを呼ぶのは一覧の型だけ()
+    {
+        var src = Path.GetFullPath(Path.Combine(Here(), "..", "..", "src", "Noren"));
+        string[] definitions = [Path.Combine("Data", "ShopContext.cs"), Path.Combine("Data", "Shops.cs")];
+        var callers = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
+            .Where(p => p.EndsWith(".cs", StringComparison.Ordinal) || p.EndsWith(".razor", StringComparison.Ordinal))
+            .Select(p => Path.GetRelativePath(src, p))
+            .Where(p => !p.StartsWith("obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !p.StartsWith("bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .Where(p => !definitions.Contains(p) && File.ReadAllText(Path.Combine(src, p)).Contains("ForBackground", StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToList();
+        await Assert.That(Join.Of(callers)).IsEqualTo(Join.Of(BackgroundCallers));
     }
 
     static string Here([CallerFilePath] string path = "") => Path.GetDirectoryName(path)!;
