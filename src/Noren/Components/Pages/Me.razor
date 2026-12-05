@@ -221,14 +221,29 @@
     }
 
     /// <summary>
-    /// 確かめたアドレスでログインする。確認を始めたときの買う人がいまの控えの人なら、ログインし直す代わりにアドレスをつなぐ
-    /// (つなげなければ、ふつうのログイン)
+    /// 確かめたアドレスでログインする。アドレスをつなぐための確認なら、いまの控えがその人で、まだ 10 分のうちのときだけつなぐ。
+    /// つなげなければ、黙ってメールの人に替えず、そう伝える
     /// </summary>
     void SignIn(Buyers.Verified verified)
     {
         var b = buyers!;
-        var token = verified.LinkBuyerId is { } id && buyer?.Id == id ? b.Link(id, verified.Email, Shop.Id) : null;
-        token ??= b.SignIn(verified.Email, Shop.Id);
+        string? token;
+        if (verified.LinkBuyerId is { } id)
+        {
+            token = buyer is not null && buyer.Id == id && Buyers.CanLink(buyer) ? b.Link(id, verified.Email, Shop.Id) : null;
+            if (token is null)
+            {
+                message = $"アドレスをつなげませんでした (10 分を過ぎたか、もうつないであります)。{OidcConfig.Name} でログインし直してからつなぐか、ログアウトしてメールでログインしてください";
+                tone = "err";
+                askCode = false;
+                Http.Response.StatusCode = 400;
+                return;
+            }
+        }
+        else
+        {
+            token = b.SignIn(verified.Email, Shop.Id);
+        }
         b.SignOut(Http.Request.Cookies[Buyers.Cookie]);
         Http.Response.Cookies.Delete(Buyers.BindCookie, new CookieOptions { Path = "/" });
         Http.Response.Cookies.Append(Buyers.Cookie, token, Sessions.CookieOptions(Http.Request, Buyers.Ttl));

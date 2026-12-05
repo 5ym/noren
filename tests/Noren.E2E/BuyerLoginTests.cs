@@ -11,6 +11,8 @@ namespace Noren.E2E;
 public partial class BuyerLoginTests : E2ETest
 {
     const string Me = "me-buyer@example.test";
+    /// <summary>OIDC の人につなぐアドレス (ほかのテストのアドレスと分ける。テストの順で一覧が変わらないように)</summary>
+    const string Linked = "me-linked@example.test";
 
     [Before(Class)]
     public static async Task Orders()
@@ -20,7 +22,7 @@ public partial class BuyerLoginTests : E2ETest
         await Helpers.CreateProduct(page, "e2e-me", "マイページの品", 700);
         await Helpers.UploadFile(page, "data.zip", "zip bytes");
         // 自分の注文 (アドレスは大文字まじり) と、他人の注文
-        foreach (var email in new[] { "Me-Buyer@Example.test", "someone-else@example.test" })
+        foreach (var email in new[] { "Me-Buyer@Example.test", "someone-else@example.test", Linked })
         {
             await page.GotoAsync("/items/e2e-me");
             var session = await Helpers.StartCheckout(page);
@@ -117,13 +119,13 @@ public partial class BuyerLoginTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "マイページの品" })).ToHaveCountAsync(1);
 
         // 10 分のうちは、アドレスをつなげる。つなぐとそのアドレスの注文も出る
-        await Page.GetByLabel("ご注文のときのメールアドレス").FillAsync(Me);
+        await Page.GetByLabel("ご注文のときのメールアドレス").FillAsync(Linked);
         await Page.GetByRole(AriaRole.Button, new() { Name = "確認のメールを送る" }).ClickAsync();
         Mail? mail = null;
-        await Helpers.Eventually(() => Task.FromResult((mail = Helpers.LastMailTo(Me)) is not null), "確認のメール");
+        await Helpers.Eventually(() => Task.FromResult((mail = Helpers.LastMailTo(Linked)) is not null), "確認のメール");
         await Page.GetByLabel("メールの 6 桁のコード").FillAsync(CodeIn().Match(mail!.Text).Groups[1].Value);
         await Page.GetByRole(AriaRole.Button, new() { Name = "つなぐ" }).ClickAsync();
-        await Expect(Page.GetByText($"{Me} でログインしています")).ToBeVisibleAsync();
+        await Expect(Page.GetByText($"{Linked} でログインしています")).ToBeVisibleAsync();
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "マイページの品" })).ToHaveCountAsync(2);
     }
 
