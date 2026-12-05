@@ -50,6 +50,9 @@ public static partial class Side
     /// <summary>偽 Stripe が作った Checkout の Session</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Sessions = new();
 
+    /// <summary>偽 Stripe の Charge (GET /v1/charges/{id} で返す)。キーはパス</summary>
+    static readonly ConcurrentDictionary<string, JsonObject> Objects = new();
+
     static readonly Lock Gate = new();
     static readonly List<Mail> MailBox = [];
     static readonly List<string> PostBox = [];
@@ -77,6 +80,9 @@ public static partial class Side
     {
         lock (Gate) PostBox.Clear();
     }
+
+    /// <summary>偽 Stripe に Charge を置く (path は /v1/charges/ch_… など)</summary>
+    public static void PutObject(string path, JsonObject obj) => Objects[path] = (JsonObject)obj.DeepClone();
 
     /// <summary>偽 Stripe の Session の写し</summary>
     public static JsonObject Session(string id) =>
@@ -223,6 +229,21 @@ public static partial class Side
             case "/v1/checkout/sessions" when HttpMethods.IsPost(req.Method):
                 await CreateSession(http);
                 return;
+            case "/v1/checkout/sessions" when HttpMethods.IsGet(req.Method):
+                {
+                    // PaymentIntent から Session を引く (返金のイベントから注文を探すとき)
+                    var pi = req.Query["payment_intent"].ToString();
+                    var data = new JsonArray();
+                    foreach (var s in Sessions.Values)
+                    {
+                        lock (s)
+                        {
+                            if (s["payment_intent"]?.GetValue<string>() == pi) data.Add(s.DeepClone());
+                        }
+                    }
+                    await Text(http, new JsonObject { ["object"] = "list", ["data"] = data }.ToJsonString(), type: "application/json");
+                    return;
+                }
             case "/hooks/notify" when HttpMethods.IsPost(req.Method):
                 {
                     var post = JsonNode.Parse(await Body(req));
@@ -240,6 +261,11 @@ public static partial class Side
                 await Text(http, json, type: "application/json");
             }
             else await Json(http, new { error = new { type = "invalid_request_error", message = "No such session" } }, 404);
+            return;
+        }
+        if (Objects.TryGetValue(p, out var stored) && HttpMethods.IsGet(req.Method))
+        {
+            await Text(http, stored.ToJsonString(), type: "application/json");
             return;
         }
         if (PaymentIntentPath().Match(p) is { Success: true } pm && HttpMethods.IsGet(req.Method))
@@ -286,7 +312,11 @@ public static partial class Side
             ["payment_intent"] = null,
             ["customer_details"] = null,
             ["client_reference_id"] = form["client_reference_id"].ToString(),
-            ["metadata"] = new JsonObject { ["order"] = form["metadata[order]"].ToString(), ["origin"] = form["metadata[origin]"].ToString() },
+            ["metadata"] = new JsonObject
+            {
+                ["order"] = form["metadata[order]"].ToString(),
+                ["origin"] = form["metadata[origin]"].ToString(),
+            },
             ["success_url"] = form["success_url"].ToString().Replace("{CHECKOUT_SESSION_ID}", id, StringComparison.Ordinal),
             ["cancel_url"] = form["cancel_url"].ToString(),
             ["line_items"] = names,

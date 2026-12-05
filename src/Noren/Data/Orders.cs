@@ -9,7 +9,7 @@ public sealed class Orders(Db db)
     const string Cols =
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
-        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy";
+        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -51,6 +51,38 @@ public sealed class Orders(Db db)
     public Order? ByToken(string token) => One("token", token);
     public Order? ByCode(string code) => One("code", code);
     public Order? BySession(string sessionId) => One("sessionId", sessionId);
+
+    /// <summary>返金のイベントから引く。1 つの PaymentIntent は 1 つの注文にしか書かない (AttachPaymentIntent)</summary>
+    public Order? ByPaymentIntent(string paymentIntentId)
+    {
+        using var c = db.Open();
+        var o = c.Query<Order>($"SELECT {Cols} FROM purchase WHERE paymentIntentId = @paymentIntentId ORDER BY id LIMIT 1", new { paymentIntentId }).SingleOrDefault();
+        return o is null ? null : WithItems(c, [o])[0];
+    }
+
+    /// <summary>支払いの PaymentIntent を書く。もう別の値が入っていれば書き換えない</summary>
+    public void AttachPaymentIntent(long id, string paymentIntentId) =>
+        Run("UPDATE purchase SET paymentIntentId = @paymentIntentId WHERE id = @id AND paymentIntentId IS NULL", new { id, paymentIntentId });
+
+    /// <summary>
+    /// 全額の返金 (full。呼び手が Stripe から取り直した charge で決める) なら注文を「返金済み」にする。
+    /// 決済前・入金待ちの注文も (納品のメールより先に返金が届いた・メールの再送の間に返した)。
+    /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を「決済前」に戻す (呼び手が Stripe の Session で決済の完了と同じ道を通し直す)。
+    /// 状態がどう変わったか (refunded・unrefunded・null) を返す
+    /// </summary>
+    public string? SetRefunded(long id, bool full) =>
+        db.Tx((c, tx) =>
+        {
+            if (c.Execute(
+                    "UPDATE purchase SET status = 'refunded' WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
+                    new { id, full }, tx) > 0)
+                return Status.Refunded;
+            return c.Execute(
+                    "UPDATE purchase SET status = 'open' WHERE id = @id AND NOT @full AND status = 'refunded'",
+                    new { id, full }, tx) > 0
+                ? "unrefunded"
+                : null;
+        });
 
     /// <summary>1 つのトランザクションで注文と明細を書く。合計はここで数える。</summary>
     public Order Create(NewOrder input)
@@ -130,7 +162,7 @@ public sealed class Orders(Db db)
     /// 送れなかったら ReleaseMail で戻し、次の再送で送り直す。
     /// </summary>
     public bool ClaimMail(long id) =>
-        Run("UPDATE purchase SET mailedAt = @now WHERE id = @id AND mailedAt IS NULL", new { id, now = Clock.Now() }) > 0;
+        Run("UPDATE purchase SET mailedAt = @now WHERE id = @id AND mailedAt IS NULL AND status = 'paid'", new { id, now = Clock.Now() }) > 0;
 
     public void ReleaseMail(long id) => Run("UPDATE purchase SET mailedAt = NULL WHERE id = @id", new { id });
 

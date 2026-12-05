@@ -10,6 +10,7 @@ namespace Noren.Domain;
 ///   paid    … 支払い済み (無料の申し込みも含む)
 ///   failed  … 入金されずに終わった (コンビニの払込期限切れなど)
 ///   expired … 決済画面のまま失効した
+///   refunded … 全額を返金した (店が Stripe のダッシュボードで返したものを Webhook で知る)
 /// </summary>
 public static class Status
 {
@@ -19,6 +20,7 @@ public static class Status
     public const string Paid = "paid";
     public const string Failed = "failed";
     public const string Expired = "expired";
+    public const string Refunded = "refunded";
 
     public static string Label(string s) => s switch
     {
@@ -28,6 +30,7 @@ public static class Status
         Paid => "支払い済み",
         Failed => "未入金で終了",
         Expired => "失効",
+        Refunded => "返金済み",
         _ => s,
     };
 
@@ -106,6 +109,8 @@ public sealed record Order
     /// <summary>会場で渡した (物販は受け取り、チケットは入場) とき</summary>
     public long? HandedAt { get; init; }
     public string? HandedBy { get; init; }
+    /// <summary>Stripe の PaymentIntent。返金のイベントは Session ID を持たないので、これで注文を引く</summary>
+    public string? PaymentIntentId { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>

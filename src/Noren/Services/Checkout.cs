@@ -52,8 +52,7 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
 
     /// <summary>
     /// 「購入」。注文を「決済前」(open) で先に記録してから Stripe Checkout の Session を作り、
-    /// その URL を返す。明細と値段はこちらの DB が持ち、Webhook は metadata の注文番号だけを頼りに
-    /// 状態を進める (Webhook.cs)。カートは無く、1 つの商品を種類ごとの数量で買う。
+    /// その URL を返す。明細と値段はこちらの DB が持ち、Webhook は Session ID で注文を引いて金額を照らす。カートは無く、1 つの商品を種類ごとの数量で買う。
     /// </summary>
     public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin)
     {
@@ -71,6 +70,8 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             {
                 new("mode", "payment"),
                 new("locale", "ja"),
+                // 客の通貨への自動の換算 (Adaptive Pricing) を切る。換算されると amount_total が円でなくなり、Webhook で金額を照らせない
+                new("adaptive_pricing[enabled]", "false"),
             };
             for (var i = 0; i < order.Items.Count; i++)
             {
@@ -88,12 +89,12 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             form.Add(new("client_reference_id", id));
             // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
             // そのリクエストからはこのサイトのホスト名が分からない
-            form.Add(new("metadata[order]", id));
             form.Add(new("metadata[origin]", origin));
             form.Add(new("success_url", $"{origin}/thanks?session_id={{CHECKOUT_SESSION_ID}}"));
             form.Add(new("cancel_url", $"{origin}/items/{product.Slug}"));
             var session = await stripe.CreateCheckoutSession(form);
             var url = session.Str("url") ?? throw new StripeException("Checkout の URL がありません", 200);
+            // Session ID を注文に書いてから URL を返す (逆にすると、書く前に落ちたときに客が払えて、Webhook で注文を引けない)
             orders.AttachSession(order.Id, session.Str("id")!);
             return url;
         }
@@ -116,7 +117,10 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     ///   async_payment_succeeded … 入金待ちだった注文が支払われた
     ///   async_payment_failed    … 入金されずに終わった (コンビニの払込期限切れなど)
     ///   expired                 … 決済画面のまま失効した (24 時間)
-    /// Stripe のダッシュボードで Webhook にこの 4 つを登録しておく。
+    /// 扱う返金のイベント (店が Stripe のダッシュボードで返した)。
+    ///   charge.refunded        … 返した。全額なら注文を「返金済み」にし、ダウンロードと受け渡しを止める
+    ///   refund.updated         … 返金が失敗・取り消された (charge.refund.updated は一部の決済手段でしか来ない)。全額でなくなれば「返金済み」から戻す
+    /// Stripe のダッシュボードで Webhook にこの 6 つを登録しておく (docs/deploy.md)。
     /// </summary>
     static readonly HashSet<string> Handled =
     [
@@ -124,6 +128,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         "checkout.session.async_payment_succeeded",
         "checkout.session.async_payment_failed",
         "checkout.session.expired",
+        "charge.refunded",
+        "refund.updated",
     ];
 
     /// <summary>
@@ -145,13 +151,122 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         }
     }
 
-    /// <summary>metadata の注文番号で引く。無ければ Session ID で</summary>
-    Order? FindOrder(JsonNode session)
+    /// <summary>
+    /// Session の注文を Session ID で引く (docs/saas.md の「第 1 段」)。metadata の注文番号は使わない
+    /// (番号だけを信じると、同じ Stripe のアカウントで作った別の Checkout に番号を書き写せば注文が進んでしまう)。
+    /// Checkout.Start は Session ID を注文に書いてから決済画面の URL を返すので、Session ID の無い注文の Session で客が払うことは無い
+    /// </summary>
+    Order? FindOrder(JsonNode session) => session.Str("id") is { } sid ? orders.BySession(sid) : null;
+
+    /// <summary>
+    /// 返金のイベントの注文を引く。PaymentIntent を書いてある注文はそれで、
+    /// 無ければ (書く前の注文) Stripe で PaymentIntent の Session を引いて、その Session ID で引く。
+    /// </summary>
+    async Task<Order?> FindOrderByPaymentIntent(string paymentIntentId)
     {
-        var byId = long.TryParse(session["metadata"].Str("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) && id > 0
-            ? orders.ById(id)
-            : null;
-        return byId ?? (session.Str("id") is { } sid ? orders.BySession(sid) : null);
+        if (orders.ByPaymentIntent(paymentIntentId) is { } order) return order;
+        var session = await stripe.FindSessionByPaymentIntent(paymentIntentId);
+        if (session?.Str("id") is not { } sid || orders.BySession(sid) is not { } bySession) return null;
+        orders.AttachPaymentIntent(bySession.Id, paymentIntentId);
+        return bySession;
+    }
+
+    /// <summary>
+    /// 返金は 1 つずつ扱う。取り直しと書き込みの間に別のイベントが割り込むと、先に取った古い状態があとから書かれて残るため。
+    /// プロセスの中は 1 つの錠で守る。入れ替えの数秒間は古いプロセスも同じ DB に書くので、書いたあとに charge をもう一度取り、
+    /// 書いた状態と違えば (間に別のプロセスが古い状態を書いた) 扱い直す (3 回まで)
+    /// </summary>
+    static readonly SemaphoreSlim RefundGate = new(1, 1);
+
+    /// <summary>charge.refunded は charge、refund.updated は refund (charge の id を持つ)</summary>
+    static string? ChargeId(string type, JsonNode obj) => type == "refund.updated" ? obj.Str("charge") : obj.Str("id");
+
+    /// <summary>全額を返したか。注文の額ではなく、Stripe が実際に受けた charge の額と比べる</summary>
+    static bool IsFull(JsonNode charge)
+    {
+        var amount = charge.Long("amount") ?? 0;
+        return (charge["refunded"] is JsonValue r && r.TryGetValue<bool>(out var b) && b) || (amount > 0 && (charge.Long("amount_refunded") ?? 0) >= amount);
+    }
+
+    async Task<(int Status, string Body)> HandleRefund(string type, JsonNode obj, string fallbackOrigin)
+    {
+        await RefundGate.WaitAsync();
+        try
+        {
+            for (var i = 0; ; i++)
+            {
+                var (status, body, full) = await HandleRefundInOrder(type, obj, fallbackOrigin);
+                if (full is null || i == 2) return (status, body);
+                try
+                {
+                    if (IsFull(await stripe.GetCharge(ChargeId(type, obj)!)) == full) return (status, body);
+                }
+                catch (Exception e)
+                {
+                    log.LogWarning(e, "返金を書いたあとの確かめができませんでした: {Type}", type);
+                    return (status, body);
+                }
+                log.LogWarning("返金の状態が書いている間に変わったので扱い直します: {Type}", type);
+            }
+        }
+        finally
+        {
+            RefundGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// 全額の返金で注文を「返金済み」にし、ダウンロードと受け渡しを止める (docs/saas.md の「第 1 段」)。一部の返金では何も変えない。
+    /// 返した額は持たない (Stripe のダッシュボードで見る)。客へのメールは送らない (返金の知らせは Stripe が客に送る)
+    /// </summary>
+    async Task<(int Status, string Body, bool? Full)> HandleRefundInOrder(string type, JsonNode obj, string fallbackOrigin)
+    {
+        // 本文の値は使わず、Stripe から今の charge を取り直す (二度来る・順番が入れ替わる・返金が失敗する、のどれでも今の状態になる)
+        string? paymentIntent;
+        bool full;
+        Order? order;
+        JsonObject? reopen = null;
+        try
+        {
+            if (ChargeId(type, obj) is not { } chargeId) return (200, "ignored", null);
+            var charge = await stripe.GetCharge(chargeId);
+            paymentIntent = charge.Str("payment_intent");
+            full = IsFull(charge);
+            if (paymentIntent is null) return (200, "ignored", null);
+            order = await FindOrderByPaymentIntent(paymentIntent);
+            // 全額でなくなった「返金済み」の注文と、まだ納品していない注文は、状態を手元で決めず、Stripe の Session を取り直して決済の完了と同じ道で評価し直す
+            // (返金済みの間に completed が来て納品していない、などでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる。
+            // 評価し直しのメールが失敗して再送されたときも同じ道を通す
+            if (order is not null && !full
+                && (order.Status is Status.Refunded or Status.Open || (order.Status == Status.Paid && order.MailedAt is null)))
+                reopen = await stripe.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
+        }
+        catch (Exception e)
+        {
+            // Stripe に聞けなかった。再送で引き直す
+            log.LogWarning(e, "返金を Stripe で引けませんでした: {Type}", type);
+            return (500, "lookup failed", null);
+        }
+        if (order is null)
+        {
+            // このアプリで作った決済ではない (同じ Stripe を別の用途にも使っている)
+            log.LogInformation("注文の無い {Type}: {PaymentIntent}", type, paymentIntent);
+            return (200, "unknown payment", null);
+        }
+        var what = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {order.Email ?? "(メール不明)"}";
+        var changed = orders.SetRefunded(order.Id, full);
+        if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
+        else if (changed == "unrefunded")
+        {
+            log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
+            notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します {what}");
+        }
+        if (changed != Status.Refunded && reopen is not null)
+        {
+            var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
+            return (status, $"{changed ?? "reevaluated"}: {body}", status == 200 ? full : null);
+        }
+        return (200, changed ?? (full ? "already refunded" : "not fully refunded"), full);
     }
 
     /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>
@@ -195,6 +310,13 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (type is null || !Handled.Contains(type)) return (200, "ignored");
         var session = ev?["data"]?["object"];
         if (session is null) return (200, "ignored");
+        if (type is "charge.refunded" or "refund.updated") return await HandleRefund(type, session, fallbackOrigin);
+        return await HandleSession(type, session, fallbackOrigin);
+    }
+
+    /// <summary>Checkout Session のイベント。返金の取り消しで Stripe から取り直した Session もここで評価し直す</summary>
+    async Task<(int Status, string Body)> HandleSession(string type, JsonNode session, string fallbackOrigin)
+    {
         var order = FindOrder(session);
         var email = session["customer_details"].Str("email");
         var what = order is null ? "(注文不明)" : string.Join("・", order.Items.Select(i => i.Label));
@@ -204,6 +326,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
 
         if (order is null)
         {
+            // 払われずに終わった Session (URL を渡す前に作り直した・同じ Stripe の別の用途) は、知らせずに捨てる
+            if (type is "checkout.session.async_payment_failed" or "checkout.session.expired")
+            {
+                log.LogInformation("注文の無い {Type}: {Session}", type, session.Str("id"));
+                return (200, "unknown session");
+            }
             // 設定の食い違い (別の店の Webhook が届いた、DB を作り直した など)。
             // 再送されても直らないので 200 で止め、ログと通知で気づく
             log.LogError("注文の無い Session: {Session}", session.Str("id"));
@@ -228,6 +356,16 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, "unresolvable session");
         }
 
+        if (amountTotal != order.Amount || session.Str("currency") != "jpy")
+        {
+            // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、合わないのはこちらで作っていない決済。
+            // 番号を書き写した別の Checkout などで注文を進めない。再送されても直らないので 200 で止め、ログと通知で気づく
+            log.LogError("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
+            notifier.Send($"🚨 金額の合わない決済 {summary} {session.Str("currency")} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
+            return (200, "amount mismatch");
+        }
+        if (session.Str("payment_intent") is { } paymentIntent) orders.AttachPaymentIntent(order.Id, paymentIntent);
+
         var name = session["customer_details"].Str("name");
         var paymentStatus = session.Str("payment_status");
         if (paymentStatus is not ("paid" or "no_payment_required"))
@@ -242,15 +380,11 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, "not paid yet");
         }
 
-        if (amountTotal is not null && amountTotal != order.Amount)
-        {
-            // こちらで作った明細どおりに決済画面を作るので、普通は合う (クーポンなどで変わりうる)
-            log.LogWarning("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
-        }
         orders.CompleteCheckout(order.Id, email, name, method, Status.Paid);
+        // 先に送る権利を取る。同時に届いた 2 通目と、納品より先に全額を返された注文 (メールの再送を待つ間に店が返した など) はここで止まる
+        if (!orders.ClaimMail(order.Id))
+            return (200, orders.ById(order.Id)!.Status == Status.Refunded ? Status.Refunded : "already delivered");
         var current = orders.ById(order.Id)!;
-        // 先に送る権利を取る。同時に届いた 2 通目はここで止まる
-        if (!orders.ClaimMail(current.Id)) return (200, "already delivered");
 
         // PUBLIC_URL があればそれ、無ければ Checkout を作ったときの origin (metadata)
         var origin = Env.Get("PUBLIC_URL") is { } pub && pub.Trim() != ""

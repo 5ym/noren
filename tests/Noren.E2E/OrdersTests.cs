@@ -231,6 +231,42 @@ public partial class OrdersTests : E2ETest
     }
 
     [Test]
+    [DisplayName("返金: ダッシュボードで全額を返すと、注文は返金済みになり、ダウンロードできなくなる")]
+    public async Task Refund()
+    {
+        await Page.GotoAsync("/items/e2e-paid");
+        var session = await Helpers.StartCheckout(Page);
+        var paid = Side.PatchSession(Helpers.Id(session), new JsonObject
+        {
+            ["payment_status"] = "paid",
+            ["status"] = "complete",
+            ["payment_intent"] = "pi_e2e_refund",
+            ["customer_details"] = Helpers.Customer(Helpers.Buyer),
+        });
+        await Assert.That(await (await Helpers.Webhook(Request, paid)).TextAsync()).IsEqualTo("delivered");
+        var mail = Helpers.LastMailTo(Helpers.Buyer.Email);
+        var link = DownloadLink().Match(mail?.Text ?? "").Value;
+        await Assert.That((await Request.GetAsync(link)).Status).IsEqualTo(200);
+
+        var charge = new JsonObject
+        {
+            ["object"] = "charge",
+            ["id"] = "ch_e2e_refund",
+            ["payment_intent"] = "pi_e2e_refund",
+            ["amount"] = 500,
+            ["amount_refunded"] = 500,
+            ["refunded"] = true,
+        };
+        Side.PutObject("/v1/charges/ch_e2e_refund", charge);
+        var res = await Helpers.Webhook(Request, charge, type: "charge.refunded");
+        await Assert.That(await res.TextAsync()).IsEqualTo("refunded");
+        await Assert.That((await Request.GetAsync(link)).Status).IsEqualTo(404);
+        await Page.GotoAsync(Helpers.OrderPath(mail));
+        await Expect(Page.GetByText("返金済み")).ToBeVisibleAsync();
+        await Assert.That(Side.Posts().Any(p => p.StartsWith("↩️", StringComparison.Ordinal))).IsTrue();
+    }
+
+    [Test]
     [DisplayName("知らない注文の決済は 200 で止め、店に知らせる")]
     public async Task UnknownOrder()
     {
