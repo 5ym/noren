@@ -146,7 +146,7 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 3. Tunnel の公開ホスト名に、独自ドメインの Host をアプリへ通す道を足す (fallback origin に来た要求を Host のまま渡す)
 
 - 持ち主の確認は noren の TXT を DNS over HTTPS (`cloudflare-dns.com`) で読む。Cloudflare の状態は写さず、画面を開いたときと 1 時間ごとの仕事で読む (`moved`・`deleted` は PATCH で確かめ直させる)
-- 正式なドメインが壊れて owner が入れないとき・他の店が足したまま確かめていないときは、`app.` の「店のドメインを放す」に host を入れる
+- 正式なドメインが壊れて owner が入れないときは、`app.` の「店のドメインを放す」に host を入れる。確かめないままの行は `CUSTOM_DOMAIN_UNVERIFIED_DAYS` 日 (既定 7) で 1 時間ごとの仕事が外す (急ぐときは放す)
 - Custom Hostname は数で課金される (店に 3 つまで)
 - `CLOUDFLARE_API_URL`・`DNS_JSON_URL` は手元と e2e の偽のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない
 - 要確認: Tunnel が fallback origin 経由の独自ドメインの Host をそのままアプリへ渡すか。Cloudflare の一覧の `hostname.exact` の絞り込みが本物で効くか

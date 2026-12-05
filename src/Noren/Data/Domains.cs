@@ -29,7 +29,7 @@ public sealed partial class Domains(Db control)
         public string Hostname { get; set; } = "";
         public string Token { get; set; } = "";
         public long? VerifiedAt { get; set; }
-        /// <summary>足した時 (期限切れの自分の行を足し直すと新しくなる)</summary>
+        /// <summary>足した時 (書き換えない。確かめないまま期限を過ぎた行は戻らない)</summary>
         public long CreatedAt { get; set; }
         /// <summary>店の正式なドメイン</summary>
         public bool Canonical { get; set; }
@@ -52,6 +52,9 @@ public sealed partial class Domains(Db control)
         using var c = control.Open();
         return c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE hostname = @hostname", new { hostname }) > 0;
     }
+
+    /// <summary>期限切れの行を使おうとしたときの言葉</summary>
+    public const string ExpiredMessage = "確かめないまま期限が過ぎました。続けるなら「外す」で外してから足し直してください (近く自動で外れます)";
 
     /// <summary>期限切れ (確かめておらず、cutoff より前に足した) の条件</summary>
     const string ExpiredWhere = "hostname = @hostname AND verifiedAt IS NULL AND createdAt < @cutoff";
@@ -87,7 +90,7 @@ public sealed partial class Domains(Db control)
 
     /// <summary>
     /// 行を足す (自分の店の行ならそのまま)。名前の形・SAAS_BASE_DOMAIN・MAIL_FROM_DOMAIN・CNAME の向け先とその下・別の店の行・店の上限を断る。
-    /// 期限切れ (cutoff より前に足して確かめていない) の自分の行は、期限だけ新しくする (TXT の値はそのまま)。Name は小文字にした名前
+    /// 期限切れ (cutoff より前に足して確かめていない) の自分の行は断る (外して足し直す)。Name は小文字にした名前
     /// </summary>
     public (Admins.Outcome Outcome, string? Message, string? Name) Add(string? session, string shopId, string? hostname, SaasConfig saas, string target, long cutoff)
     {
@@ -102,10 +105,9 @@ public sealed partial class Domains(Db control)
             {
                 if (owner == shopId)
                 {
-                    var hostname = name;
-                    if (c.Execute($"UPDATE shop_domain SET createdAt = @now WHERE {ExpiredWhere}", new { hostname, cutoff, now = Clock.Now() }, tx) == 1)
-                        Admins.Audit(c, tx, shopId, me, "domain.renew", new { hostname });
-                    return Admins.Outcome.Done;
+                    if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", new { hostname = name, cutoff }, tx) == 0) return Admins.Outcome.Done;
+                    message = ExpiredMessage;
+                    return Admins.Outcome.Invalid;
                 }
                 message = "そのドメインは他の店が使っています (心当たりが無ければ運用者に問い合わせてください)";
                 return Admins.Outcome.Invalid;

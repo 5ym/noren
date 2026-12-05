@@ -162,6 +162,12 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
     /// <summary>今の期限切れの境目 (これより前に足して確かめていない行は期限切れ)。いつもそのときの時刻で決める</summary>
     long Cutoff() => Clock.Now() - (long)Unverified.TotalMilliseconds;
 
+    /// <summary>確かめていない行の期限 (確かめた行は null)</summary>
+    public long? Deadline(Domains.Row row) => row.VerifiedAt is null ? row.CreatedAt + (long)Unverified.TotalMilliseconds : null;
+
+    /// <summary>確かめないまま期限が過ぎた (正式にも足し直しもできず、整え直す仕事が消す)</summary>
+    public bool Expired(Domains.Row row) => row.VerifiedAt is null && row.CreatedAt < Cutoff();
+
     /// <summary>TXT の名前</summary>
     public static string TxtName(string hostname) => "_noren." + hostname;
 
@@ -244,16 +250,16 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
     {
         if (!Data.IsOwner(session, shopId)) return (Admins.Outcome.Forbidden, null);
         if (Data.Of(shopId).FirstOrDefault(r => r.Hostname == hostname) is not { } row) return (Admins.Outcome.Invalid, "そのドメインはこの店にありません");
-        if (row.VerifiedAt is null && row.CreatedAt < Cutoff()) return (Admins.Outcome.Invalid, ExpiredMessage);
+        if (Expired(row)) return (Admins.Outcome.Invalid, Domains.ExpiredMessage);
         var live = await Ensure(row.Hostname, ct);
         if (!live.Active) return (Admins.Outcome.Invalid, "Cloudflare でまだ有効になっていません (CNAME を確かめ、しばらく待ってください)");
         var txt = await cf.Txt(TxtName(row.Hostname), ct);
         if (!txt.Contains(row.Token, StringComparer.Ordinal))
             return (Admins.Outcome.Invalid, $"{TxtName(row.Hostname)} の TXT が見つかりません (足した直後は数分かかることがあります)");
-        return (Data.MakeCanonical(session, shopId, row.Hostname, row.Token, Cutoff()), null);
+        // 確かめている間に期限が過ぎたときも、書くトランザクションが断る
+        var outcome = Data.MakeCanonical(session, shopId, row.Hostname, row.Token, Cutoff());
+        return (outcome, outcome == Admins.Outcome.Invalid && Expired(row) ? Domains.ExpiredMessage : null);
     }
-
-    const string ExpiredMessage = "期限が過ぎました。「確かめ直す」で期限を新しくしてから、もう一度押してください";
 
     /// <summary>外す。Cloudflare から消してから (無ければ済み) 行を消す。Cloudflare で消せなければ何も変えない</summary>
     public async Task<Admins.Outcome> Remove(string? session, string shopId, string? hostname, CancellationToken ct = default)
@@ -293,7 +299,7 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
 
     /// <summary>
     /// 確かめないまま期限が過ぎた行を消す (docs/saas.md の「PR 18」の「確かめないままの行を消す」)。Cloudflare から消し、行がまだ期限切れなら消し、
-    /// 消せてどの店にもその名前の行が無ければもう一度 Cloudflare から消す (その間に「確かめ直す」が作ったもの)。Cloudflare で消せなければ行は残る (次の時間にまた)
+    /// 消せてどの店にもその名前の行が無ければもう一度 Cloudflare から消す (その間に作られたもの)。Cloudflare で消せなければ行は残る (次の時間にまた)
     /// </summary>
     async Task Expire(string hostname, CancellationToken ct)
     {

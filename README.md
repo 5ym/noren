@@ -131,6 +131,7 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `STRIPE_INVOICE_TAX_ID` / `STRIPE_INVOICE_TAX_RATE` | `saas` の手数料の適格請求書の登録番号の税 ID (`txi_…`) と、消費税 10% の税込みの税率 (`txr_…`)。2 つとも入れると、連結アカウントごとに月 1 枚の請求書を出す。[docs/deploy.md](docs/deploy.md) |
 | `MAIL_FROM_DOMAIN` / `SERVICE_NAME` | `saas` のメールの送信ドメインと、表示名に出すサービスの名前 (必須)。店のメールは「店の名前 (via `SERVICE_NAME`) <noreply@`MAIL_FROM_DOMAIN`>」、ログインのメールは `noreply@login.<MAIL_FROM_DOMAIN>`。`saas` の `SMTP_HOST`・`SMTP_USER`・`SMTP_PASSWORD` は Amazon SES の SMTP で必須 (port は 587 か 465)。[docs/deploy.md](docs/deploy.md) |
 | `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ZONE_ID` / `CUSTOM_DOMAIN_TARGET` | `saas` の店の独自ドメイン (Cloudflare for SaaS の Custom Hostnames。3 つそろえば管理画面に「ドメイン」が出る。[docs/deploy.md](docs/deploy.md) の「`saas` の店の独自ドメイン」) |
+| `CUSTOM_DOMAIN_UNVERIFIED_DAYS` | 独自ドメインを足してから正式にするまでの日数 (既定 7)。過ぎた行は 1 時間ごとの仕事が外す |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                |
 | `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く)                                                               |
 
