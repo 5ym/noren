@@ -379,7 +379,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - **作る・替える** (POST。1 つの操作): フォームは画面を出したときの今のアカウント `replaces` (`acct_…` か `none`) を送る。まず owner を確かめ (違えば Stripe を呼ばず 403)、`replaces` が今もその店の今のアカウントでなければ何もせず「画面を開き直してください」。合えば `POST /v2/core/accounts` を `Idempotency-Key: noren-account-v1-<shopId>-<replaces>` で呼ぶ (`v1` は本文の版。本文を替えたら上げる。Stripe.net の版は本文でないので上げない)。本文は店の id だけに依る決まった値 (`dashboard: full`・`identity.country: jp`・`card_payments` を求める・`defaults.currency: jpy`・`defaults.responsibilities` の `fees_collector` と `losses_collector` は `stripe`・`metadata.shop`)。店の名前やアドレスを入れない (同じ鍵で本文が変わると Stripe が 30 日断る)。返った id を、owner をもう一度確かめるのと同じトランザクションで足し (この店に既にあれば何もしない、別の店の id なら断る、今のアカウントがもう `replaces` でなければ何もしない)、`audit` に `stripe.account` を書いてから、下の「登録を続ける」へ進む。同じ画面から 2 人が押しても、送り直しても、鍵が同じなので同じアカウントが返り、行は増えない。書く前に落ちても、押し直すと同じアカウントが返る (30 日押されなければ Stripe に使わないアカウントが残るが、害は無い)
 - アカウントがあるときは、同じ操作を「新しいアカウントに替える」として出す (確認の欄に印を付けたときだけ。断られたアカウントで店が止まらないため。画面に「新しいアカウントの登録が済むまで購入できません」と書く)。PR 13 のとおり新しい行が今のアカウントになる。古いアカウントの決済のイベントは、残した行から店を引く
 - **登録を続ける** (POST): owner を確かめ (違えば Stripe を呼ばず 403)、今のアカウントで `POST /v2/core/account_links` (`account_onboarding`・`configurations: ["merchant"]`。`return_url` と `refresh_url` はどちらも `<店の origin>/admin/payments`) を呼び、owner をもう一度確かめて `audit` に `stripe.link` を書いてから、返った `url` へ送る。**戻りは何も決めない** (画面を開き直すだけ)。作る・登録を続けるで Stripe が断った・つながらないときは、画面に「Stripe とのやり取りに失敗しました」と出し、ログに Stripe の言葉
-- **呼び出しの型**: プラットフォームの側は別の型 `StripePlatform` (`/v2/core/*` だけ。`Stripe-Account` を付けない。JSON の本文で `Stripe-Version` に Stripe.net の版を付ける。Stripe.net を上げると替わる)。連結アカウントの側は今の `StripeApi.For` のまま
+- **呼び出しの型**: プラットフォームの側は別の型 `StripePlatform` (`/v2/core/*` と、PR 15 の `/v1/application_fees`。`Stripe-Account` を付けない。JSON の本文で `Stripe-Version` に Stripe.net の版を付ける。Stripe.net を上げると替わる)。連結アカウントの側は今の `StripeApi.For` のまま
 - **購入**: 購入のボタンは今のとおり、今のアカウントがあれば出す。`saas` で Checkout の Session を作るのを Stripe が 400 で断ったら、注文を消して「この店は今、決済を受け付けていません」と出す (ログに Stripe の言葉)。ほかの状態 (キーの 401・403、429、5xx) とつながらないときは今のまま
 - **イベント**: 足さない。アカウントの状態は上の画面と Checkout がそのときに Stripe から読む
 - 運用者がすること (deploy.md): Connect で Accounts v2 を使えるようにし、制限付きキーなら v2 の Accounts の読み書きと Account Links の書き込みを足す (名前は Stripe の画面で確かめる)
@@ -388,6 +388,25 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 単体: 作るが鍵 `noren-account-v1-<shopId>-none` と決まった本文で呼び、行と `audit` を書く。送り直し・同じ画面の 2 人で同じアカウントが返っても行は 1 つ。`replaces` が今のアカウントでなければ Stripe を呼ばない。替えると鍵が今のアカウントになり、新しい行が今のアカウント。Stripe を呼んだあとに降ろされた人は行を書かない。owner でない・控えが切れた人は Stripe を呼ばず 403。登録を続けるは今のアカウントの `account_links` を呼び 303、`audit` を書く。状態の表示 (`active`・ほか・取れない)。`saas` の Checkout が 400 なら注文を消してその言葉、500 は今のまま。`StripePlatform` は `Stripe-Account` を付けない。`single` は 404
 - e2e: 偽の Stripe に v2 のアカウントと Account Links を足す (作ったアカウントは登録を済ませるまで Checkout を 400 で断る。`include` が無ければ `configuration` を返さない)。owner が作る → 「まだ」→ 購入はその言葉 → 偽の登録の画面で済ませて戻る → 「受け付けています」→ 購入が偽の決済画面へ進む
+
+## PR 15: 全額の返金で手数料を返す (`saas`)
+
+決めたことの 10 (全額の返金なら手数料を返す) だけをする。適格請求書は持ち主と専門家が決めてから別の PR にする (下)。`single` は変わらない。
+
+- **いつ**: `saas` の返金のイベント (`v1.charge.refunded`・`v1.refund.updated`) で、PR 4 の引き方 (`paymentIntentId`、無ければ Session) で引いた noren の注文があり、その `feeAmount` が 0 より大きく、取り直した charge が全額の返金で、**その charge の返金 (`GET /v1/refunds?charge=<id>`、連結アカウントの側) に `pending`・`requires_action` が 1 つも無い**とき (一覧に続きがある `has_more` も決まっていないとみなす) (コンビニ・振込の返金は客が口座を入れるまで決まらず、失敗すると注文は戻り店がお金を持つ。決まっていない間は返さず 200 で、決まると来る `refund.updated` でまたここを通る)。注文を「返金済み」にするのと同じ道の続きで、注文が既に「返金済み」でも毎回する (再送で続きをやり直すため)。一部の返金では返さない
+- **何を**: 取り直した charge の `application_fee` (id。`feeAmount` があるのに無ければ、ログを出して 200) を、プラットフォームの側 (`StripePlatform`、`Stripe-Account` を付けない) で `GET /v1/application_fees/<id>` し、`refunded` が偽なら `POST /v1/application_fees/<id>/refunds` (額を付けない = 残りを全部) を `Idempotency-Key: noren-fee-refund-<id>` で呼ぶ。**noren には何も書かない** (返したかは Stripe の `refunded` が持つ。二度来ても、間に割り込んでも、Stripe の状態と鍵で 1 回になる)
+- 手数料の `application_fee` の `account` が、イベントの `context` と違う・手数料が無い (404) ときは返さず、ログを出して 200 (再送しても変わらない。別のアカウントや別のプラットフォームの手数料を返さない)
+- **失敗**: 手数料・返金の一覧を取れない・返せないときは 500 で Stripe に再送させる (注文は既に「返金済み」で、通知は状態が変わったときだけなので繰り返さず、再送で手数料だけをやり直す。鍵つきの失敗は Stripe が 24 時間同じ答えを返すことがあり、遅れるだけ)。3 日の再送が尽きたら、運用者がログを見て Stripe のダッシュボードで返す (deploy.md)
+- **返金が取り消されたとき**: 返金が決まってから返すので、返したあとに戻るのは、決まったカードの返金が Stripe の側で失敗したとき (まれ) だけ。そのとき注文は PR 4 のとおり戻るが、返した手数料は取り戻さない (取り戻す API が無い。受け入れる損)
+- 管理画面・注文の画面には出さない (店は自分の Stripe のダッシュボードで手数料の返金を見られる)
+- 運用者がすること (deploy.md): 制限付きキーなら Application Fees の読み取りと書き込み (refunds) を足す
+
+適格請求書 (月ごとの手数料の請求書・登録番号・税率ごとの税・返した手数料) は、この PR では作らない。Stripe の Invoicing・Tax で出せるかと、出し方 (誰に・いつ・何を載せるか) は持ち主が専門家と決める。
+
+テスト:
+
+- 単体: 全額の返金で `application_fees/<id>` を取り、`refunded` が偽なら `refunds` を鍵つきで呼ぶ (`Stripe-Account` は付けない)。`refunded` が真なら呼ばない。一部の返金・手数料 0 の注文・注文の無い charge では呼ばない。返金が `pending` の間は返さず 200、`succeeded` になった `refund.updated` で返す。`account` が `context` と違う・手数料が 404 なら返さず 200。取れない・返せないときは 500 で、注文は「返金済み」のまま、再送で返す。返金の取り消しでは何もしない。`single` の返金は手数料に触れない
+- e2e: 偽の Stripe に application fee を足す。a の店で買って払い、全額の返金のイベント → 注文が「返金済み」で、偽の Stripe の手数料が返っている
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -539,7 +558,7 @@ v2 にして残る穴 (作る前に確かめる):
 12. 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (招待だけ) は 12b
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
 14. 連結アカウントを作る・替える (v2 と Account Links)。決済できるかは写さず、そのときに Stripe から読む (上の「PR 14」)
-15. 手数料の返金と適格請求書は Stripe でできる所まで (足りない所だけ noren に)
+15. 全額の返金で手数料を返す (上の「PR 15」)。適格請求書は持ち主と専門家が決めてから (Stripe でできる所まで、足りない所だけ noren に)
 16. メール: 差出人・送る箱・上限・店の SMTP (SSRF)・届かなかったアドレスは SES でできない所だけ
 17. 上限と使った量・アップロードの上限・特商法と最終確認・売り手の確認・店を止める・報告
 18. 独自ドメイン (Cloudflare for SaaS、TXT だけ)

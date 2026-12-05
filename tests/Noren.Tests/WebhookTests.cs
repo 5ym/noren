@@ -65,7 +65,7 @@ public class WebhookTests
             var stripe = new StripeApi(stripeHttp ?? http);
             var notifier = new Notifier(http, NullLogger<Notifier>.Instance);
             var deliverer = new Deliverer(F.Settings, F.Products, Outbox);
-            Webhook = new Webhook(F.Orders, stripe, deliverer, notifier, NullLogger<Webhook>.Instance);
+            Webhook = new Webhook(F.Orders, stripe, new StripePlatform(stripeHttp ?? http), deliverer, notifier, NullLogger<Webhook>.Instance);
             Checkout = new Checkout(F.Orders, new ShopStripe(stripe, saas: false, feeBp: 0), deliverer, notifier, NullLogger<Checkout>.Instance);
             Downloads = new Downloads(F.Orders, F.Products);
         }

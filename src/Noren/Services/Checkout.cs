@@ -132,7 +132,7 @@ public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer,
 }
 
 /// <summary>Stripe からの Webhook。</summary>
-public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer, Notifier notifier, ILogger<Webhook> log)
+public sealed class Webhook(Orders orders, StripeApi stripe, StripePlatform platform, Deliverer deliverer, Notifier notifier, ILogger<Webhook> log)
 {
     /// <summary>
     /// このイベントで Stripe を呼ぶ口。single は今のキーそのもの、saas はイベントの context の連結アカウント (<see cref="HandleThin"/> が決める)。
@@ -145,6 +145,9 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
 
     /// <summary>saas の thin のイベントを扱っているか (手数料を照らし、metadata の origin を読まない)</summary>
     bool thin;
+
+    /// <summary>saas の thin のイベントの連結アカウント (context)。手数料を返すときに、手数料がこのアカウントから取ったものかを照らす</summary>
+    string? account;
     /// <summary>
     /// 扱う Checkout のイベント。
     ///   completed               … 注文が入った。カードならこの時点で paid、
@@ -258,6 +261,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         // 本文の値は使わず、Stripe から今の charge を取り直す (二度来る・順番が入れ替わる・返金が失敗する、のどれでも今の状態になる)
         string? paymentIntent;
         bool full;
+        string? feeId = null;
         Order? order;
         JsonObject? reopen = null;
         try
@@ -266,6 +270,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             var charge = await api.GetCharge(chargeId);
             paymentIntent = charge.Str("payment_intent");
             full = IsFull(charge);
+            feeId = charge.Str("application_fee");
             if (paymentIntent is null) return (200, "ignored", null);
             order = await FindOrderByPaymentIntent(paymentIntent);
             // 全額でなくなった「返金済み」の注文と、まだ納品していない注文は、状態を手元で決めず、Stripe の Session を取り直して決済の完了と同じ道で評価し直す
@@ -295,12 +300,60 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
             notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します {what}");
         }
+        // saas の全額の返金ではプラットフォームの手数料も返す (docs/saas.md の「PR 15」)。注文が既に返金済みでも毎回 (再送でやり直す)。返したかは Stripe が持つ
+        if (thin && full && order.FeeAmount > 0 && !await RefundFee(ChargeId(type, obj)!, feeId)) return (500, "fee refund failed", null);
         if (changed != Status.Refunded && reopen is not null)
         {
             var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
             return (status, $"{changed ?? "reevaluated"}: {body}", status == 200 ? full : null);
         }
         return (200, changed ?? (full ? "already refunded" : "not fully refunded"), full);
+    }
+
+    /// <summary>
+    /// プラットフォームの手数料を返す (全額の返金のとき。docs/saas.md の「PR 15」)。noren には何も書かず、返したかは Stripe の refunded で決める。
+    /// 手数料がイベントの連結アカウントから取ったものでない・無いときは返さない (真。再送しても変わらない)。Stripe に聞けない・返せないときは偽 (500 で再送させる)
+    /// </summary>
+    async Task<bool> RefundFee(string chargeId, string? feeId)
+    {
+        if (feeId is null)
+        {
+            log.LogError("手数料のある注文の charge に手数料がありません: {Charge}", chargeId);
+            return true;
+        }
+        try
+        {
+            // 返金が決まるまで返さない (コンビニ・振込の返金は客が口座を入れるまで決まらず、失敗すると店がお金を持つ)。決まると refund.updated でまた来る
+            if (await api.ListRefunds(chargeId) is var refunds && refunds.Any(r => r.Str("status") is "pending" or "requires_action"))
+            {
+                log.LogInformation("返金が決まるまで手数料を返しません: {Charge}", chargeId);
+                return true;
+            }
+            JsonObject fee;
+            try
+            {
+                fee = await platform.GetApplicationFee(feeId);
+            }
+            catch (StripeException e) when (e.Status == 404)
+            {
+                log.LogError(e, "手数料がこのプラットフォームにありません: {Fee}", feeId);
+                return true;
+            }
+            if (fee.Str("account") != account)
+            {
+                log.LogError("手数料が返金のアカウントのものではありません: {Fee}", feeId);
+                return true;
+            }
+            if (fee["refunded"] is JsonValue r && r.TryGetValue<bool>(out var refunded) && refunded) return true;
+            await platform.RefundApplicationFee(feeId);
+            log.LogInformation("全額の返金で手数料を返しました: {Fee}", feeId);
+            return true;
+        }
+        catch (Exception e) when (e is StripeException or HttpRequestException or TaskCanceledException)
+        {
+            log.LogWarning(e, "手数料を返せませんでした。再送で返します: {Fee}", feeId);
+            return false;
+        }
     }
 
     /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>
@@ -400,6 +453,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     public async Task<(int Status, string Body)> HandleThin(ThinEvent ev, string origin)
     {
         api = root.For(ev.Context);
+        account = ev.Context;
         thin = true;
         JsonObject obj;
         try

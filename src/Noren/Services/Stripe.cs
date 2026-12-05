@@ -118,6 +118,17 @@ public sealed class StripeApi(IHttpClientFactory http, bool connected = false, s
         return await Read(res, ct);
     }
 
+    /// <summary>charge の返金の一覧 (手数料を返す前に、決まっていない返金が無いかを見る。docs/saas.md の「PR 15」)</summary>
+    public async Task<List<JsonObject>> ListRefunds(string chargeId, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v1/refunds?charge={Uri.EscapeDataString(chargeId)}&limit=100", ct);
+        var list = await Read(res, ct);
+        // 続きがあるときは、読んでいない返金を決まっていないとみなす (手数料を早く返さない)
+        if (list["has_more"] is JsonValue more && more.TryGetValue<bool>(out var hasMore) && hasMore) return [new JsonObject { ["status"] = "pending" }];
+        return list["data"] is JsonArray data ? [.. data.OfType<JsonObject>()] : [];
+    }
+
     public async Task<JsonObject> GetPaymentIntent(string id, CancellationToken ct = default)
     {
         using var client = Client();

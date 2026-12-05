@@ -30,11 +30,13 @@
 | どこ | 何を |
 | ---- | ---- |
 | Connect を始める | プラットフォームとして登録し、Accounts v2 を使えるようにする (店はフルのダッシュボードを持ち、手数料と損失は店。国は日本)。プラットフォームの名前・アイコン・色 (Stripe の登録の画面に出る) を入れる |
-| 開発者 → API キー | プラットフォームのシークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、Checkout Sessions・PaymentIntents・Charges・Refunds の読み取り (連結アカウントの呼び出し (`Stripe-Account`) にも効くことを確かめる) と、v2 の Accounts の読み書き・Account Links の書き込み (名前は Stripe の画面で確かめる) |
+| 開発者 → API キー | プラットフォームのシークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、Checkout Sessions・PaymentIntents・Charges・Refunds の読み取り (連結アカウントの呼び出し (`Stripe-Account`) にも効くことを確かめる) と、v2 の Accounts の読み書き・Account Links の書き込み・Application Fees の読み書き (手数料を返す。名前は Stripe の画面で確かめる) |
 | 開発者 → Webhook (イベントの送り先) | 送り先 `https://api.<SAAS_BASE_DOMAIN>/stripe/webhook`、ペイロードは **thin**、イベントの出どころは **連結アカウント** (`events_from: @accounts`)、イベントは `v1.checkout.session.completed`・`v1.checkout.session.async_payment_succeeded`・`v1.checkout.session.async_payment_failed`・`v1.checkout.session.expired`・`v1.charge.refunded`・`v1.refund.updated`。署名シークレットを `STRIPE_WEBHOOK_SECRET` に |
-| `PLATFORM_FEE_PERCENT` | 手数料の百分率 (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める)。注文を作るときの率で注文ごとに決まる。全額の返金で手数料を返すのは PR 15 から |
+| `PLATFORM_FEE_PERCENT` | 手数料の百分率 (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める)。注文を作るときの率で注文ごとに決まる。店が全額を返すと、返金が決まってから手数料も返す (一部の返金では返さない) |
 
 - 「決済できるか」は noren に持たない。店の「決済」の画面を開いたときに Stripe から読み、購入を Stripe が断る (400) と「この店は今、決済を受け付けていません」と出る (ログに Stripe の言葉)。アカウントの作成・登録のリンクは `audit` に `stripe.account`・`stripe.link` で残る
+- PR 14 のアプリへ戻している間の全額の返金は、手数料を返さずに 200 で終わる。戻したあとは、ダッシュボードの集めた手数料で、全額を返した決済の手数料を返す
+- 手数料を返せないと、返金のイベントは 500 になり Stripe が 3 日再送する (注文は「返金済み」のまま)。尽きたら、ログ (`手数料を返せませんでした`) の手数料を Stripe のダッシュボードの集めた手数料から返す
 - 店の Host の `/api/stripe/webhook` は `saas` では 404 (送り先をまちがえると Stripe の画面に失敗が出る)
 - 金額や手数料の合わない決済は納品せずにログ (`手数料が注文と違います`・`金額が注文と違います`) だけを出す。`saas` には店への通知がまだ無いので、運用者がログを見る
 - 戻すとき: PR 12 のアプリは `saas` で `STRIPE_SECRET_KEY` があると起動しないので、キーを外してから戻す。その間 `api.` は 404 で、Stripe は 3 日再送する。3 日を過ぎたら、Stripe のダッシュボードのイベントからまだ終わっていない決済のイベントを送り直す
