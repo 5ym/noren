@@ -38,8 +38,17 @@ else if (done is not null)
     @foreach (var r in rows)
     {
         var cf = live.GetValueOrDefault(r.Hostname);
+        var expired = domains.Expired(r);
         <article class="stack">
             <h2>@r.Hostname @(r.Canonical ? "(正式)" : r.VerifiedAt is not null ? "(前の正式なドメイン。正式なドメインへ移ります)" : "")</h2>
+            @if (expired)
+            {
+                <p class="warn-text">@Domains.ExpiredMessage</p>
+            }
+            else if (domains.Deadline(r) is { } deadline)
+            {
+                <p class="small">@Site.JstMedium(deadline) までに正式にしないと、自動で外れます</p>
+            }
             <p>Cloudflare: @Describe(r.Hostname, cf)</p>
             @if (cf is { Errors.Count: > 0 })
             {
@@ -57,11 +66,14 @@ else if (done is not null)
             <form method="post" @formname="@($"op-{r.Hostname}")" @onsubmit="Op" class="cluster">
                 <AntiforgeryToken />
                 <input type="hidden" name="hostname" value="@r.Hostname" />
-                @if (!r.Canonical)
+                @if (!r.Canonical && !expired)
                 {
                     <button type="submit" name="op" value="canonical" class="btn primary">正式にする</button>
                 }
-                <button type="submit" name="op" value="add" class="btn">確かめ直す</button>
+                @if (!expired)
+                {
+                    <button type="submit" name="op" value="add" class="btn">確かめ直す</button>
+                }
                 <button type="submit" name="op" value="remove" class="btn danger">外す</button>
             </form>
         </article>

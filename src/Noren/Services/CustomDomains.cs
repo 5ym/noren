@@ -8,9 +8,10 @@ namespace Noren.Services;
 
 /// <summary>
 /// 店の独自ドメインの設定 (docs/saas.md の「PR 18」)。CLOUDFLARE_API_TOKEN・CLOUDFLARE_ZONE_ID・CUSTOM_DOMAIN_TARGET がそろえば開く。
-/// CLOUDFLARE_API_URL と DNS_JSON_URL は偽の相手のためだけ (SAAS_BASE_DOMAIN が localhost のときだけ替えられる)
+/// CLOUDFLARE_API_URL と DNS_JSON_URL は偽の相手のためだけ (SAAS_BASE_DOMAIN が localhost のときだけ替えられる)。
+/// UnverifiedDays は確かめないままの行を消すまでの日数 (CUSTOM_DOMAIN_UNVERIFIED_DAYS、既定 7)
 /// </summary>
-public sealed record CustomDomainConfig(string Token, string ZoneId, string Target, string ApiUrl, string DnsUrl)
+public sealed record CustomDomainConfig(string Token, string ZoneId, string Target, string ApiUrl, string DnsUrl, int UnverifiedDays = 7)
 {
     public const string DefaultApiUrl = "https://api.cloudflare.com/client/v4";
     public const string DefaultDnsUrl = "https://cloudflare-dns.com/dns-query";
@@ -30,7 +31,8 @@ public sealed record CustomDomainConfig(string Token, string ZoneId, string Targ
         // 偽の相手が本番に残ると、持ち主の確認を誰でも通せる
         if ((api != DefaultApiUrl || dns != DefaultDnsUrl) && !saas.Local)
             throw new InvalidOperationException("CLOUDFLARE_API_URL と DNS_JSON_URL を替えられるのは SAAS_BASE_DOMAIN が localhost のときだけです (偽の相手のため)");
-        return new(token, zone, target, api.TrimEnd('/'), dns);
+        var days = SaasConfig.PositiveInt(env("CUSTOM_DOMAIN_UNVERIFIED_DAYS"), "CUSTOM_DOMAIN_UNVERIFIED_DAYS", 7);
+        return new(token, zone, target, api.TrimEnd('/'), dns, days);
     }
 }
 
@@ -154,6 +156,18 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
     /// <summary>店が CNAME を向ける先</summary>
     public string Target => config.Target;
 
+    /// <summary>確かめないままの行の期限 (足した時から)</summary>
+    public TimeSpan Unverified => TimeSpan.FromDays(config.UnverifiedDays);
+
+    /// <summary>今の期限切れの境目 (これより前に足して確かめていない行は期限切れ)。いつもそのときの時刻で決める</summary>
+    long Cutoff() => Clock.Now() - (long)Unverified.TotalMilliseconds;
+
+    /// <summary>確かめていない行の期限 (確かめた行は null)</summary>
+    public long? Deadline(Domains.Row row) => row.VerifiedAt is null ? row.CreatedAt + (long)Unverified.TotalMilliseconds : null;
+
+    /// <summary>確かめないまま期限が過ぎた (正式にも足し直しもできず、整え直す仕事が消す)</summary>
+    public bool Expired(Domains.Row row) => row.VerifiedAt is null && row.CreatedAt < Cutoff();
+
     /// <summary>TXT の名前</summary>
     public static string TxtName(string hostname) => "_noren." + hostname;
 
@@ -222,7 +236,7 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
     /// <summary>足す (足し直す)。行を書いてから Cloudflare を整える。Message は画面に出す言葉</summary>
     public async Task<(Admins.Outcome Outcome, string? Message)> Add(string? session, string shopId, string? hostname, CancellationToken ct = default)
     {
-        var (outcome, message, name) = Data.Add(session, shopId, hostname, shops.Config, config.Target);
+        var (outcome, message, name) = Data.Add(session, shopId, hostname, shops.Config, config.Target, Cutoff());
         if (outcome != Admins.Outcome.Done) return (outcome, message);
         await Ensure(name!, ct);
         return (outcome, null);
@@ -236,12 +250,15 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
     {
         if (!Data.IsOwner(session, shopId)) return (Admins.Outcome.Forbidden, null);
         if (Data.Of(shopId).FirstOrDefault(r => r.Hostname == hostname) is not { } row) return (Admins.Outcome.Invalid, "そのドメインはこの店にありません");
+        if (Expired(row)) return (Admins.Outcome.Invalid, Domains.ExpiredMessage);
         var live = await Ensure(row.Hostname, ct);
         if (!live.Active) return (Admins.Outcome.Invalid, "Cloudflare でまだ有効になっていません (CNAME を確かめ、しばらく待ってください)");
         var txt = await cf.Txt(TxtName(row.Hostname), ct);
         if (!txt.Contains(row.Token, StringComparer.Ordinal))
             return (Admins.Outcome.Invalid, $"{TxtName(row.Hostname)} の TXT が見つかりません (足した直後は数分かかることがあります)");
-        return (Data.MakeCanonical(session, shopId, row.Hostname, row.Token), null);
+        // 確かめている間に期限が過ぎたときも、書くトランザクションが断る
+        var outcome = Data.MakeCanonical(session, shopId, row.Hostname, row.Token, Cutoff());
+        return (outcome, outcome == Admins.Outcome.Invalid && Expired(row) ? Domains.ExpiredMessage : null);
     }
 
     /// <summary>外す。Cloudflare から消してから (無ければ済み) 行を消す。Cloudflare で消せなければ何も変えない</summary>
@@ -263,20 +280,33 @@ public sealed class CustomDomains(Shops shops, Cloudflare cf, CustomDomainConfig
         return shops.Platform.ReleaseDomain(token, name);
     }
 
-    /// <summary>行のあるドメインをみな整える (1 時間ごとの仕事)。1 つが落ちても続ける</summary>
+    /// <summary>行のあるドメインをみな整える (1 時間ごとの仕事)。確かめないまま期限が過ぎた行は整えずに消す。1 つが落ちても続ける</summary>
     public async Task RefreshAll(CancellationToken ct)
     {
         foreach (var hostname in Data.All())
         {
             try
             {
-                await Ensure(hostname, ct);
+                if (Data.Expired(hostname, Cutoff())) await Expire(hostname, ct);
+                else await Ensure(hostname, ct);
             }
             catch (Exception e) when (Transient(e) && !ct.IsCancellationRequested)
             {
                 log.LogWarning(e, "[custom-domain] {Hostname} を整えられませんでした", hostname);
             }
         }
+    }
+
+    /// <summary>
+    /// 確かめないまま期限が過ぎた行を消す (docs/saas.md の「PR 18」の「確かめないままの行を消す」)。Cloudflare から消し、行がまだ期限切れなら消し、
+    /// 消せてどの店にもその名前の行が無ければもう一度 Cloudflare から消す (その間に作られたもの)。Cloudflare で消せなければ行は残る (次の時間にまた)
+    /// </summary>
+    async Task Expire(string hostname, CancellationToken ct)
+    {
+        if (await cf.Find(hostname, ct) is { } live) await cf.Delete(live.Id, ct);
+        if (!Data.Expire(hostname, Cutoff())) return;
+        log.LogInformation("[custom-domain] 確かめないまま期限が過ぎた {Hostname} を外しました", hostname);
+        if (!Data.Exists(hostname) && await cf.Find(hostname, ct) is { } again) await cf.Delete(again.Id, ct);
     }
 }
 

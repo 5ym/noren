@@ -29,6 +29,8 @@ public sealed partial class Domains(Db control)
         public string Hostname { get; set; } = "";
         public string Token { get; set; } = "";
         public long? VerifiedAt { get; set; }
+        /// <summary>足した時 (書き換えない。確かめないまま期限を過ぎた行は戻らない)</summary>
+        public long CreatedAt { get; set; }
         /// <summary>店の正式なドメイン</summary>
         public bool Canonical { get; set; }
     }
@@ -39,7 +41,7 @@ public sealed partial class Domains(Db control)
         using var c = control.Open();
         return c.Query<Row>(
             """
-            SELECT d.hostname AS Hostname, d.token AS Token, d.verifiedAt AS VerifiedAt, s.domain IS d.hostname AS Canonical
+            SELECT d.hostname AS Hostname, d.token AS Token, d.verifiedAt AS VerifiedAt, d.createdAt AS CreatedAt, s.domain IS d.hostname AS Canonical
             FROM shop_domain d JOIN shop s ON s.id = d.shopId WHERE d.shopId = @shopId ORDER BY d.createdAt, d.hostname
             """, new { shopId }).ToList();
     }
@@ -50,6 +52,28 @@ public sealed partial class Domains(Db control)
         using var c = control.Open();
         return c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE hostname = @hostname", new { hostname }) > 0;
     }
+
+    /// <summary>期限切れの行を使おうとしたときの言葉</summary>
+    public const string ExpiredMessage = "確かめないまま期限が過ぎました。続けるなら「外す」で外してから足し直してください (近く自動で外れます)";
+
+    /// <summary>期限切れ (確かめておらず、cutoff より前に足した) の条件</summary>
+    const string ExpiredWhere = "hostname = @hostname AND verifiedAt IS NULL AND createdAt < @cutoff";
+
+    /// <summary>行が期限切れか</summary>
+    public bool Expired(string hostname, long cutoff)
+    {
+        using var c = control.Open();
+        return c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", new { hostname, cutoff }) > 0;
+    }
+
+    /// <summary>行がまだ期限切れなら消し、audit に残す (人は無し)。Cloudflare は呼ぶ側が消す。消したら true</summary>
+    public bool Expire(string hostname, long cutoff) => control.Tx((c, tx) =>
+    {
+        if (c.ExecuteScalar<string?>($"SELECT shopId FROM shop_domain WHERE {ExpiredWhere}", new { hostname, cutoff }, tx) is not { } shopId) return false;
+        c.Execute($"DELETE FROM shop_domain WHERE {ExpiredWhere}", new { hostname, cutoff }, tx);
+        Admins.Audit(c, tx, shopId, null, "domain.expire", new { hostname });
+        return true;
+    });
 
     /// <summary>全部の行の名前 (整える仕事)</summary>
     public List<string> All()
@@ -66,9 +90,9 @@ public sealed partial class Domains(Db control)
 
     /// <summary>
     /// 行を足す (自分の店の行ならそのまま)。名前の形・SAAS_BASE_DOMAIN・MAIL_FROM_DOMAIN・CNAME の向け先とその下・別の店の行・店の上限を断る。
-    /// Name は小文字にした名前
+    /// 期限切れ (cutoff より前に足して確かめていない) の自分の行は断る (外して足し直す)。Name は小文字にした名前
     /// </summary>
-    public (Admins.Outcome Outcome, string? Message, string? Name) Add(string? session, string shopId, string? hostname, SaasConfig saas, string target)
+    public (Admins.Outcome Outcome, string? Message, string? Name) Add(string? session, string shopId, string? hostname, SaasConfig saas, string target, long cutoff)
     {
         var name = hostname?.Trim().ToLowerInvariant() ?? "";
         if (!ValidName(name)) return (Admins.Outcome.Invalid, "ドメインの形が違います (shop.example.com の形で。日本語のドメインは xn-- の形で入れます)", null);
@@ -79,7 +103,12 @@ public sealed partial class Domains(Db control)
         {
             if (c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @name", new { name }, tx) is { } owner)
             {
-                if (owner == shopId) return Admins.Outcome.Done;
+                if (owner == shopId)
+                {
+                    if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", new { hostname = name, cutoff }, tx) == 0) return Admins.Outcome.Done;
+                    message = ExpiredMessage;
+                    return Admins.Outcome.Invalid;
+                }
                 message = "そのドメインは他の店が使っています (心当たりが無ければ運用者に問い合わせてください)";
                 return Admins.Outcome.Invalid;
             }
@@ -96,11 +125,17 @@ public sealed partial class Domains(Db control)
         return (outcome, message, outcome == Admins.Outcome.Done ? name : null);
     }
 
-    /// <summary>正式にする (Cloudflare と TXT は呼ぶ側が確かめた)。行がまだこの店のもので token も同じときだけ書く</summary>
-    public Admins.Outcome MakeCanonical(string? session, string shopId, string hostname, string token) => AsOwner(session, shopId, (c, tx, me) =>
+    /// <summary>
+    /// 正式にする (Cloudflare と TXT は呼ぶ側が確かめた)。行がまだこの店のもので token も同じで、期限切れでない (確かめたか cutoff 以後に足した) ときだけ書く
+    /// </summary>
+    public Admins.Outcome MakeCanonical(string? session, string shopId, string hostname, string token, long cutoff) => AsOwner(session, shopId, (c, tx, me) =>
     {
-        if (c.Execute("UPDATE shop_domain SET verifiedAt = coalesce(verifiedAt, @now) WHERE hostname = @hostname AND shopId = @shopId AND token = @token",
-                new { hostname, shopId, token, now = Clock.Now() }, tx) != 1)
+        if (c.Execute(
+                """
+                UPDATE shop_domain SET verifiedAt = coalesce(verifiedAt, @now)
+                WHERE hostname = @hostname AND shopId = @shopId AND token = @token AND (verifiedAt IS NOT NULL OR createdAt >= @cutoff)
+                """,
+                new { hostname, shopId, token, cutoff, now = Clock.Now() }, tx) != 1)
             return Admins.Outcome.Invalid;
         c.Execute("UPDATE shop SET domain = @hostname WHERE id = @shopId", new { hostname, shopId }, tx);
         Admins.Audit(c, tx, shopId, me, "domain.canonical", new { hostname });

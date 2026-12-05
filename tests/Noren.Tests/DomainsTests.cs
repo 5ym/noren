@@ -262,6 +262,49 @@ public class DomainsTests
     }
 
     [Test]
+    public async Task 確かめないまま期限を過ぎた行は正式にも足し直しもできず_仕事がCloudflareと行を消す()
+    {
+        using var w = new World();
+        await w.Domains.Add(w.Owner, w.P.A, "old.example.com");
+        await w.Domains.Add(w.Owner, w.P.A, "kept.example.com");
+        await w.Canonical("kept.example.com");
+        await w.Domains.Add(w.Owner, w.P.A, "new.example.com");
+        var row = w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "new.example.com");
+        await Assert.That(w.Domains.Expired(row)).IsFalse();
+        await Assert.That(w.Domains.Deadline(row)).IsEqualTo(row.CreatedAt + (long)TimeSpan.FromDays(7).TotalMilliseconds);
+        // 7 日より前に足したことにする (確かめた行も)
+        w.P.Exec($"UPDATE shop_domain SET createdAt = createdAt - {(long)TimeSpan.FromDays(7).TotalMilliseconds + 1} WHERE hostname IN ('old.example.com', 'kept.example.com')");
+        var old = w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "old.example.com");
+        await Assert.That(w.Domains.Expired(old)).IsTrue();
+        await Assert.That(w.Domains.Deadline(w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "kept.example.com"))).IsNull();
+
+        // 正式にも、足し直し (確かめ直す) もできず、期限は延びない。Cloudflare にも触れない
+        w.Cf.Txt[CustomDomains.TxtName("old.example.com")] = [w.TokenOf("old.example.com")];
+        var calls = w.Cf.Calls.Count;
+        var (outcome, message) = await w.Domains.MakeCanonical(w.Owner, w.P.A, "old.example.com");
+        await Assert.That(outcome).IsEqualTo(Admins.Outcome.Invalid);
+        await Assert.That(message).IsEqualTo(Data.Domains.ExpiredMessage);
+        (outcome, message) = await w.Domains.Add(w.Owner, w.P.A, "Old.example.com");
+        await Assert.That(outcome).IsEqualTo(Admins.Outcome.Invalid);
+        await Assert.That(message).IsEqualTo(Data.Domains.ExpiredMessage);
+        await Assert.That(w.Cf.Calls.Count).IsEqualTo(calls);
+        await Assert.That(w.Domains.Expired(w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "old.example.com"))).IsTrue();
+
+        // 仕事は期限切れの行を Cloudflare と行から消し (audit は人無し)、確かめた行と期限の内の行は残す
+        await w.Domains.RefreshAll(default);
+        await Assert.That(w.P.Shops.Domains.Of(w.P.A).Select(r => r.Hostname)).IsEquivalentTo(new[] { "kept.example.com", "new.example.com" });
+        await Assert.That(w.Cf.Hostnames.Keys).IsEquivalentTo(new[] { "kept.example.com", "new.example.com" });
+        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'domain.expire' AND userId IS NULL")).IsEqualTo(1);
+        await Assert.That(w.P.Shops.OriginOf(w.P.A)).IsEqualTo("https://kept.example.com");
+
+        // 足し直すと新しい行 (新しい TXT の値) で続けられる
+        var oldToken = w.Cf.Txt[CustomDomains.TxtName("old.example.com")][0];
+        await w.Domains.Add(w.Owner, w.P.A, "old.example.com");
+        await Assert.That(w.TokenOf("old.example.com")).IsNotEqualTo(oldToken);
+        await Assert.That(await w.Canonical("old.example.com")).IsEqualTo(Admins.Outcome.Done);
+    }
+
+    [Test]
     public async Task 手元のドメインのoriginはSAAS_BASE_DOMAINのportを付ける()
     {
         var dir = Path.Combine(Path.GetTempPath(), "noren-tests", Guid.NewGuid().ToString("N"));

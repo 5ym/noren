@@ -262,7 +262,7 @@ public sealed class Admins(Db control)
             """, new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds }, tx);
     }
 
-    internal static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long userId, string action, object detail) =>
+    internal static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long? userId, string action, object detail) =>
         c.Execute("INSERT INTO audit (shopId, userId, action, detail, createdAt) VALUES (@shopId, @userId, @action, @detail, @now)",
             new { shopId, userId, action, detail = JsonSerializer.Serialize(detail), now = Clock.Now() }, tx);
 
