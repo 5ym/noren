@@ -15,7 +15,8 @@ function sum(form: HTMLFormElement, total: HTMLElement) {
     const n = Math.floor(Number(input.value));
     // 数量の上限は欄の max (Razor が Catalog.MaxCount から出す)
     if (Number.isFinite(n) && n > 0)
-      s += Number(data(input, "price")) * Math.min(n, Number(attr(input, "max")));
+      s +=
+        Number(data(input, "price")) * Math.min(n, Number(attr(input, "max")));
   }
   total.textContent = `¥${yen.format(s)}`;
 }
@@ -31,6 +32,6 @@ if (form && total) {
   });
 }
 
-const square = document.querySelector<HTMLElement>("[data-square]")?.dataset
-  .square;
+const square =
+  document.querySelector<HTMLElement>("[data-square]")?.dataset.square;
 if (square) location.href = square;

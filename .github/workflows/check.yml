@@ -17,8 +17,10 @@ jobs:
         with:
           global-json-file: global.json
       - run: dotnet restore Noren.slnx
-      # 整形と analyzer (直さず、差分があれば落とす)
+      # C# の整形と analyzer (直さず、差分があれば落とす)
       - run: dotnet format Noren.slnx --verify-no-changes --no-restore
+      # TypeScript と CSS の lint と整形 (Biome。直さず、差分があれば落とす。Biome の CLI もここで取って integrity を確かめる)
+      - run: dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck -nologo
       # ビルド (警告もエラー。zxing-wasm の tarball もここで取って integrity を確かめる)
       - run: dotnet build Noren.slnx --no-restore
       # 単体のテスト (TUnit)

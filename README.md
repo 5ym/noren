@@ -25,7 +25,7 @@ Stripe Checkout で払うとファイルがメールで届くダウンロード�
 | ログイン     | OIDC(認可コード + PKCE。Microsoft.AspNetCore.Authentication.OpenIdConnect)                  |
 | QR           | 生成はサーバで SVG(QRCoder)、読み取りは BarcodeDetector と zxing-wasm(ビルドが npm から取る) |
 | テスト       | TUnit(単体)、Playwright for .NET と Deque.AxeCore.Playwright(e2e、TUnit で回す)             |
-| Lint/Format  | `dotnet format`(整形と analyzer。CI は `--verify-no-changes`)                               |
+| Lint/Format  | C# は `dotnet format`(整形と analyzer)、TypeScript と CSS は Biome(Rust。Node は使わない)。CI は直さずに確かめる |
 
 ## 商品の種類
 
@@ -154,6 +154,8 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Noren   # http://loc
 | `pwsh tests/Noren.E2E/bin/Debug/net11.0/playwright.ps1 install chromium` | e2e のブラウザを入れる(ビルドの後に 1 回。Linux の CI は `--with-deps` も) |
 | `dotnet run --project tests/Noren.E2E`                                    | e2e(Playwright for .NET と TUnit)                        |
 | `dotnet format Noren.slnx --verify-no-changes`                            | 整形と analyzer の確認(CI と同じ。直すときは `--verify-no-changes` を外す) |
+| `dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck`               | TypeScript と CSS の lint と整形の確認(Biome。CI と同じ)                   |
+| `dotnet msbuild src/Noren/Noren.csproj -t:BiomeFix`                 | 直せるものを直して書き戻す(Biome の `check --write`)                       |
 
 ### zxing-wasm
 
@@ -199,6 +201,33 @@ done
 
 CI(linux-x64)のエラーに出る「取れたもの」の `sha512-…` が `linux-x64` の値と同じなのも確かめる。
 TypeScript の PR も別の PR になり、自動ではマージしない。
+
+### Lint と整形 (Biome)
+
+TypeScript(`src/Noren/Scripts`)と CSS(`src/Noren/wwwroot/app.css`)の lint と整形は [Biome](https://biomejs.dev/)。
+設定はリポジトリの直下の `biome.jsonc`(Prettier に近い形: 2 つの空白・80 桁・二重引用符。lint は recommended と `noExplicitAny` をエラー)。
+C# は今までどおり `dotnet format`。
+
+- `dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck` で確かめ(`biome ci`。CI もこれ)、`-t:BiomeFix` で直す(`biome check --write`)。
+  ビルド(`dotnet build`)では動かさない
+- Biome の CLI も Rust の 1 つの実行ファイルなので Node は要らない。npm の `@biomejs/cli-<OS>-<CPU>` の tarball を tsc と同じく
+  今の OS と CPU の分だけ 1 回取り、`BiomeIntegrity*`(npm の `dist.integrity`)と合うのを確かめてから使う(`obj/biome/` に置く)。
+  用意してあるのは tsc と同じ 6 つ
+- エディタの拡張(VS Code の Biome など)は、この設定をそのまま読む
+
+#### Biome の版上げ
+
+版(`BiomeVersion`)は Renovate が上げる。TypeScript と同じく 6 つの `BiomeIntegrity*` を Renovate では書き換えられないので、
+版上げの PR は CI で落ちる。そのときは npm の `https://registry.npmjs.org/@biomejs/cli-<OS>-<CPU>/<版>` の `dist.integrity` に書き換える。
+`biome.jsonc` の `$schema` の版は Renovate が同じ PR で上げる。`-t:BiomeCheck` で新しい規則に引っかかったものを直す(`biome migrate` が要ることもある)。
+
+```shell
+for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
+  echo "$p $(curl -s https://registry.npmjs.org/@biomejs/cli-$p/<版> | grep -o '"integrity":"[^"]*"')"
+done
+```
+
+Biome の PR も別の PR になり、自動ではマージしない。
 
 ## 本番
 

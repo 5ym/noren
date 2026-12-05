@@ -1367,6 +1367,7 @@ dialog.zoom button {
 
 /* hidden を付けたものは、display を決めた部品 (badge・notice など) でも出さない */
 [hidden] {
+  /* biome-ignore lint/complexity/noImportantStyles: hidden 属性を、display を決めた部品のクラスより必ず勝たせるため */
   display: none !important;
 }
 /* 下に固定した帯は、下の文字が透けないように地を塗る */
