@@ -415,23 +415,25 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - **税: 1 つの決まった税率** (Stripe の Tax Rate。日本・消費税・10%・税込み (`inclusive`))。Stripe Tax (自動の税) は使わない。請求書の総額が手数料の額と同じになり、客の所在地が要らず、1 枚ごとの Stripe Tax の料金もかからない。請求書には税率ごとの税が出る
 - **設定**: `STRIPE_INVOICE_TAX_ID` (`txi_…`。登録番号の税 ID) と `STRIPE_INVOICE_TAX_RATE` (`txr_…`)。片方だけ・形が違えば起動しない。どちらも無い・`STRIPE_SECRET_KEY` が無いときは仕事も一覧も無い (起動のログに 1 行)。回のはじめに `GET /v1/tax_ids/<id>` (`type` が `jp_trn`・`owner.type` が `self`) と `GET /v1/tax_rates/<id>` (`active`・`inclusive`・`percentage` が 10・`country` が `JP`・`tax_type` が `jct`) を確かめ、違えばログを出してその回は何もしない
 - **いつ**: アプリの中の 1 つの仕事が、起動の 1 分後とそのあと 24 時間ごとに回る (プロセスの中は錠で 1 つずつ。入れ替えで 2 つのプロセスが重なっても、下の鍵と選び方で同じものになる)。日本時間の月 M は、次の月の 2 日 0 時から扱える
-- **control の版 8**: `fee_invoice` (`account`・`month` (`yyyy-MM`)・`live` (キーが本番なら 1)・`doneAt`、主キー `(account, month, live)`)。行を書くのは、下の (A, M) が全部エラー無く済んだときだけ
+- **control の版 8**: `fee_invoice` (`account`・`month` (`yyyy-MM`)・`live` (キーが本番なら 1)・`doneAt`、主キー `(account, month, live)`)。行は、下の (A, M) が全部エラー無く済んだときだけ書く (`INSERT OR IGNORE`)
 - **どれを扱うか**: `stripe_account` の行ごとのアカウント A について、その行を入れた月 (日本時間) から扱える最後の月まで、`fee_invoice` に無い月を古い順に。A の月 M でエラーになったら、その回は A のそれより後の月を扱わない (次の回で M からやり直す)。ほかのアカウントは続ける。行を入れる前の手数料は無い (Checkout は今のアカウントの行がある店でしか作らない)
 - **(A, M) でする事** (M の範囲は日本時間の M の初めから次の月の初め。手数料と返金の一覧は回の中で月ごとに 1 回読み、全部のページを読む):
   1. 手数料 F: `GET /v1/application_fees?created[gte]&created[lt]` のうち `account` が A で `currency` が `jpy` のものの `amount` の和 (返したかに関わらず元の額)
-  2. 返した手数料 R_K: `GET /v1/balance_transactions?type=application_fee_refund&created[gte]&created[lt]&expand[]=data.source.fee` (`source` は手数料の返金、その `fee` が手数料) のうち、手数料の `account` が A のものの額の絶対値を、手数料の `created` の月 K ごとに足したもの
+  2. 返した手数料 R_K: `GET /v1/balance_transactions?type=application_fee_refund&created[gte]&created[lt]&expand[]=data.source.fee` (`source` は手数料の返金、その `fee` が手数料) のうち、手数料の `account` が A で `currency` が `jpy` のものの額の絶対値を、手数料の `created` の月 K ごとに足したもの
   3. F も R_K も無ければ、Stripe を呼ばずに済み
   4. A に customer の構成を足す (`POST /v2/core/accounts/A` で `configuration.customer`。毎回。同じ値なので二度でも変わらない)
-  5. F > 0 なら (A, M) の請求書を `paid` にする (下)
+  5. F > 0 なら (A, M) の請求書を `paid` にし (下)、A の顧客の残高を 0 に戻す (下)
   6. R_K ごとに、(A, K) の請求書 (下の探し方で `paid` のもの。K は M 以前で、古い順に扱うので済んでいる) に credit note を出す (下)。無ければエラー
-- **請求書を探す**: `GET /v1/invoices?customer_account=A&expand[]=data.amount_paid_off_stripe` (全部のページ。回の中で A ごとに 1 回、作った・進めたものは手元でも替える) で `metadata[noren_fee_month]` が M で、`status` が `draft`・`open`・`paid` のもの (`void`・`uncollectible` は無いものとみなす)。2 枚以上なら `paid` を、無ければ `created` が一番古い (同じなら id の小さい) ものを使う (重なった 2 つのプロセスが同じものを選ぶ)
+- **請求書を探す**: `GET /v1/invoices?customer_account=A` (全部のページ。回の中で A ごとに 1 回、作った・進めたものは手元でも替える) で `metadata[noren_fee_month]` が M で、`status` が `draft`・`open`・`paid` のもの (`void`・`uncollectible` は無いものとみなす)。2 枚以上なら、`paid` があればその中で、無ければ全部の中で `created` が一番古い (同じなら id の小さい) ものを使う (重なった 2 つのプロセスが同じものを選ぶ)
 - **請求書 (A, M)** (1 枚に 1 行):
-  1. 無ければ `POST /v1/invoices` (`customer_account=A`・`currency=jpy`・`collection_method=charge_automatically`・`auto_advance=false` (Stripe は取り立てない)・`account_tax_ids[0]`・`metadata[noren_fee_month]=M`・`footer` に「この手数料は決済のときにお支払い済みです」)。鍵 `noren-fee-invoice-v1-<A>-<M>`
+  1. 無ければ `POST /v1/invoices` (`customer_account=A`・`currency=jpy`・`collection_method=charge_automatically`・`auto_advance=false` (Stripe は取り立てない)・`account_tax_ids[0]`・`discounts=` (空。顧客の割引を引き継がない)・`metadata[noren_fee_month]=M`・`footer` に「この手数料は決済のときにお支払い済みです」)。鍵 `noren-fee-invoice-v1-<A>-<M>`
   2. 下書きで行が無ければ `POST /v1/invoices/<id>/add_lines` (`price_data` の `product_data.name` 「プラットフォーム手数料 (M)」・`unit_amount` = F・`currency=jpy`、`quantity=1`、`tax_rates[0]` = 税率、`period` は M)。鍵 `noren-fee-lines-v1-<invoice>`
-  3. `draft`・`open` なら `POST /v1/invoices/<id>/pay` (`paid_out_of_band=true`・`expand[]=amount_paid_off_stripe`。Stripe は下書きを先に確定する。手数料は決済のときに取ってあるので、お金は動かない)
-  4. `paid` なら済み。`amount_paid_off_stripe` (今の API の版では `paid_out_of_band` は請求書に無い。既定では返らないので `expand` で求める) が `total` と違えば (顧客の残高から払ったことになったなど) エラーのログを出すが、済みにする (支払い済みの請求書は変えられず、やり直しても直らない)
+  3. `draft` なら `POST /v1/invoices/<id>/finalize` (`auto_advance=false`)
+  4. `open` なら `POST /v1/invoices/<id>/pay` (`paid_out_of_band=true`。手数料は決済のときに取ってあるので、お金は動かない)
+  5. `paid` なら済み。支払いは `status` だけで見る (今の API の版の請求書には `paid_out_of_band` が無い。Stripe の外か残高かの内訳は下の残高で揃える)
+- **残高を 0 に戻す**: ¥50 (円の最小の請求額) 未満の請求書は、確定のときに Stripe が顧客の残高の借りで払ったことにし、その額が A の次の請求書に載る。なので請求書のあと毎回 `GET /v1/customers/A/balance_transactions?limit=1` (アカウントの id をそのまま使える) の `ending_balance` (無ければ 0) を読み、0 でなければ `POST /v1/customers/A/balance_transactions` (`amount` = その値の符号を替えたもの・`currency=jpy`) で戻す。鍵 `noren-fee-balance-v1-<A>-<読んだ取引の id>`。請求書の総額と税は変わらない (支払いの内訳だけ)。A の顧客の残高を使うものは noren のほかに無い
 - **credit note** ((A, K) の請求書 I に、M に返した R_K): `GET /v1/credit_notes?invoice=<I>` (全部のページ) に `status` が `void` でなく `metadata[noren_refund_month]` が M のものが無いときだけ、`POST /v1/credit_notes` (`invoice`・`amount` = `out_of_band_amount` = R_K (税込みの総額。Stripe が税に割る)・`email_type=none`・`metadata[noren_refund_month]=M`)。鍵 `noren-fee-credit-v1-<I>-<M>`。作ると決まる
-- **失敗**: エラーはログ (アカウント・月・段階・Stripe の言葉) で、その (A, M) は済みにしない。次の回で Stripe の状態から続きをする (探す・行が無い・`paid` でない・credit note が無いものだけをする。鍵つきの失敗は Stripe が 24 時間同じ答えを返すことがあり、遅れるだけ)。ずっと失敗するアカウント (閉じたなど) は毎日ログを出し続け、ほかのアカウントは止めない
+- **失敗**: エラーはログ (アカウント・月・段階・Stripe の言葉) で、その (A, M) は済みにしない。次の回で Stripe の状態から続きをする (探す・行が無い・`paid` でない・credit note が無いものだけをする。鍵つきの失敗は Stripe が 24 時間同じ答えを返すことがあり、遅れるだけ)。ログには Stripe のエラーの `code` も出す。ずっと失敗するアカウント (閉じたなど) は毎日ログを出し続け、ほかのアカウントは止めない
 - **店に見せる** (`/admin/payments`。開いたときだけ): 店の `stripe_account` の全部の行 (替えた前のアカウントも) ごとに `GET /v1/invoices?customer_account=<A>&status=paid&limit=24` と `GET /v1/credit_notes?customer_account=<A>&limit=24` (`void` は出さない) を読み、月と金額と PDF (`invoice_pdf`・`pdf`) のリンクを出す (「PDF を保存してください」)。取れなければ「Stripe から請求書を取れませんでした」。noren はメールを送らない
 - 運用者がすること (deploy.md): 税率と税 ID を作って設定に入れる・請求書の設定 (会社名・住所・顧客へのメールを切る)・制限付きキーの権限。サンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードのアカウントに customer の構成を足せること・下書きへの `pay` で確定と支払い済みが 1 回で済み、¥50 未満でも `amount_paid_off_stripe` が `total` になること・credit note の総額が R_K になり PDF に税率ごとの税が出ること・手数料の返金 (PR 15 の道とダッシュボードの道) がみな `application_fee_refund` の残高の取引になることを確かめる (作るのを止めない)
 
@@ -443,7 +445,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 テスト:
 
-- 単体: 前の月の手数料をアカウントごとに足し、customer の構成・下書き (`account_tax_ids`)・行 (税率・額)・`pay` (`paid_out_of_band`) を順に呼び、(A, M) を済みにする。二度回しても請求書は 1 枚 (済んだ (A, M) は Stripe を呼ばない)。途中で落ちた下書き・`open` は続きだけ。止まっていた古い月も出る。`stripe_account` に無いアカウント・`jpy` でない・0 円は出さない。`void` は無いものとみなす。2 枚あれば古い方。`amount_paid_off_stripe` が `total` と違えばログを出して済み。税 ID・税率がまちがっていれば何も作らない。返した手数料は元の月の請求書への credit note (`amount` = `out_of_band_amount` = 返した額)、二度目は作らない、同じ月に取って返した分も同じ回で出る、元の請求書が無ければその (A, M) は済まない。A の失敗で A の後の月は扱わず、ほかのアカウントは済む。次の回で A の続きが出る。月の境目は日本時間。テストのキーと本番のキーの印は別。設定の形。`/admin/payments` の一覧 (前のアカウントの分も・`void` の credit note は出ない) と取れないとき。`single` では仕事が無い
+- 単体: 前の月の手数料をアカウントごとに足し、customer の構成・下書き (`account_tax_ids`)・行 (税率・額)・確定・`pay` (`paid_out_of_band`) を順に呼び、(A, M) を済みにする。二度回しても請求書は 1 枚 (済んだ (A, M) は Stripe を呼ばない)。途中で落ちた下書き・`open` は続きだけ。止まっていた古い月も出る。`stripe_account` に無いアカウント・`jpy` でない・0 円は出さない。`void` は無いものとみなす。2 枚あれば古い方。残高が 0 でなければ戻す (二度目は戻さない)。税 ID・税率がまちがっていれば何も作らない。返した手数料は元の月の請求書への credit note (`amount` = `out_of_band_amount` = 返した額)、二度目は作らない、同じ月に取って返した分も同じ回で出る、元の請求書が無ければその (A, M) は済まない。A の失敗で A の後の月は扱わず、ほかのアカウントは済む。次の回で A の続きが出る。月の境目は日本時間。テストのキーと本番のキーの印は別。設定の形。`/admin/payments` の一覧 (前のアカウントの分も・`void` の credit note は出ない) と取れないとき。`single` では仕事が無い
 - e2e: 偽の Stripe に請求書と credit note の一覧を足し、`a` のアカウントの支払い済みの請求書を種に入れると、`a` の店の「決済」に請求書の PDF のリンクが出る (仕事は単体で確かめる。e2e では 1 分を待たない)
 
 ## PR 16: `saas` のメールを SES で送る

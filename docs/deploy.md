@@ -50,13 +50,13 @@
 | 設定 → 税 → 税率 | 日本・消費税 (JCT)・10%・**税込み** の税率を作り、`txr_…` を `STRIPE_INVOICE_TAX_RATE` に。Stripe Tax (自動の税) は使わない |
 | 設定 → 請求書 → 税 ID | 登録番号を `jp_trn` (`T` + 13 桁) で入れ、`txi_…` を `STRIPE_INVOICE_TAX_ID` に (請求書に毎回付ける) |
 | 設定 → 請求書 | 会社名・住所・ロゴ。顧客へのメール (確定した請求書・支払い) は切る |
-| 開発者 → API キー | 制限付きキーなら、Invoices・Credit Notes・Balance Transactions・Application Fees・Tax Rates・Tax IDs の読み取りと、Invoices・Credit Notes の書き込みと、v2 の Accounts の書き込み (customer の構成を足す) |
+| 開発者 → API キー | 制限付きキーなら、Invoices・Credit Notes・Balance Transactions・Application Fees・Tax Rates・Tax IDs の読み取りと、Invoices・Credit Notes の書き込みと、v2 の Accounts の書き込み (customer の構成を足す)・Customers の残高の取引の読み書き (サンドボックスで、Invoice Items と Products の書き込みも要るかを確かめる) |
 
 - 2 つの設定の片方だけ・形の違う値では起動しない。2 つとも無ければ請求書を出さない (起動のログに 1 行)。回のはじめに税 ID (`jp_trn`・自分のもの) と税率 (有効・税込み・10%・JP・JCT) を Stripe で確かめ、違えば何も出さずにログ (`[fee-invoice] 設定を確かめられない`)
 - 初めて動かすと、各アカウントを入れた月から前の月までを 1 回で出す。出し終えた (アカウント, 月) は control の `fee_invoice` に入る (本番とテストのキーで別)
 - 失敗はログ (`[fee-invoice] <アカウント> の <月> の…を出せませんでした`)。そのアカウントは次の日の回でその月から続きを出す (ほかのアカウントは止まらない)。閉じたアカウントなど、ずっと失敗するものは毎日ログが出る
-- 支払い済みの請求書は取り消せない。まちがいは Stripe でその請求書に credit note を出して直す (noren は出し直さない)。`[fee-invoice] … Stripe の外で払った額が総額と違います` のログが出たら、その請求書を Stripe で確かめる
-- 初めにサンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードの連結アカウントに customer の構成を足せること・下書きへの `pay` で確定と支払い済みが 1 回で済み、¥50 未満の月も `amount_paid_off_stripe` が総額になる (顧客の残高が動かない) こと・請求書の PDF に登録番号と税率ごとの税が出ること・credit note の総額が返した額になること・手数料の返金がみな `application_fee_refund` の残高の取引になることを確かめる
+- 支払い済みの請求書は取り消せない。まちがいは Stripe でその請求書に credit note を出して直す (noren は出し直さない)。noren が credit note を出した請求書には、手で credit note を出さない (後の返金の credit note が総額を超えて出せなくなる)
+- 初めにサンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードの連結アカウントに customer の構成を足せること・¥50 未満の請求書のあとに顧客の残高が 0 に戻ること・請求書の PDF に登録番号と税率ごとの税が出ること・credit note の総額が返した額になること・手数料の返金がみな `application_fee_refund` の残高の取引になることを確かめる
 
 ## 管理者とスタッフのログイン(OIDC)
 
