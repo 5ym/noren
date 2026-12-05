@@ -206,6 +206,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>報告・問い合わせ (同じ control の DB。docs/saas.md の「PR 17a」)</summary>
     public Reports Reports { get; } = new(control);
 
+    /// <summary>店の独自ドメイン (同じ control の DB。docs/saas.md の「PR 18」)</summary>
+    public Domains Domains { get; } = new(control);
+
     /// <summary>slug (古いものも) の店の id と今の正式な slug。知らない slug は null</summary>
     public (string Id, string Slug)? BySlug(string? slug)
     {
@@ -220,7 +223,16 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     readonly ConcurrentDictionary<string, Lazy<Db>> dbs = new(StringComparer.Ordinal);
 
     /// <summary>店の正式な origin。Host からでなく control の slug から組む</summary>
-    public string Origin(string slug) => $"{config.Scheme}://{slug}.{config.BaseDomain}";
+    public string Origin(string slug) => Origin(slug, null);
+
+    /// <summary>
+    /// 店の正式な origin (ここだけで組む。docs/saas.md の「PR 18」)。正式なドメインがあればそれ、無ければサブドメイン。
+    /// 手元と e2e のドメインは SAAS_BASE_DOMAIN の port を付ける
+    /// </summary>
+    public string Origin(string slug, string? domain) =>
+        domain is null ? $"{config.Scheme}://{slug}.{config.BaseDomain}" : $"{config.Scheme}://{domain}{Port}";
+
+    string Port => config.BaseDomain.IndexOf(':') is var i and >= 0 ? config.BaseDomain[i..] : "";
 
     /// <summary>店を作り、id を返す。slug の形が違う・もう使われていれば ShopException</summary>
     public string Create(string slug) => control.Tx((c, tx) => CreateIn(c, tx, slug));
@@ -257,7 +269,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     {
         if (string.IsNullOrEmpty(shopId)) return null;
         using var c = control.Open();
-        return c.ExecuteScalar<string?>("SELECT slug FROM shop WHERE id = @shopId", new { shopId }) is { } slug ? Origin(slug) : null;
+        return c.Query<ShopRow>("SELECT id AS Id, slug AS Slug, domain AS Domain FROM shop WHERE id = @shopId", new { shopId }).SingleOrDefault() is { } row ? Origin(row.Slug, row.Domain) : null;
     }
 
     /// <summary>
@@ -325,42 +337,53 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         Find(request.Host.Value ?? "", request.Path.ToUriComponent() + request.QueryString.ToUriComponent());
 
     /// <summary>
-    /// Host から店を引く。Host が &lt;slug&gt;.&lt;SAAS_BASE_DOMAIN&gt; (小文字にし、port 込み) のときだけ。
-    /// 正式でない slug は正式な origin へ (パスとクエリを保つ)。知らない Host は店にしない
+    /// Host から店を引く。&lt;slug&gt;.&lt;SAAS_BASE_DOMAIN&gt; (小文字にし、port 込み) か、店の確かめた独自ドメイン (port を外す。docs/saas.md の「PR 18」) のときだけ。
+    /// 正式でない Host (古い slug・正式なドメインのある店のサブドメイン・前の正式なドメイン) は正式な origin へ (パスとクエリを保つ)。知らない Host は店にしない
     /// </summary>
     public ShopLookup Find(string host, string pathAndQuery)
     {
         var h = host.ToLowerInvariant();
         var suffix = "." + config.BaseDomain;
-        if (!h.EndsWith(suffix, StringComparison.Ordinal)) return default;
-        var label = h[..^suffix.Length];
-        if (!ValidSlug(label)) return default;
         using var c = control.Open();
-        var row = c.Query<ShopRow>(
-            "SELECT s.id AS Id, s.slug AS Slug, s.pausedAt IS NOT NULL AS Paused FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @label",
-            new { label }).SingleOrDefault();
-        if (row is null) return default;
-        if (row.Slug != label) return new(null, Origin(row.Slug) + pathAndQuery);
-        return new(OpenShop(row.Id, row.Slug, row.Paused), null);
+        ShopRow? row;
+        if (h.EndsWith(suffix, StringComparison.Ordinal) && h[..^suffix.Length] is var label && ValidSlug(label))
+        {
+            row = c.Query<ShopRow>(
+                "SELECT s.id AS Id, s.slug AS Slug, s.domain AS Domain, s.pausedAt IS NOT NULL AS Paused FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @label",
+                new { label }).SingleOrDefault();
+            if (row is null) return default;
+            if (row.Slug != label || row.Domain is not null) return new(null, Origin(row.Slug, row.Domain) + pathAndQuery);
+        }
+        else
+        {
+            var name = h.Split(':')[0];
+            if (!Domains.ValidName(name)) return default;
+            row = c.Query<ShopRow>(
+                "SELECT s.id AS Id, s.slug AS Slug, s.domain AS Domain, s.pausedAt IS NOT NULL AS Paused FROM shop_domain d JOIN shop s ON s.id = d.shopId WHERE d.hostname = @name AND d.verifiedAt IS NOT NULL",
+                new { name }).SingleOrDefault();
+            if (row is null) return default;
+            if (row.Domain != name) return new(null, Origin(row.Slug, row.Domain) + pathAndQuery);
+        }
+        return new(OpenShop(row.Id, row.Slug, row.Domain, row.Paused), null);
     }
 
     public ShopContext ForBackground(string shopId, string reason)
     {
         log.LogInformation("店 {ShopId} をリクエストの外で開きます: {Reason}", shopId, reason);
         using var c = control.Open();
-        var slug = c.ExecuteScalar<string?>("SELECT slug FROM shop WHERE id = @shopId", new { shopId })
+        var row = c.Query<ShopRow>("SELECT id AS Id, slug AS Slug, domain AS Domain FROM shop WHERE id = @shopId", new { shopId }).SingleOrDefault()
             ?? throw new ShopException($"店が見つかりません: {shopId}");
-        return OpenShop(shopId, slug);
+        return OpenShop(shopId, row.Slug, row.Domain);
     }
 
-    ShopContext OpenShop(string id, string slug, bool paused = false)
+    ShopContext OpenShop(string id, string slug, string? domain, bool paused = false)
     {
         // 開くのに失敗した (版の移行が待ちで落ちたなど) ときは覚えず、次のリクエストで開き直す (PublicationOnly)
         // id は control の行から来るが、パスに使う前に形を確かめる (SHOPS_DIR の外を指させない)
         if (!IdShape().IsMatch(id)) throw new ShopException($"店の id の形が違います: {id}");
         var dir = Path.Combine(config.ShopsDir, id);
         var db = dbs.GetOrAdd(id, _ => new Lazy<Db>(() => new Db(Path.Combine(dir, "noren.db")), LazyThreadSafetyMode.PublicationOnly)).Value;
-        return new ShopContext(id, db, Path.Combine(dir, "products"), Origin(slug), slug, paused);
+        return new ShopContext(id, db, Path.Combine(dir, "products"), Origin(slug, domain), slug, paused);
     }
 
     sealed class ShopRow
@@ -368,6 +391,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         public string Id { get; set; } = "";
         public string Slug { get; set; } = "";
         public bool Paused { get; set; }
+        public string? Domain { get; set; }
     }
 }
 

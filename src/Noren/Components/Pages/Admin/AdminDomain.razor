@@ -1,0 +1,186 @@
+@page "/admin/domain"
+@inject NavigationManager Nav
+
+@*
+    saas の店の独自ドメイン (docs/saas.md の「PR 18」)。owner だけ。single と Cloudflare の設定の無いときは 404。
+    Cloudflare の状態は noren に写さず、開いたときだけ読む
+*@
+
+@if (domains is null)
+{
+    return;
+}
+
+<WorkHead Area="admin" Title="ドメイン" Current="/admin/domain" />
+
+@if (forbidden)
+{
+    <Notice Tone="err">この画面は店のオーナーだけが使えます</Notice>
+    return;
+}
+
+@if (error is not null)
+{
+    <Notice Tone="err">@error</Notice>
+}
+else if (done is not null)
+{
+    <Notice Tone="ok">@done</Notice>
+}
+@if (failed)
+{
+    <Notice Tone="err">Cloudflare から状態を取れませんでした</Notice>
+}
+
+<section class="stack">
+    <p>店を自分のドメイン (shop.example.com など) で開けます。足したら、ドメインの DNS に下の 2 つの記録を置き、Cloudflare で有効になってから「正式にする」を押します。正式にすると、今の URL はそのドメインへ移ります (みなログインし直します)。TXT は消さずに残してください。</p>
+    <p class="small muted">apex (example.com) ではなくサブドメインを勧めます。TXT を置いた直後は、DNS のキャッシュで数分通らないことがあります。</p>
+    @foreach (var r in rows)
+    {
+        var cf = live.GetValueOrDefault(r.Hostname);
+        <article class="stack">
+            <h2>@r.Hostname @(r.Canonical ? "(正式)" : r.VerifiedAt is not null ? "(前の正式なドメイン。正式なドメインへ移ります)" : "")</h2>
+            <p>Cloudflare: @Describe(r.Hostname, cf)</p>
+            @if (cf is { Errors.Count: > 0 })
+            {
+                <ul class="small muted">
+                    @foreach (var e in cf.Errors)
+                    {
+                        <li>@e</li>
+                    }
+                </ul>
+            }
+            <dl class="small">
+                <dt>CNAME</dt><dd><code>@r.Hostname</code> → <code>@domains.Target</code></dd>
+                <dt>TXT</dt><dd><code>@CustomDomains.TxtName(r.Hostname)</code> = <code>@r.Token</code></dd>
+            </dl>
+            <form method="post" @formname="@($"op-{r.Hostname}")" @onsubmit="Op" class="cluster">
+                <AntiforgeryToken />
+                <input type="hidden" name="hostname" value="@r.Hostname" />
+                @if (!r.Canonical)
+                {
+                    <button type="submit" name="op" value="canonical" class="btn primary">正式にする</button>
+                }
+                <button type="submit" name="op" value="add" class="btn">確かめ直す</button>
+                <button type="submit" name="op" value="remove" class="btn danger">外す</button>
+            </form>
+        </article>
+    }
+    @if (rows.Count < Domains.MaxPerShop)
+    {
+        <form method="post" @formname="add" @onsubmit="Add" class="cluster">
+            <AntiforgeryToken />
+            <label class="field">
+                <span class="label">足すドメイン</span>
+                <input name="hostname" required maxlength="253" autocomplete="off" placeholder="shop.example.com" />
+            </label>
+            <button type="submit" class="btn primary">足す</button>
+        </form>
+    }
+</section>
+
+@code {
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
+
+    CustomDomains? domains;
+    string shopId = "";
+    List<Domains.Row> rows = [];
+    Dictionary<string, CloudflareHostname?> live = [];
+    bool failed;
+    bool forbidden;
+    string? error;
+    string? done;
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    string? Token => Http.ReadCookie(Sessions.Cookie);
+
+    static string Describe(string hostname, CloudflareHostname? cf) => cf switch
+    {
+        null => "まだありません (「確かめ直す」で作ります)",
+        { Active: true } => "有効",
+        { Stale: true } => "確かめが止まっています (CNAME を確かめて「確かめ直す」)",
+        _ => $"確かめ待ち ({cf.Status} / 証明書 {cf.SslStatus ?? "-"})",
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        domains = Guard.Saas(Http) ? Http.RequestServices.GetService<CustomDomains>() : null;
+        if (domains is null)
+        {
+            Nav.NotFound();
+            return;
+        }
+        shopId = ShopContext.Of(Http)!.Id;
+        if (Http.User()?.Owner != true)
+        {
+            forbidden = true;
+            Http.Response.StatusCode = 403;
+            return;
+        }
+        // 行のフォームの名前が要るので POST でも行は読む。Cloudflare は GET と操作のあとに読む
+        rows = domains.Rows(shopId);
+        if (HttpMethods.IsGet(Http.Request.Method)) await Load();
+    }
+
+    async Task Load() => (rows, live, failed) = await domains!.Read(shopId, Http.RequestAborted);
+
+    async Task Add()
+    {
+        await Run(() => domains!.Add(Token, shopId, Form("hostname"), Http.RequestAborted), "足しました。DNS に下の記録を置いてください");
+        await Load();
+    }
+
+    async Task Op()
+    {
+        var hostname = Form("hostname");
+        switch (Form("op"))
+        {
+            case "canonical":
+                await Run(() => domains!.MakeCanonical(Token, shopId, hostname, Http.RequestAborted), null);
+                if (error is null)
+                {
+                    // 正式な origin が替わった。新しいドメインでログインし直す
+                    Nav.NavigateTo(((Shops)Http.RequestServices.GetRequiredService<IShopResolver>()).OriginOf(shopId) + "/admin/domain");
+                    return;
+                }
+                break;
+            case "add":
+                await Run(() => domains!.Add(Token, shopId, hostname, Http.RequestAborted), "確かめ直しました");
+                break;
+            case "remove":
+                await Run(async () => (await domains!.Remove(Token, shopId, hostname, Http.RequestAborted), null), "外しました");
+                break;
+            default:
+                Fail(400, "画面を開き直してください");
+                break;
+        }
+        await Load();
+    }
+
+    async Task Run(Func<Task<(Admins.Outcome Outcome, string? Message)>> run, string? ok)
+    {
+        if (forbidden || domains is null) return;
+        try
+        {
+            var (outcome, message) = await run();
+            switch (outcome)
+            {
+                case Admins.Outcome.Done: done = ok; break;
+                case Admins.Outcome.Invalid: Fail(400, message ?? "画面を開き直してください"); break;
+                default: Fail(403, "できませんでした。画面を開き直してください"); break;
+            }
+        }
+        catch (Exception e) when (CustomDomains.Transient(e))
+        {
+            Http.RequestServices.GetRequiredService<ILogger<CustomDomains>>().LogError(e, "独自ドメインの操作に失敗しました");
+            Fail(502, "Cloudflare とのやり取りに失敗しました。しばらくしてからお試しください");
+        }
+    }
+
+    void Fail(int status, string message)
+    {
+        Http.Response.StatusCode = status;
+        error = message;
+    }
+}

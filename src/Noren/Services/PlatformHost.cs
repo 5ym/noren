@@ -145,6 +145,28 @@ public static class PlatformHost
                     });
                     return;
                 }
+            case "/domain/release" when post && sp.GetService<CustomDomains>() is { } domains:
+                {
+                    // 店のドメインを放す (docs/saas.md の「PR 18」の「戻れないとき」)
+                    var form = await req.ReadFormAsync();
+                    Platform.Result result;
+                    try
+                    {
+                        result = await domains.Release(token, form["hostname"].FirstOrDefault(), http.RequestAborted);
+                    }
+                    catch (Exception e) when (CustomDomains.Transient(e))
+                    {
+                        sp.GetRequiredService<ILogger<CustomDomains>>().LogError(e, "ドメインを放せませんでした");
+                        result = new(Platform.Outcome.Invalid, Message: "Cloudflare とのやり取りに失敗しました。しばらくしてからお試しください");
+                    }
+                    await (result.Outcome switch
+                    {
+                        Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
+                        Platform.Outcome.Invalid => Home(http, shops, membership, token, null, result.Message, 400),
+                        _ => Home(http, shops, membership, token, null, null, notice: result.Message),
+                    });
+                    return;
+                }
             default:
                 await Text(http, 404, "Not Found");
                 return;
@@ -191,6 +213,15 @@ public static class PlatformHost
             <button type="submit" formaction="/shop/pause">止める</button>
             <button type="submit" formaction="/shop/resume">戻す</button></form></section>
             """);
+        if (http.RequestServices.GetService<CustomDomains>() is not null)
+        {
+            b.Append("""
+                <section><h2>店のドメインを放す</h2>
+                <p class="muted">正式なドメインが壊れて owner が入れない店・他の店が足したまま確かめていないドメインのとき。Cloudflare から消し、行を消し、正式ならサブドメインに戻します。</p>
+                <form method="post" action="/domain/release"><label>ドメイン <input name="hostname" required maxlength="253" autocomplete="off"></label>
+                <button type="submit">放す</button></form></section>
+                """);
+        }
         ReportList(http, shops, b);
         return Page(http, status, b.ToString());
     }

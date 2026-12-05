@@ -40,6 +40,10 @@ public static class SaasSeed
         // 特商法の表記を埋めていない店 (docs/saas.md の「PR 17b」)。商品はあるが売らない
         var draft = shops.ForBackground(shops.Create("draft"), "e2e");
         new Products(draft.Db, draft.ProductsDir).Create("only-draft", "準備中の店の品", "500", null);
+        // 独自ドメインを足す店 (docs/saas.md の「PR 18」)。ほかの店のサブドメインを動かさないよう別の店
+        var dom = shops.Create("dom");
+        new Settings(shops.ForBackground(dom, "e2e").Db).Save(k => Filled(k, "ドメインの店", "contact-dom@example.test"));
+        shops.Admins.AddMember(dom, shops.Admins.SignedIn("google", "e2e-admin", ""), "owner");
         // 名前を替えた店。古い slug は新しい slug へ 301
         shops.Rename(shops.Create("c-old"), "c");
         // 店 a だけのメンバー (偽の IdP の管理者のロールのログインの sub)。招待の画面はまだ無い
@@ -588,5 +592,47 @@ public class SaasTests : E2ETest
         await Page.GotoAsync($"{shop}/items/only-pay");
         var session = await Helpers.StartCheckout(Page);
         await Assert.That(session["account"]!.GetValue<string>()).StartsWith("acct_e2e_new_");
+    }
+
+    [Test]
+    [DisplayName("saas: owner が独自ドメインを足して TXT で確かめて正式にすると、そのドメインで店とログインが動き、サブドメインから 301")]
+    public async Task CustomDomain()
+    {
+        var shop = AppHost.SaasShop("dom");
+        Side.NextRole = "admin";
+        await Page.GotoAsync(shop + "/admin");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(shop + "/admin");
+        await Page.GetByRole(AriaRole.Link, new() { Name = "ドメイン", Exact = true }).ClickAsync();
+        await Page.GetByLabel("足すドメイン").FillAsync(AppHost.CustomDomain);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "足す", Exact = true }).ClickAsync();
+        await Expect(Page.GetByText("Cloudflare: 有効")).ToBeVisibleAsync();
+
+        // TXT が無いうちは正式にできない
+        await Page.GetByRole(AriaRole.Button, new() { Name = "正式にする" }).ClickAsync();
+        await Expect(Page.GetByText($"_noren.{AppHost.CustomDomain} の TXT が見つかりません")).ToBeVisibleAsync();
+
+        // 画面に出た値を TXT に置く
+        var txt = await Page.Locator("dd code").Nth(3).TextContentAsync();
+        Side.Txt[$"_noren.{AppHost.CustomDomain}"] = txt!;
+        await Page.GetByRole(AriaRole.Button, new() { Name = "正式にする" }).ClickAsync();
+
+        // 新しい origin へ移り、そこで改めてログインする (クッキーは Host ごと)
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(AppHost.CustomOrigin + "/admin/domain");
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = $"{AppHost.CustomDomain} (正式)" })).ToBeVisibleAsync();
+
+        // サブドメインは独自ドメインへ 301 (パスを保つ)
+        using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });
+        using var req = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:4176/about?x=1");
+        req.Headers.Host = $"dom.{AppHost.SaasBase}";
+        using var res = await http.SendAsync(req);
+        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.MovedPermanently);
+        await Assert.That(res.Headers.Location?.ToString()).IsEqualTo(AppHost.CustomOrigin + "/about?x=1");
+
+        // 外すとサブドメインに戻る
+        await Page.GetByRole(AriaRole.Button, new() { Name = "外す" }).ClickAsync();
+        await Page.GotoAsync(shop + "/");
+        await Expect(Page).ToHaveURLAsync(shop + "/");
     }
 }

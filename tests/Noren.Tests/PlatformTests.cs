@@ -10,7 +10,7 @@ public class PlatformTests
     const string App = $"https://app.{Base}";
 
     // 偽の Google の既定の sub は user-1
-    const string Admin = "google:user-1";
+    internal const string Admin = "google:user-1";
 
     static readonly long Hour = (long)TimeSpan.FromHours(1).TotalMilliseconds;
 
