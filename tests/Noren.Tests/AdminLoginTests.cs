@@ -338,6 +338,19 @@ public class AdminLoginTests
     }
 
     [Test]
+    public async Task 別の店からのログインの始めは403でクッキーを付けない()
+    {
+        await using var app = await App.Start();
+        using var res = await app.Send(HttpMethod.Post, $"https://a.{Base}/login/start", r =>
+        {
+            r.Headers.Add("Origin", $"https://b.{Base}");
+            r.Content = new FormUrlEncodedContent([new("to", "/admin")]);
+        });
+        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        await Assert.That(app.Jar.ContainsKey($"a.{Base}")).IsFalse();
+    }
+
+    [Test]
     public async Task 外への戻り先は使わず_券は店の正式なoriginへ()
     {
         await using var app = await App.Start();
