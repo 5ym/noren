@@ -291,6 +291,45 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体 (偽の Google・偽の Microsoft で、Host ヘッダを付けて通しで): ボタン → 戻り → 店の `/me`。初めての店に `buyer_consent` が書かれる。Google の `@gmail.com`・`email_verified: true` は既にあるメールの人と同じ買う人。`email_verified` が偽・文字列の `"true"`・無い、gmail でなく `hd` が無い・違う、`Normalize` を通らないアドレスはつながない (アドレスの無い買う人)。`hd` が合えばつなぐ。Microsoft は `email` があってもつながず、鍵は `<tid>:<oid>`。同じ鍵は同じ買う人。アドレスの無い買う人が後で gmail を確かめるとつなぐ (既にあればまとめる)。アドレスのある買う人のアドレスは替えない。前の auth の控えと、そこから入った店の控えが消える。知らない・設定の無い `provider` は 400、設定の無い IdP のボタンは出ない。アドレスの無いときに b を確認した買う人が a でアドレスをつなぐと (2 でも (b) でも)、b はまた確認の画面になり、別のブラウザの b の店の控えと auth の控えも通らなくなる (まとめたときも)。消えた auth の控えで `IssueTicket` を呼んでも確認も券も書かない。(b): 10 分のうちならつないで、アドレスの注文が出る。10 分を過ぎた・アドレスのある・`linkBuyerId` と違う買う人の auth の控えではつながない。黙った券で後から入った店の控えでも、10 分は auth の控えの時刻で数える。`single` の今のテストが通る
 - e2e: `a.localhost` の `/me` → ログイン → auth の Microsoft のボタン → 偽の Microsoft → a の `/me` (アドレス無し) → 「メールアドレスをつなぐ」→ 標準出力のメールのコード → a の `/me` がそのアドレスの人になる (注文の一覧は単体で)。Google の確かめた gmail でも、そのアドレスの人で a の `/me` へ入れる
 
+## PR 12a: ログインし直し (5 分)・招待・メンバーの画面
+
+`saas` の店の owner が、5 分以内にログインし直してから、メンバーを招待・承認・役替え・外しをする。プラットフォームの管理者・店の登録・owner の戻し方は PR 12b。`single` は変わらない (メンバーは今の `OIDC_*` のロール)。
+
+- **control の版 6** (足すだけ): `invite` (`id` 主キー・`tokenHash` UNIQUE・`shopId`・`email`・`role`・`createdBy`・`acceptedBy`・`acceptedAt`・`createdAt`・`expiresAt`)、`login_ticket` に `authTime`・`inviteId`・`email`、`session` に `authTime`、`member` に `inviteEmail` (招待で入った人の、その招待の宛先)
+
+**ログインし直し** (§3 の「5 分以内のログイン」):
+
+1. 店の `POST /login/start` に `fresh=1` があれば、auth の `/start` に `fresh=1` を渡し、auth は IdP へ `max_age=240` を付ける (受け入れの 5 分より短く。アカウントを選ぶあいだに 5 分を越えないため) (Microsoft はそのログインの `prompt` を `select_account` から `login` に置き換える。`login` でもアカウントは選べる。Google は `prompt=login` が無いので `select_account` のまま)。`fresh` は state に入る
+2. 戻りで `fresh` なら、ID トークンの `auth_time` (JSON の数) が今から 5 分前〜1 分後のときだけ通し、券の `authTime` に書く。無い・数でない・外れなら 403「ログインし直せませんでした」(Google は `max_age` で `auth_time` を載せる。Microsoft は Entra の省略可能な要求 `auth_time` を ID トークンに足す。deploy.md)。`iat` は使わない (ブラウザの側で `prompt=login` を外されると、前のセッションでも新しい `iat` になるため)。`fresh` でないログインの `authTime` は空
+3. `/login/complete` は券に `authTime` があれば、控えの `authTime` にそのときの時刻 (`/login/complete` の時刻) を書く (IdP のセッションが 5 分近く前でも、確かめた直後から 5 分使えるため)。**控えが新しい** = 控えの `authTime` が 5 分のうち
+
+**メンバーの画面** (`/admin/members`。`saas` の owner だけ。owner でなければ 403、`single` は 404。管理画面のタブは owner にだけ出す。GET とタブも、控えを引くたびに `member.role` が `owner` かを見る (`Admins.Find` は畳む前の役も返す)):
+
+- メンバー (名前・IdP・役。役を替える・外す)、招待 (宛先・役・状態 (まだ / <名前> (<IdP>) が受けて承認待ち)・期限。承認・取り消す)、招待を作る欄 (アドレスと役)
+- 控えが新しくなければ、欄とボタンの代わりに「続けるにはログインし直してください」(今の人の IdP で `fresh=1`・`to=/admin/members`)
+- POST はどれも、今の人が今の店の owner (毎回 `member` から) で控えが新しいことを、書き込みと同じトランザクションの中で確かめる (門番の読みのあとに降ろされた owner の操作を通さない)。行は `id` と今の店の `shopId` の両方で引く。外れは何も書かずに 403
+- owner は店に 1 人以上: 役を替える・外すで 0 人になるものは断る (1 つのトランザクションで数える)。外すとその人のその店の控えを消す (PR 10a のまま)。外す・owner から降ろすときは、同じトランザクションでその人が作った (`createdBy`) まだ済んでいないその店の招待も消す (降ろされた owner が、前に作った自分宛ての招待で戻れないため)。外すときは、その店の生きている招待のうち `acceptedBy` がその人のものと、宛先がその人の `inviteEmail` のものも消す (外した人が残った招待で戻れないため)。同じ店の同じ宛先の生きている招待は 1 つだけ (作ると前のものを消す)
+- 招待を作ると、リンク `<店の origin>/invite?t=<トークン>` を一度だけ画面に出す (256 ビット。DB にはハッシュ。7 日・1 回きり)。メールは送らない (owner が本人に渡す)。アドレスは `Buyers.Normalize` を通るものだけ
+
+**招待を受ける** (§3: 確認の画面だけで、POST とログインで受ける)。**生きている招待** = その店の、期限内で、承認待ちでもよい (承認か取り消しで消える):
+
+1. 店の `GET /invite?t=` は確認の画面 (店の名前・役・宛先と IdP のボタン)。生きていない招待 (無い・別の店・期限切れ・済んだ) は「この招待は使えません。メンバーならログインの画面から入れます」(`/login` へのリンク)。`Cache-Control: no-store`・`Referrer-Policy: same-origin`
+2. ボタンは `POST /invite/start` (`t`・`provider`)。店は `/login/start` と同じく `__Host-noren_handoff` を付け、auth の `/start` に `invite=<t>` を渡す。auth は招待が生きているか確かめて (違えば 400) その `id` を state に入れる
+3. 戻りで state に招待があれば、券に招待の `id` と、**IdP がアドレスを今も持つと言える** ときのアドレス (PR 11b の Google の決まり。Microsoft は無い) を書く。管理者の Google の scope に `email` を足す。受けるのは店の `/login/complete` で券と bind が通ってから (auth で受けると、bind の無い他人のブラウザで踏ませて受けさせられる)
+4. `/login/complete` は券に招待があれば、1 つのトランザクションで、上から順に:
+   - 招待を `id` と今の店で引き、生きていなければ招待を無視していつものログイン (承認のあとにリンクを踏み直したメンバーも入れる。メンバーでなければ今の 403)
+   - 既にその店のメンバーなら、券のアドレスが宛先と同じときだけ役を替えずに招待を消し、違えば招待に触れない (宛先でない人が踏んでも招待は残る)。どちらもいつものログイン
+   - 券のアドレスが招待の宛先と同じなら、承認待ちでも (先に別の人が受けていても) メンバーにして (`inviteEmail` に宛先) 招待を消す
+   - まだ誰も受けていなければ `acceptedBy` を書いて承認待ちにする。承認待ちの招待をほかの人が受けようとしたら 403「この招待は使えません」
+   そのあとはいつものログイン
+5. `/login/complete` でメンバーでなく、その店に自分の承認待ちがあれば 403「招待を受けました。owner が承認するとログインできます。照合の番号: <番号>」。番号は招待のトークンのハッシュと `acceptedBy` から作る 6 桁 (`SHA-256` の先頭から)。owner の画面の承認待ちにも同じ番号を出す
+6. 承認は招待の役でメンバーにして (`inviteEmail` に宛先) 招待を消す (既にメンバーなら役も `inviteEmail` も替えない)。owner は本人に照合の番号を聞いて合うときだけ承認する (名前は本人が IdP に書いたもので見分けに使えない。リンクを横取りされた本人は番号を持たない)
+
+テスト:
+
+- 単体: 偽の Google の `fresh` は authorize に `max_age=240` があり、`auth_time` が 5 分のうちなら控えが新しく、無い・古い・文字列では 403。Microsoft は `prompt=login`。`fresh` でないログインの控えは新しくない。画面の POST は owner でない・新しくない・別の店の `id` で通らない。owner を 0 人にする役替えと外しは断る。招待: Google の確かめた同じアドレスはすぐメンバー、違うアドレスと Microsoft は承認待ちで `/login/complete` が 403、承認でログインできる、取り消すと受けられない、承認待ちをほかの人は受けられないが確かめた同じアドレスの人は受けてメンバーになる、承認待ちの 403 と owner の画面の照合の番号が同じ、期限切れ・別の店の `/invite/start` は受けられない、既にいる owner が staff の招待を受けても owner のまま、外した・降ろした owner の作った招待は消える。`single` の今のテストが通る
+- e2e: `a.localhost` の owner (偽の Google) が `/admin/members` → ログインし直し → staff の招待 → 別のブラウザで招待のリンク → 偽の Microsoft → 承認待ち → owner が承認 → その人が `/staff` を開ける
+
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
 ここから下は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。
@@ -352,7 +391,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 方向: Google と Microsoft (`common`) を最初から、Apple と一般の OIDC は後。役は `owner` (Stripe・プラン・メンバー・削除。1 人以上)・`admin`・`staff`。`single` は今のロールのまま (`IMembership` を 2 つ)。
 
 - 人の鍵は `(provider, subject)` (provider は設定の名前。「PR 10a」)。Microsoft は `<tid>:<oid>` (`sub` がアプリの登録ごとに違う)。発行元の確認は `AadIssuerValidator` (自前にしない)。招待のリンク (7 日) は確認の画面だけで、POST とログインで受ける。IdP がそのアドレスを今も持つと言える (4 の表) ときだけすぐメンバー、違えば owner の承認待ち
-- **管理者とスタッフには auth の控えを持たない。** 毎回 IdP を通し `prompt=select_account` (会場の共用の端末のため)。`app.` の控えは店を持たず、店の Host で使えない。Stripe・メンバー・店の削除の前は 5 分以内のログイン (`max_age=300`。`auth_time` が無い・古いと断る。来ない IdP は `prompt=login` と `iat`)。役を外したら控えをすぐ消す
+- **管理者とスタッフには auth の控えを持たない。** 毎回 IdP を通し `prompt=select_account` (会場の共用の端末のため)。`app.` の控えは店を持たず、店の Host で使えない。Stripe・メンバー・店の削除の前は 5 分以内のログイン (`max_age=300`。`auth_time` が無い・古いと断る。Entra は省略可能な要求 `auth_time` で載せる。`iat` は使わない。「PR 12a」)。役を外したら控えをすぐ消す
 - owner が IdP を失ったら、プラットフォームの管理者が売り手の情報と Stripe のアカウントの持ち主であることの両方で確かめて戻す。プラットフォームの管理者は環境変数 `PLATFORM_ADMINS` だけ (画面から足せない)。毎回 5 分以内のログイン、全部の操作を `platform_audit` に残し、消す道を作らない
 
 ## 4. 買う人のログイン
@@ -438,7 +477,7 @@ v2 にして残る穴 (作る前に確かめる):
 9. `saas` のクッキーと CSRF (`__Host-`・`Origin`・枠の禁止・GET の口・鍵の置き場)
 10. 店の管理者: `auth.` と引換券・Google・`member`・`IMembership` (上の「PR 10a」)。Microsoft (`AadIssuerValidator`・`<tid>:<oid>`) は 10b
 11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b (上の「PR 11b」)、Apple は後
-12. 店の登録 (`invite`)・招待・ログインし直し・プラットフォームの管理者・owner の戻し方
+12. ログインし直し・招待・メンバーの画面 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (`invite`)・owner の戻し方は 12b
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
 14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す
 15. 手数料の返金と適格請求書は Stripe でできる所まで (足りない所だけ noren に)
