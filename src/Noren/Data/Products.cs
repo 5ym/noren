@@ -422,11 +422,11 @@ public sealed partial class Products(Db db, string dir)
         Touch(slug);
     }
 
-    public void RemoveImage(string slug, string name)
+    public async Task RemoveImage(string slug, string name)
     {
         if (!ImageName().IsMatch(name)) throw new ProductException("その画像はありません");
         var gate = Gate;
-        gate.Wait();
+        await gate.WaitAsync();
         try
         {
             File.Delete(ImagePath(slug, name));
@@ -442,11 +442,11 @@ public sealed partial class Products(Db db, string dir)
     /// 1 枚を前後に動かす。番号を付け直すので、他の画像の名前も変わる
     /// (URL には updatedAt が付いているので、古い名前がキャッシュされていても困らない)。
     /// </summary>
-    public void MoveImage(string slug, string name, int dir)
+    public async Task MoveImage(string slug, string name, int dir)
     {
         // 番号を付け直す間に画像を足す・外すをさせない (SaveImage と同じ錠)
         var gate = Gate;
-        gate.Wait();
+        await gate.WaitAsync();
         try
         {
             var names = ListImages(slug).ToList();

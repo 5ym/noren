@@ -148,20 +148,20 @@ public class ImagesTests
         await Assert.That(f.Products.Get("img")!.ImageUrl).Contains("/products/img/images/01.png?v=");
 
         // 3 枚目を前へ → 02 になり、元の 02 は 03 に
-        f.Products.MoveImage("img", "03.jpg", -1);
+        await f.Products.MoveImage("img", "03.jpg", -1);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.jpg,03.png");
         // 端では何もしない
-        f.Products.MoveImage("img", "01.png", -1);
+        await f.Products.MoveImage("img", "01.png", -1);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.jpg,03.png");
 
-        f.Products.RemoveImage("img", "01.png");
+        await f.Products.RemoveImage("img", "01.png");
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("02.jpg,03.png");
         await Assert.That(f.Products.Get("img")!.ImageUrl).Contains("02.jpg");
         // 次に足すと最大 + 1
         await f.Products.SaveImage("img", "image/png", 7, Png(), default);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("02.jpg,03.png,04.png");
 
-        await Assert.That(() => f.Products.RemoveImage("img", "../etc/passwd")).Throws<ProductException>();
+        await Assert.That(async () => await f.Products.RemoveImage("img", "../etc/passwd")).Throws<ProductException>();
         await Assert.That(async () => await f.Products.SaveImage("img", "image/svg+xml", 1, new MemoryStream([1]), default)).Throws<ProductException>();
         await Assert.That(async () => await f.Products.SaveImage("img", "image/png", 0, new MemoryStream(), default)).Throws<ProductException>();
     }
