@@ -25,10 +25,21 @@ public sealed partial class Products(Db db, string dir)
 
     /// <summary>置き場の合計のバイト数 (書きかけの .uploading も)</summary>
     public long UsedBytes() => Directory.Exists(dir)
-        ? Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Sum(p => new FileInfo(p).Length)
+        ? Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories).Sum(SizeOf)
         : 0;
 
-    static long SizeOf(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
+    /// <summary>ファイルの大きさ。無いか、数えている間に消えたら 0 (削除は錠の外で動く)</summary>
+    static long SizeOf(string path)
+    {
+        try
+        {
+            return new FileInfo(path).Length;
+        }
+        catch (FileNotFoundException)
+        {
+            return 0;
+        }
+    }
 
     /// <summary>
     /// 上限があれば、置き場の錠を取って「今の合計 − 置き換えるもの + 足す大きさ」を確かめてから write を走らせる。
