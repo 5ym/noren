@@ -20,23 +20,18 @@ builder.WebHost.UseUrls($"http://{Env.Get("HOST") ?? "0.0.0.0"}:{port}");
 // ファイルのアップロード (PUT /admin/<slug>/files/<name>) は数百 MB になる。本文の大きさは縛らない
 builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = null);
 
-var db = Db.FromEnvironment();
-var products = new Products(db, Products.DirFromEnvironment());
-products.SeedIfEmpty();
-builder.Services.AddSingleton(db);
-builder.Services.AddSingleton(products);
-builder.Services.AddSingleton<Settings>();
-builder.Services.AddSingleton<Orders>();
-builder.Services.AddSingleton<Downloads>();
-builder.Services.AddHttpClient();
-builder.Services.AddSingleton<Notifier>();
-builder.Services.AddSingleton<StripeApi>();
-builder.Services.AddSingleton<IMailSender, SmtpSender>();
-builder.Services.AddSingleton<Deliverer>();
-builder.Services.AddSingleton<Checkout>();
-builder.Services.AddSingleton<Webhook>();
-builder.Services.AddSingleton<Sessions>();
+// セルフホスト (single) の店は 1 つ。店のデータは DI にリクエストごとに入る (Data/ShopContext.cs)
+var shop = SingleShop.FromEnvironment();
+var seedShop = shop.Current();
+new Products(seedShop.Db, seedShop.ProductsDir).SeedIfEmpty();
+builder.Services.AddNorenShop(shop);
 builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
+// 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
+builder.Host.UseDefaultServiceProvider(o =>
+{
+    o.ValidateScopes = true;
+    o.ValidateOnBuild = true;
+});
 // フォームの改ざん防止の鍵を DB と同じボリュームに置く。メモリだけだと、入れ替えのたびに開いていた画面のフォームが通らなくなる
 builder.Services.AddDataProtection()
     .SetApplicationName("noren")
