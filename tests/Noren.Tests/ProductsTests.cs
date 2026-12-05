@@ -181,7 +181,8 @@ public class ImagesTests
         gate.SetResult();
         await Task.WhenAll(upload, first, second);
         await Assert.That(Join.Of(f.Products.ListImages("img"))).IsEqualTo("01.png,02.png");
-        await Assert.That(new FileInfo(p.ImagePath("img", "01.png")).Length).IsEqualTo(7L);
+        // どちらが先でも、2 枚とも元の大きさで残る
+        await Assert.That(Join.Of(f.Products.ListImages("img").Select(n => new FileInfo(p.ImagePath("img", n)).Length).Order())).IsEqualTo("2,7");
     }
 
     /// <summary>gate が開くまで読み終わらないストリーム</summary>
