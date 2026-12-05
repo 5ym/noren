@@ -51,13 +51,29 @@ public class MigrationsTests
     }
 
     [Test]
+    public async Task 版3は古いログインの控えを消し_ハッシュの表を作る()
+    {
+        using var t = new TempFile();
+        using (var c = t.Open())
+        {
+            Migrations.Run(c, Migrations.Shop.Take(2).ToList());
+            Exec(c, "INSERT INTO session (id, subject, name, role, createdAt, expiresAt) VALUES ('raw-token', 'u', 'n', 'admin', 0, 9999999999999)");
+        }
+        _ = new Db(t.File);
+        using var after = t.Open();
+        await Assert.That(Migrations.Version(after)).IsEqualTo(3);
+        await Assert.That(after.ExecuteScalar<long>("SELECT COUNT(*) FROM session")).IsEqualTo(0);
+        await Assert.That(Tables(after)).Contains("login");
+    }
+
+    [Test]
     public async Task 空のファイルは最新の版になり_テーブルがそろう()
     {
         using var t = new TempFile();
         _ = new Db(t.File);
         using var c = t.Open();
         await Assert.That(Migrations.Version(c)).IsEqualTo(Migrations.Shop.Count);
-        await Assert.That(Join.Of(Tables(c))).IsEqualTo("product,purchase,purchase_item,session,setting,variant");
+        await Assert.That(Join.Of(Tables(c))).IsEqualTo("login,product,purchase,purchase_item,session,setting,variant");
     }
 
     [Test]

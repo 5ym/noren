@@ -283,7 +283,7 @@ public class OidcLoginTests
         await Assert.That(body).StartsWith("ログインできませんでした");
         await Assert.That(res.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith($"{Sessions.Cookie}=", StringComparison.Ordinal))).IsFalse();
         using var c = s.F.Db.Open();
-        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM session")).IsEqualTo(0);
+        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login")).IsEqualTo(0);
         return body;
     }
 
@@ -381,8 +381,8 @@ public class OidcLoginTests
         using var second = await s.Login();
         await Assert.That(second.Headers.Location!.ToString()).IsEqualTo("/staff");
         using var c = s.F.Db.Open();
-        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM session")).IsEqualTo(1);
-        await Assert.That(c.ExecuteScalar<string>("SELECT role FROM session")).IsEqualTo("staff");
+        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login")).IsEqualTo(1);
+        await Assert.That(c.ExecuteScalar<string>("SELECT role FROM login")).IsEqualTo("staff");
     }
 
     [Test]
@@ -446,6 +446,26 @@ public class SessionsTests
         await Assert.That(sessions.Find("nope")).IsNull();
         await Assert.That(sessions.Find(null)).IsNull();
         sessions.Destroy(s.Id);
+        await Assert.That(sessions.Find(s.Id)).IsNull();
+    }
+
+    [Test]
+    public async Task DBにはトークンをそのまま書かない()
+    {
+        using var f = new Fixture();
+        var s = new Sessions(f.Db).Create("user-1", "テスト 太郎", "admin");
+        using var c = f.Db.Open();
+        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login WHERE tokenHash = @t", new { t = s.Id })).IsEqualTo(0);
+        await Assert.That(c.ExecuteScalar<string>("SELECT tokenHash FROM login")).IsEqualTo(Sessions.Hash(s.Id));
+    }
+
+    [Test]
+    public async Task 切れた控えは通らない()
+    {
+        using var f = new Fixture();
+        var sessions = new Sessions(f.Db);
+        var s = sessions.Create("user-1", "テスト 太郎", "admin");
+        using (var c = f.Db.Open()) c.Execute("UPDATE login SET expiresAt = 1");
         await Assert.That(sessions.Find(s.Id)).IsNull();
     }
 }

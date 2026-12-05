@@ -24,6 +24,18 @@ public static class Migrations
             ALTER TABLE purchase ADD COLUMN paymentIntentId TEXT;
             CREATE INDEX purchase_payment_intent ON purchase(paymentIntentId);
             """),
+        // 版 3: ログインの控えをトークンのハッシュで持つ (docs/saas.md の「PR 5」)。古い session は使わない (みなログインし直す)
+        new("""
+            CREATE TABLE login (
+              tokenHash TEXT PRIMARY KEY,
+              subject TEXT NOT NULL,
+              name TEXT NOT NULL,
+              role TEXT NOT NULL,
+              createdAt INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            DELETE FROM session;
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>
