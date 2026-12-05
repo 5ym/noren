@@ -71,6 +71,8 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             {
                 new("mode", "payment"),
                 new("locale", "ja"),
+                // 客の通貨への自動の換算 (Adaptive Pricing) を切る。換算されると amount_total が円でなくなり、Webhook で金額を照らせない
+                new("adaptive_pricing[enabled]", "false"),
             };
             for (var i = 0; i < order.Items.Count; i++)
             {
@@ -181,6 +183,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         // 本文の額や状態は使わず、Stripe から今のものを取り直す (二度来る・順番が入れ替わる・返金が失敗して額が減る、のどれでも今の値になる)
         string? paymentIntent;
         long refunded = 0;
+        var full = false;
         string disputeStatus = "unknown";
         Order? order;
         try
@@ -200,6 +203,9 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
                 var charge = await stripe.GetCharge(chargeId);
                 paymentIntent = charge.Str("payment_intent");
                 refunded = charge.Long("amount_refunded") ?? 0;
+                // 全額かは charge の額と比べる (注文の額ではなく、Stripe が実際に受けた額)
+                var chargeAmount = charge.Long("amount") ?? 0;
+                full = (charge["refunded"] is JsonValue r && r.TryGetValue<bool>(out var b) && b) || (chargeAmount > 0 && refunded >= chargeAmount);
             }
             if (paymentIntent is null) return (200, "ignored");
             order = await FindOrderByPaymentIntent(paymentIntent);
@@ -219,12 +225,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         var what = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {order.Email ?? "(メール不明)"}";
         if (!type.StartsWith("charge.dispute.", StringComparison.Ordinal))
         {
-            var changed = orders.SetRefunded(order.Id, refunded);
+            var changed = orders.SetRefunded(order.Id, refunded, full);
             if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
             else if (changed == "unrefunded")
                 notifier.Send($"⚠️ 返金が取り消されました。注文を「返金済み」から戻しました ({Catalog.Yen(refunded)} 返金済み) {what}\nメールが届いているかを確かめてください");
             else if (refunded != order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
-            return (200, changed ?? (refunded >= order.Amount && order.Amount > 0 ? "already refunded" : refunded > 0 ? "refunded partially" : "not refunded"));
+            return (200, changed ?? (full ? "already refunded" : refunded > 0 ? "refunded partially" : "not refunded"));
         }
         orders.SetDispute(order.Id, disputeStatus);
         if (disputeStatus != order.Dispute)
@@ -307,12 +313,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             return (200, "unresolvable session");
         }
 
-        if (amountTotal != order.Amount)
+        if (amountTotal != order.Amount || session.Str("currency") != "jpy")
         {
             // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、合わないのはこちらで作っていない決済。
             // 番号を書き写した別の Checkout などで注文を進めない。再送されても直らないので 200 で止め、ログと通知で気づく
             log.LogError("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
-            notifier.Send($"🚨 金額の合わない決済 {summary} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
+            notifier.Send($"🚨 金額の合わない決済 {summary} {session.Str("currency")} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
             return (200, "amount mismatch");
         }
         if (session.Str("payment_intent") is { } paymentIntent) orders.AttachPaymentIntent(order.Id, paymentIntent);

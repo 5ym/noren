@@ -68,21 +68,21 @@ public sealed class Orders(Db db)
     /// <summary>
     /// 返した額の合計を、Stripe から取り直した今の値 (charge の amount_refunded) で上書きする。
     /// 本文の額を使わず毎回取り直すので、同じイベントが二度来ても、順番が入れ替わっても、返金が失敗して額が減っても今の値になる。
-    /// 全額なら注文を「返金済み」にする (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。
+    /// 全額 (full。Stripe の charge で決める) なら注文を「返金済み」にする (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。
     /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を払った注文は「支払い済み」に、払った記録の無い注文は「決済前」に戻す。
     /// 状態がどう変わったか (refunded・unrefunded・null) を返す
     /// </summary>
-    public string? SetRefunded(long id, long refundedTotal) =>
+    public string? SetRefunded(long id, long refundedTotal, bool full) =>
         db.Tx((c, tx) =>
         {
             c.Execute("UPDATE purchase SET refundedAmount = @refundedTotal WHERE id = @id", new { id, refundedTotal }, tx);
             if (c.Execute(
-                    "UPDATE purchase SET status = 'refunded' WHERE id = @id AND status IN ('open', 'pending', 'paid') AND amount > 0 AND refundedAmount >= amount",
-                    new { id }, tx) > 0)
+                    "UPDATE purchase SET status = 'refunded' WHERE id = @id AND @full AND status IN ('open', 'pending', 'paid')",
+                    new { id, full }, tx) > 0)
                 return Status.Refunded;
             return c.Execute(
-                    "UPDATE purchase SET status = CASE WHEN paidAt IS NULL THEN 'open' ELSE 'paid' END WHERE id = @id AND status = 'refunded' AND refundedAmount < amount",
-                    new { id }, tx) > 0
+                    "UPDATE purchase SET status = CASE WHEN paidAt IS NULL THEN 'open' ELSE 'paid' END WHERE id = @id AND NOT @full AND status = 'refunded'",
+                    new { id, full }, tx) > 0
                 ? "unrefunded"
                 : null;
         });
