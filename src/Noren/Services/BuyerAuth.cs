@@ -313,9 +313,16 @@ public static class BuyerAuth
         return Page(x.Http, status, b.ToString(), turnstile: true);
     }
 
-    /// <summary>フォームに link=1 があれば、今の auth の控え (つなげるかは呼ぶ側が確かめる)</summary>
-    static Buyers.AuthSession? Linking(Ctx x, IFormCollection form) =>
-        form["link"] == "1" ? x.Buyers.FindAuth(x.Http.ReadCookie(Buyers.Cookie)) : null;
+    /// <summary>
+    /// アドレスをつなぐ (b) の auth の控え。今の auth の控えがつなげるもの (CanLink) で、フォームに link=1 があるときだけ。
+    /// 控えはいつも引き、link=1 は画面の出し分けにだけ使う (つなぐかは LinkAuth が控えで確かめ直す)
+    /// </summary>
+    static Buyers.AuthSession? Linking(Ctx x, IFormCollection form)
+    {
+        var auth = x.Buyers.FindAuth(x.Http.ReadCookie(Buyers.Cookie));
+        var linkable = auth is not null && Buyers.CanLink(auth);
+        return linkable && form["link"] == "1" ? auth : null;
+    }
 
     static async Task Email(Ctx x)
     {
@@ -328,7 +335,7 @@ public static class BuyerAuth
         // アドレスをつなぐ (b) は、つなげる auth の控えかを確かめ直す
         var link = form["link"] == "1";
         var linking = Linking(x, form);
-        if (link && (linking is null || !Buyers.CanLink(linking)))
+        if (link && linking is null)
         {
             await CannotLink(x.Http);
             return;
