@@ -23,10 +23,11 @@
     }
     else
     {
-        @if (invite.Platform)
+        @if (invite.Email.Length == 0)
         {
-            <p>@Settings.Shop().Name の owner として招待されています。</p>
-            <p class="small muted">受けると、プラットフォームの管理者が照合の番号を確かめて承認します。承認すると、この店のメンバーはあなただけになります。</p>
+            @* 最初の owner の招待 (docs/saas.md の「PR 12b」) *@
+            <p>この店の owner として招待されています。ログインすると owner になります。</p>
+            <p class="small muted">owner を失った店は戻せません。入ったら、メンバーの画面で owner をもう 1 人以上招いてください。</p>
         }
         else
         {

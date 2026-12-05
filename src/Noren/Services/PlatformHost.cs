@@ -9,7 +9,7 @@ namespace Noren.Services;
 /// <summary>
 /// プラットフォームの管理者の画面 (app.&lt;SAAS_BASE_DOMAIN&gt;。docs/saas.md の「PR 12b」)。
 /// 店の入口 (UseShop) より前の別の枝で、店のデータも店のクッキーも読まない。画面は GET / の 1 つで、
-/// 「新しい店」と「owner を替える」の欄と、プラットフォームの招待の一覧 (承認・取り消す)
+/// 「新しい店」の欄だけ (店を作って最初の owner の招待のリンクを一度だけ出す)
 /// </summary>
 public static class PlatformHost
 {
@@ -116,27 +116,16 @@ public static class PlatformHost
                 http.DeleteCookie(Cookie);
                 SeeOther(http, "/");
                 return;
-            case "/shop" or "/owner" when post:
+            case "/shop" when post:
             {
                 var form = await req.ReadFormAsync();
-                var slug = form["slug"].FirstOrDefault();
-                var result = path == "/shop"
-                    ? platform.NewShop(token, slug, shops.Origin)
-                    : platform.OwnerInvite(token, slug, shops.Origin);
-                await Written(http, platform, membership, token, result);
-                return;
-            }
-            case "/approve" or "/cancel" when post:
-            {
-                var form = await req.ReadFormAsync();
-                var hash = form["invite"].FirstOrDefault();
-                var result = path == "/approve" ? platform.Approve(token, hash) : platform.Cancel(token, hash);
-                if (result.Outcome == Platform.Outcome.Done)
+                var result = platform.NewShop(token, form["slug"].FirstOrDefault(), shops.Origin);
+                await (result.Outcome switch
                 {
-                    SeeOther(http, "/");
-                    return;
-                }
-                await Written(http, platform, membership, token, result);
+                    Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
+                    Platform.Outcome.Invalid => Home(http, platform, membership, token, null, result.Message, 400),
+                    _ => Home(http, platform, membership, token, result.Link, null),
+                });
                 return;
             }
             default:
@@ -144,14 +133,6 @@ public static class PlatformHost
                 return;
         }
     }
-
-    static Task Written(HttpContext http, Platform platform, IMembership membership, string? token, Platform.Result result) =>
-        result.Outcome switch
-        {
-            Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れたか、その行はもうありません)。画面を開き直してください"),
-            Platform.Outcome.Invalid => Home(http, platform, membership, token, null, result.Message, 400),
-            _ => Home(http, platform, membership, token, result.Link, null),
-        };
 
     static Task Home(HttpContext http, Platform platform, IMembership membership, string? token, string? link, string? error, int status = 200)
     {
@@ -176,48 +157,16 @@ public static class PlatformHost
         if (link is not null)
         {
             b.Append(CultureInfo.InvariantCulture, $"""
-                <section class="link"><h2>招待のリンク (この画面でだけ出します)</h2>
+                <section class="link"><h2>最初の owner の招待のリンク (この画面でだけ出します)</h2>
                 <p><input readonly aria-label="招待のリンク" value="{Enc(link)}"></p>
-                <p class="muted">7 日・1 回きり。受けた人の照合の番号を、noren の外に控えた連絡先で確かめてから承認します。</p></section>
+                <p class="muted">7 日・1 回きりで、開いてログインした人がすぐ owner になります。頼んだ本人に直に渡してください。</p></section>
                 """);
         }
         b.Append("""
             <section><h2>新しい店</h2>
-            <p class="muted">作る前に、頼んだ人の売り手の情報と連絡先を noren の外に控えます。</p>
             <form method="post" action="/shop"><label>slug <input name="slug" required pattern="[a-z0-9-]{1,32}" autocomplete="off"></label>
-            <button type="submit">店を作って owner を招く</button></form></section>
-            <section><h2>owner を替える</h2>
-            <p class="muted">連結アカウントの無い店は戻しません。手順は deploy.md の「owner の戻し方」。</p>
-            <form method="post" action="/owner"><label>今の slug <input name="slug" required autocomplete="off"></label>
-            <button type="submit">owner を替える招待を作る</button></form></section>
-            <section><h2>プラットフォームの招待</h2>
+            <button type="submit">店を作って最初の owner を招く</button></form></section>
             """);
-        var invites = platform.Invites();
-        if (invites.Count == 0) b.Append("<p class=\"muted\">ありません。</p>");
-        var now = Clock.Now();
-        foreach (var i in invites)
-        {
-            var expired = i.ExpiresAt <= now;
-            var state = expired ? "期限切れ"
-                : i.AcceptedBy is { } user ? $"{Enc(i.AcceptedName)} ({Enc(i.AcceptedProvider)}) が受けて承認待ち。照合の番号: {Admins.Code(i.ShopId, user)}"
-                : "まだ受けていません";
-            var until = DateTimeOffset.FromUnixTimeMilliseconds(i.ExpiresAt).ToOffset(TimeSpan.FromHours(9)).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
-            b.Append(CultureInfo.InvariantCulture, $"""
-                <div class="row"><p><strong>{Enc(i.Slug)}</strong> — {state} (期限 {until})</p>
-                """);
-            if (!expired && i.AcceptedBy is not null)
-            {
-                b.Append(CultureInfo.InvariantCulture, $"""
-                    <form method="post" action="/approve"><input type="hidden" name="invite" value="{Enc(i.TokenHash)}">
-                    <button type="submit" class="primary">承認する (この人を店のただ 1 人の owner にする)</button></form>
-                    """);
-            }
-            b.Append(CultureInfo.InvariantCulture, $"""
-                <form method="post" action="/cancel"><input type="hidden" name="invite" value="{Enc(i.TokenHash)}">
-                <button type="submit">取り消す</button></form></div>
-                """);
-        }
-        b.Append("</section>");
         return Page(http, status, b.ToString());
     }
 
@@ -243,7 +192,6 @@ public static class PlatformHost
             button.primary { background: #1f6feb; border-color: #1f6feb; color: #fff; }
             .err { color: #b3261e; }
             .muted { color: #59636e; }
-            .row { border-top: 1px solid #d1d9e0; padding-top: .5rem; display: grid; gap: .5rem; }
             </style>
             </head>
             <body><main>
