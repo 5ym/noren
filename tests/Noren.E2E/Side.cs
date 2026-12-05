@@ -50,6 +50,9 @@ public static partial class Side
     /// <summary>偽 Stripe が作った Checkout の Session</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Sessions = new();
 
+    /// <summary>偽 Stripe の Charge と Dispute (GET /v1/charges/{id}・/v1/disputes/{id} で返す)。キーはパス</summary>
+    static readonly ConcurrentDictionary<string, JsonObject> Objects = new();
+
     static readonly Lock Gate = new();
     static readonly List<Mail> MailBox = [];
     static readonly List<string> PostBox = [];
@@ -77,6 +80,9 @@ public static partial class Side
     {
         lock (Gate) PostBox.Clear();
     }
+
+    /// <summary>偽 Stripe に Charge か Dispute を置く (path は /v1/charges/ch_… など)</summary>
+    public static void PutObject(string path, JsonObject obj) => Objects[path] = (JsonObject)obj.DeepClone();
 
     /// <summary>偽 Stripe の Session の写し</summary>
     public static JsonObject Session(string id) =>
@@ -257,6 +263,11 @@ public static partial class Side
             else await Json(http, new { error = new { type = "invalid_request_error", message = "No such session" } }, 404);
             return;
         }
+        if (Objects.TryGetValue(p, out var stored) && HttpMethods.IsGet(req.Method))
+        {
+            await Text(http, stored.ToJsonString(), type: "application/json");
+            return;
+        }
         if (PaymentIntentPath().Match(p) is { Success: true } pm && HttpMethods.IsGet(req.Method))
         {
             // コンビニ払いの払込期限。3 日後
@@ -304,7 +315,6 @@ public static partial class Side
             ["metadata"] = new JsonObject
             {
                 ["order"] = form["metadata[order]"].ToString(),
-                ["nonce"] = form["metadata[nonce]"].ToString(),
                 ["origin"] = form["metadata[origin]"].ToString(),
             },
             ["success_url"] = form["success_url"].ToString().Replace("{CHECKOUT_SESSION_ID}", id, StringComparison.Ordinal),

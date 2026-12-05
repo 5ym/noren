@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Nodes;
 using Noren.Data;
 using Noren.Domain;
@@ -65,7 +63,6 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             Method = "stripe",
             Status = Status.Open,
             Items = items,
-            CheckoutNonce = Rand.Token(16),
         });
         var image = product.ImageUrl;
         try
@@ -92,12 +89,12 @@ public sealed class Checkout(Orders orders, StripeApi stripe, Deliverer delivere
             // origin はメールに書くリンクのため。Webhook は Stripe から届くので、
             // そのリクエストからはこのサイトのホスト名が分からない
             form.Add(new("metadata[order]", id));
-            form.Add(new("metadata[nonce]", order.CheckoutNonce!));
             form.Add(new("metadata[origin]", origin));
             form.Add(new("success_url", $"{origin}/thanks?session_id={{CHECKOUT_SESSION_ID}}"));
             form.Add(new("cancel_url", $"{origin}/items/{product.Slug}"));
             var session = await stripe.CreateCheckoutSession(form);
             var url = session.Str("url") ?? throw new StripeException("Checkout の URL がありません", 200);
+            // Session ID を注文に書いてから URL を返す (逆にすると、書く前に落ちたときに客が払えて、Webhook で注文を引けない)
             orders.AttachSession(order.Id, session.Str("id")!);
             return url;
         }
@@ -122,9 +119,10 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     ///   expired                 … 決済画面のまま失効した (24 時間)
     /// 扱う返金と不審請求のイベント (店が Stripe のダッシュボードで返した・客がカード会社に申し立てた)。
     ///   charge.refunded        … 返した。全額なら注文を「返金済み」にし、ダウンロードと受け渡しを止める
+    ///   charge.refund.updated  … 返金が失敗・取り消された (額が減る)。全額でなくなれば「返金済み」から戻す
     ///   charge.dispute.created … 不審請求が来た
     ///   charge.dispute.closed  … 不審請求が終わった (店の勝ち・負け)
-    /// Stripe のダッシュボードで Webhook にこの 7 つを登録しておく (docs/deploy.md)。
+    /// Stripe のダッシュボードで Webhook にこの 8 つを登録しておく (docs/deploy.md)。
     /// </summary>
     static readonly HashSet<string> Handled =
     [
@@ -133,6 +131,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         "checkout.session.async_payment_failed",
         "checkout.session.expired",
         "charge.refunded",
+        "charge.refund.updated",
         "charge.dispute.created",
         "charge.dispute.closed",
     ];
@@ -157,24 +156,11 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     }
 
     /// <summary>
-    /// Session の注文を引く。Session ID で引くのが基本 (docs/saas.md の 5「Webhook」)。
-    /// metadata の注文番号だけを信じると、同じ Stripe のアカウントで作った別の Checkout (番号だけ書き写したもの) で注文が進んでしまう。
-    /// Session ID がまだ注文に無い (Checkout.Start で Session を作ってから書くまでの間に落ちた) ときだけ、
-    /// 番号・ランダムな値 (nonce)・金額が全部合えば、その Session を注文に結ぶ。
+    /// Session の注文を Session ID で引く (docs/saas.md の「第 1 段」)。metadata の注文番号は使わない
+    /// (番号だけを信じると、同じ Stripe のアカウントで作った別の Checkout に番号を書き写せば注文が進んでしまう)。
+    /// Checkout.Start は Session ID を注文に書いてから決済画面の URL を返すので、Session ID の無い注文の Session で客が払うことは無い
     /// </summary>
-    Order? FindOrder(JsonNode session)
-    {
-        if (session.Str("id") is not { } sid) return null;
-        if (orders.BySession(sid) is { } bySession) return bySession;
-        if (!long.TryParse(session["metadata"].Str("order"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var id) || id <= 0) return null;
-        if (orders.ById(id) is not { SessionId: null, CheckoutNonce: { } nonce } candidate) return null;
-        if (session["metadata"].Str("nonce") is not { } given
-            || !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(given), Encoding.UTF8.GetBytes(nonce))) return null;
-        if (session.Long("amount_total") != candidate.Amount) return null;
-        if (!orders.AttachSessionIfMissing(candidate.Id, sid)) return orders.BySession(sid);
-        log.LogWarning("Session ID の無い注文に Session を結びました: {Order} {Session}", candidate.Id, sid);
-        return orders.ById(candidate.Id);
-    }
+    Order? FindOrder(JsonNode session) => session.Str("id") is { } sid ? orders.BySession(sid) : null;
 
     /// <summary>
     /// 返金・不審請求のイベント (charge か dispute) の注文を引く。PaymentIntent を書いてある注文はそれで、
@@ -192,38 +178,58 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     /// <summary>返金と不審請求。注文の状態を変え、店に知らせる。メールは送らない (返金の知らせは Stripe が客に送る)</summary>
     async Task<(int Status, string Body)> HandleCharge(string type, JsonNode obj)
     {
-        if (obj.Str("payment_intent") is not { } pi) return (200, "ignored");
+        // 本文の額や状態は使わず、Stripe から今のものを取り直す (二度来る・順番が入れ替わる・返金が失敗して額が減る、のどれでも今の値になる)
+        string? paymentIntent;
+        long refunded = 0;
+        string disputeStatus = "unknown";
         Order? order;
         try
         {
-            order = await FindOrderByPaymentIntent(pi);
+            if (type.StartsWith("charge.dispute.", StringComparison.Ordinal))
+            {
+                if (obj.Str("id") is not { } disputeId) return (200, "ignored");
+                var dispute = await stripe.GetDispute(disputeId);
+                paymentIntent = dispute.Str("payment_intent");
+                disputeStatus = dispute.Str("status") ?? "unknown";
+            }
+            else
+            {
+                // charge.refunded は charge、charge.refund.updated は refund (charge の id を持つ)
+                var chargeId = type == "charge.refund.updated" ? obj.Str("charge") : obj.Str("id");
+                if (chargeId is null) return (200, "ignored");
+                var charge = await stripe.GetCharge(chargeId);
+                paymentIntent = charge.Str("payment_intent");
+                refunded = charge.Long("amount_refunded") ?? 0;
+            }
+            if (paymentIntent is null) return (200, "ignored");
+            order = await FindOrderByPaymentIntent(paymentIntent);
         }
         catch (Exception e)
         {
             // Stripe に聞けなかった。再送で引き直す
-            log.LogWarning(e, "返金・不審請求の注文を Stripe で引けませんでした: {PaymentIntent}", pi);
+            log.LogWarning(e, "返金・不審請求を Stripe で引けませんでした: {Type}", type);
             return (500, "lookup failed");
         }
         if (order is null)
         {
             // このアプリで作った決済ではない (同じ Stripe を別の用途にも使っている)
-            log.LogInformation("注文の無い {Type}: {PaymentIntent}", type, pi);
+            log.LogInformation("注文の無い {Type}: {PaymentIntent}", type, paymentIntent);
             return (200, "unknown payment");
         }
         var what = $"**{string.Join("・", order.Items.Select(i => i.Label))}** {Catalog.Yen(order.Amount)} / {order.Email ?? "(メール不明)"}";
-        if (type == "charge.refunded")
+        if (!type.StartsWith("charge.dispute.", StringComparison.Ordinal))
         {
-            var refunded = obj.Long("amount_refunded") ?? 0;
-            var full = orders.Refund(order.Id, refunded);
-            if (full) notifier.Send($"↩️ 返金 (全額) {what}");
-            else if (refunded > order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
-            return (200, full ? Status.Refunded : "refunded partially");
+            var changed = orders.SetRefunded(order.Id, refunded);
+            if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
+            else if (changed == "unrefunded")
+                notifier.Send($"⚠️ 返金が取り消されました。注文を「返金済み」から戻しました ({Catalog.Yen(refunded)} 返金済み) {what}\nメールが届いているかを確かめてください");
+            else if (refunded != order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
+            return (200, changed ?? (refunded >= order.Amount && order.Amount > 0 ? "already refunded" : refunded > 0 ? "refunded partially" : "not refunded"));
         }
-        // charge.dispute.created / closed。dispute の status をそのまま持つ
-        var status = obj.Str("status") ?? "unknown";
-        orders.SetDispute(order.Id, status);
-        notifier.Send($"{(type == "charge.dispute.created" ? "🚨 不審請求" : "⚖️ 不審請求の結果")} ({Dispute.Label(status)}) {what}\nStripe のダッシュボードで対応してください");
-        return (200, "dispute " + status);
+        orders.SetDispute(order.Id, disputeStatus);
+        if (disputeStatus != order.Dispute)
+            notifier.Send($"{(type == "charge.dispute.created" ? "🚨 不審請求" : "⚖️ 不審請求")} ({Dispute.Label(disputeStatus)}) {what}\nStripe のダッシュボードで対応してください");
+        return (200, "dispute " + disputeStatus);
     }
 
     /// <summary>署名の時刻の許容幅 (秒)。Stripe の SDK の既定と同じ</summary>

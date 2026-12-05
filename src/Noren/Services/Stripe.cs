@@ -12,7 +12,7 @@ public sealed class StripeException(string message, int status) : Exception(mess
 }
 
 /// <summary>
-/// Stripe の API のうち、使う 4 つ (Checkout Session の作成・取得・PaymentIntent からの検索、PaymentIntent の取得) だけを
+/// Stripe の API のうち、使うもの (Checkout Session の作成・取得・PaymentIntent からの検索、PaymentIntent・Charge・Dispute の取得) だけを
 /// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこれだけ真似ればよい)。
 /// Webhook の署名の確認だけは公式の Stripe.net (EventUtility.ValidateSignature) に任せる (Checkout.cs の Webhook)。
 /// STRIPE_API_URL を入れると、そこ (stripe-mock や e2e の偽の Stripe) に向く。本番では入れない。
@@ -75,6 +75,22 @@ public sealed class StripeApi(IHttpClientFactory http)
         using var res = await client.GetAsync($"v1/checkout/sessions?payment_intent={Uri.EscapeDataString(paymentIntentId)}&limit=1", ct);
         var list = await Read(res, ct);
         return list["data"] is JsonArray { Count: > 0 } data ? data[0] as JsonObject : null;
+    }
+
+    /// <summary>Charge を取る (返金の額 amount_refunded の今の値を読む)</summary>
+    public async Task<JsonObject> GetCharge(string id, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v1/charges/{Uri.EscapeDataString(id)}", ct);
+        return await Read(res, ct);
+    }
+
+    /// <summary>不審請求 (dispute) を取る (status の今の値を読む)</summary>
+    public async Task<JsonObject> GetDispute(string id, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v1/disputes/{Uri.EscapeDataString(id)}", ct);
+        return await Read(res, ct);
     }
 
     public async Task<JsonObject> GetPaymentIntent(string id, CancellationToken ct = default)

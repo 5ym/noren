@@ -257,6 +257,7 @@ public partial class OrdersTests : E2ETest
             ["amount_refunded"] = 500,
             ["refunded"] = true,
         };
+        Side.PutObject("/v1/charges/ch_e2e_refund", charge);
         var res = await Helpers.Webhook(Request, charge, type: "charge.refunded");
         await Assert.That(await res.TextAsync()).IsEqualTo("refunded");
         await Assert.That((await Request.GetAsync(link)).Status).IsEqualTo(404);

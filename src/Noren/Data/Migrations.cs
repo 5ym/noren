@@ -27,10 +27,8 @@ public static class Migrations
     [
         new(Db.Ddl),
         // 版 2: 返金と不審請求 (docs/saas.md の 5)。イベントは Session ID を持たないので PaymentIntent で注文を引く。
-        // checkoutNonce は Session ID を書く前に落ちた注文を Webhook で拾うときの取り違えよけ
         new("""
             ALTER TABLE purchase ADD COLUMN paymentIntentId TEXT;
-            ALTER TABLE purchase ADD COLUMN checkoutNonce TEXT;
             ALTER TABLE purchase ADD COLUMN refundedAmount INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE purchase ADD COLUMN dispute TEXT;
             CREATE INDEX purchase_payment_intent ON purchase(paymentIntentId);

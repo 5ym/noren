@@ -126,8 +126,6 @@ public sealed record Order
     public string? HandedBy { get; init; }
     /// <summary>Stripe の PaymentIntent。返金と不審請求のイベントは Session ID を持たないので、これで注文を引く</summary>
     public string? PaymentIntentId { get; init; }
-    /// <summary>Checkout を作るときのランダムな値。Session ID を書く前に落ちた注文を Webhook で拾うときの取り違えよけ</summary>
-    public string? CheckoutNonce { get; init; }
     /// <summary>返した額の合計 (円)。全額なら状態は refunded、一部なら paid のまま</summary>
     public long RefundedAmount { get; init; }
     /// <summary>不審請求 (Stripe の dispute の状態。無ければ null)</summary>
