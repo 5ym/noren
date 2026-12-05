@@ -18,7 +18,7 @@ namespace Noren.Data;
 public static class Migrations
 {
     /// <summary>版 1 つ分の変更。</summary>
-    /// <param name="Sql">流す SQL。</param>
+    /// <param name="Sql">流す SQL。トランザクションの中で流れるので、<c>PRAGMA foreign_keys</c> のようにトランザクションの中で効かないものは書けない (要るときは外で流す手段を足す)。</param>
     /// <param name="Breaking">足すだけで済まない変更。これより古いアプリには、このファイルを開かせない。</param>
     public sealed record Step(string Sql, bool Breaking = false);
 
