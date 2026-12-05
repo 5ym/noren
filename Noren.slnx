@@ -3,6 +3,7 @@
     <Project Path="src/Noren/Noren.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Noren.E2E/Noren.E2E.csproj" />
     <Project Path="tests/Noren.Tests/Noren.Tests.csproj" />
   </Folder>
 </Solution>

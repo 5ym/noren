@@ -82,8 +82,8 @@ app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages:
 app.UseAntiforgery();
 app.MapStaticAssets();
 // QR の読み取りに使う zxing-wasm の JS と wasm (scan.js)。外の CDN に頼らず自分で配る。
-// 手元では node_modules から、Docker のイメージでは ZXING_DIR に置いたものから
-var zxing = Path.GetFullPath(Env.Get("ZXING_DIR") ?? Path.Combine(app.Environment.ContentRootPath, "..", "..", "node_modules", "zxing-wasm", "dist"));
+// ビルドが npm の tarball から取り出して出力の zxing/ に置く (Noren.csproj の FetchZxingWasm)。ZXING_DIR で別の場所も指せる
+var zxing = Path.GetFullPath(Env.Get("ZXING_DIR") ?? Path.Combine(AppContext.BaseDirectory, "zxing"));
 if (Directory.Exists(zxing))
     app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(zxing), RequestPath = "/vendor/zxing" });
 else

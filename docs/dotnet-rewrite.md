@@ -1,6 +1,7 @@
 # .NET への書き換え
 
 **書き換えは終わりました (2026-12-05)。** SvelteKit のアプリのコードは消し、このリポジトリは .NET のアプリだけです。下は計画と判断の記録として残します。
+その後 Bun・Node・TypeScript も外し、e2e も C# にしました (進め方の 5)。
 
 noren を SvelteKit + Bun から .NET (ASP.NET Core と Blazor) に書き換える計画です。
 同時に、見た目を [denpa の design.md](https://github.com/danything/denpa/blob/main/docs/design.md) の決まりにそろえ、画面を組み直します。
@@ -302,7 +303,7 @@ main に入るたびに `.github/workflows/docker-publish.yml` が組み、`ghcr
 
 - ビルドは `mcr.microsoft.com/dotnet/sdk:11.0.100-resolute`、配信は `mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled` (シェルもパッケージマネージャも無い)
 - uid 1000:1000 で動かす。ポート 3000、`DB_PATH=/usr/src/app/data/noren.db`、`PRODUCTS_DIR=/usr/src/app/files`、ボリューム `/usr/src/app/data` と `/usr/src/app/files` は今のイメージと同じ。DB とファイルはそのまま引き継げる
-- zxing-wasm の JS と wasm は bun のステージで node_modules から取り、`ZXING_DIR=/usr/src/app/zxing` に置いて `/vendor/zxing/` で配る
+- zxing-wasm の JS と wasm は、ビルド (`Noren.csproj` の `FetchZxingWasm`) が npm の tarball から取って integrity を確かめ、出力の `zxing/` (`/usr/src/app/zxing`) に置いて `/vendor/zxing/` で配る (4 本目までは bun のステージで node_modules から取っていた)
 - フォームの改ざん防止 (antiforgery) の鍵は、DB と同じフォルダの `keys/` に置く (`/usr/src/app/data/keys`)。メモリだけだと、入れ替えのたびに開いていた画面のフォームが 400 になる
 - SvelteKit のアプリのイメージで使っていた `BODY_SIZE_LIMIT`・`CONNECTION_IDLE_TIMEOUT`・`PROTOCOL_HEADER`・`ORIGIN` は、.NET のアプリでは読まない。本文の大きさは縛らず (Webhook だけ 1 MB)、https は前段の `X-Forwarded-Proto` で知る
 - `PUBLIC_URL` は必須。空なら起動しない (空で動かせるのは `ASPNETCORE_ENVIRONMENT=Development` だけ)。メールのリンク・OIDC の戻り先・フォームの Origin の確認はこの値で組み、Host ヘッダには頼らない (AllowedHosts も使わない)
@@ -315,5 +316,6 @@ PR を分けて進めます。どの PR も CI が通ってからマージしま
 2. 客の画面 (トップ・商品ページ・注文ページ・購入のあと・お店について・特定商取引法) と、決済・Webhook・メール・ダウンロード
 3. スタッフと管理の画面、ログイン。e2e・Dockerfile・CI を .NET に切り替える
 4. SvelteKit のコードを消す。Renovate を NuGet に合わせる
+5. Bun・Node・TypeScript を外す。e2e を C# (Playwright for .NET と TUnit、`tests/Noren.E2E`) に移し、整形は `dotnet format`、zxing-wasm はビルドが npm の tarball から取る (README の「zxing-wasm」)
 
 本番の入れ替え (gitops でイメージを替える) は、持ち主が決めてから行います。

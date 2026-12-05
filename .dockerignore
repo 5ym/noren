@@ -1,29 +1,17 @@
 # version control
 /.git
 
-# dependencies
-/node_modules
-/.pnp
-.pnp.js
-
 # testing
-/coverage
 /tests
+/test-results
+/screens
 
 # misc
 .DS_Store
 *.pem
 
-# debug
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
 # env files (secrets must never reach the build context)
 /.env*
-
-# typescript
-*.tsbuildinfo
 
 /compose.yml
 /data/
@@ -37,14 +25,8 @@ yarn-error.log*
 /LICENSE
 /renovate.json
 /docs
-/e2e
-/playwright.config.ts
-/playwright-report
-/test-results
 /compose.override.yml
-/bunfig.toml
 
 # .NET のビルドの出力 (イメージの中で作り直す)
 **/bin/
 **/obj/
-/screens

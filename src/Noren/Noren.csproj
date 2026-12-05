@@ -11,4 +11,46 @@
   <ItemGroup>
     <InternalsVisibleTo Include="Noren.Tests" />
   </ItemGroup>
+
+  <!--
+    QR の読み取りに使う zxing-wasm の JS と wasm (wwwroot/js/scan.js と qr-worker.js が /vendor/zxing/ から読む)。
+    外の CDN に頼らず自分で配るため、ビルドのときに npm の tarball を 1 回だけ取り、下の integrity (npm の dist.integrity と
+    同じ sha512) と合うのを確かめてから 2 つのファイルだけを出力の zxing/ に置く。手元・CI・Docker のどれも同じ道を通る。
+    版は Renovate が上げる (renovate.json の customManagers)。integrity は Renovate では上げられないので、版上げの PR は
+    ビルドが落ちる。そのときは README の「zxing-wasm の版上げ」のとおり ZxingWasmIntegrity を書き換える。
+  -->
+  <PropertyGroup>
+    <!-- renovate: datasource=npm depName=zxing-wasm -->
+    <ZxingWasmVersion>3.1.8</ZxingWasmVersion>
+    <ZxingWasmIntegrity>sha512-FpxLK7/lfZrlnmqoRUZd+4qpVlYabsuPx6tRxzN7V/E9IwijQ1dOJSlJGHoA2Yc62hkdvzDD8+qjRPGUx+5j+g==</ZxingWasmIntegrity>
+    <_ZxingDir>$(BaseIntermediateOutputPath)zxing-wasm/$(ZxingWasmVersion)/</_ZxingDir>
+    <_ZxingTarball>$(_ZxingDir)zxing-wasm-$(ZxingWasmVersion).tgz</_ZxingTarball>
+    <_ZxingStamp>$(_ZxingDir)verified</_ZxingStamp>
+  </PropertyGroup>
+
+  <Target Name="FetchZxingWasm" BeforeTargets="AssignTargetPaths">
+    <!-- 確かめ済みの印が無いときだけ取る (2 回目からは通信しない) -->
+    <ReadLinesFromFile File="$(_ZxingStamp)" Condition="Exists('$(_ZxingStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_ZxingVerified" />
+    </ReadLinesFromFile>
+    <CallTarget Targets="_DownloadZxingWasm" Condition="'$(_ZxingVerified)' != '$(ZxingWasmIntegrity)'" />
+    <ItemGroup>
+      <None Include="$(_ZxingDir)package/dist/iife/reader/index.js" Link="zxing/iife/reader/index.js" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+      <None Include="$(_ZxingDir)package/dist/reader/zxing_reader.wasm" Link="zxing/reader/zxing_reader.wasm" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="_DownloadZxingWasm">
+    <RemoveDir Directories="$(_ZxingDir)" />
+    <DownloadFile SourceUrl="https://registry.npmjs.org/zxing-wasm/-/zxing-wasm-$(ZxingWasmVersion).tgz" DestinationFolder="$(_ZxingDir)" DestinationFileName="zxing-wasm-$(ZxingWasmVersion).tgz" Retries="3" />
+    <GetFileHash Files="$(_ZxingTarball)" Algorithm="SHA512" HashEncoding="base64">
+      <Output TaskParameter="Hash" PropertyName="_ZxingHash" />
+    </GetFileHash>
+    <!-- 合わなければ展開する前に止める (取ったものは消す) -->
+    <Delete Files="$(_ZxingTarball)" Condition="'sha512-$(_ZxingHash)' != '$(ZxingWasmIntegrity)'" />
+    <Error Condition="'sha512-$(_ZxingHash)' != '$(ZxingWasmIntegrity)'" Text="zxing-wasm $(ZxingWasmVersion) の tarball の sha512 が合いません。取れたもの: sha512-$(_ZxingHash)、ZxingWasmIntegrity: $(ZxingWasmIntegrity)。版を上げたなら、npm の dist.integrity (https://registry.npmjs.org/zxing-wasm/$(ZxingWasmVersion)) と取れたものが同じなのを確かめてから ZxingWasmIntegrity に入れる" />
+    <Exec Command="tar -xzf &quot;zxing-wasm-$(ZxingWasmVersion).tgz&quot; package/dist/iife/reader/index.js package/dist/reader/zxing_reader.wasm" WorkingDirectory="$(_ZxingDir)" />
+    <Delete Files="$(_ZxingTarball)" />
+    <WriteLinesToFile File="$(_ZxingStamp)" Lines="$(ZxingWasmIntegrity)" Overwrite="true" />
+  </Target>
 </Project>

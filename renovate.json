@@ -1,4 +1,23 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["github>5ym/repo-config"]
+  "extends": ["github>5ym/repo-config"],
+  "customManagers": [
+    {
+      "description": "QR の読み取りに配る zxing-wasm (src/Noren/Noren.csproj の ZxingWasmVersion)。ビルドが npm の tarball を取って ZxingWasmIntegrity と照らす",
+      "customType": "regex",
+      "managerFilePatterns": ["/^src/Noren/Noren\\.csproj$/"],
+      "matchStrings": [
+        "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+) -->\\s*<ZxingWasmVersion>(?<currentValue>[^<]+)</ZxingWasmVersion>"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "zxing-wasm の版上げは integrity を Renovate が書き換えられず、ビルドが落ちる (README の「zxing-wasm の版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない",
+      "matchPackageNames": ["zxing-wasm"],
+      "groupName": "zxing-wasm",
+      "groupSlug": "zxing-wasm",
+      "automerge": false
+    }
+  ]
 }

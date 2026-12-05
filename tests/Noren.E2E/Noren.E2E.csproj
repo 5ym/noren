@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    e2e。ビルドしたアプリ (src/Noren) を、偽の IdP・Stripe・SMTP・通知先と一緒に起動して Chromium から触る (AppHost.cs)。
+    単体のテスト (tests/Noren.Tests) とは分ける: ブラウザが要り、遅く、アプリを別のプロセスで起動するので。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <RootNamespace>Noren.E2E</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Deque.AxeCore.Playwright" Version="4.14.0" />
+    <PackageReference Include="Microsoft.Playwright" Version="1.65.2" />
+    <PackageReference Include="TUnit" Version="1.90.5" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 偽の IdP・Stripe・通知先は ASP.NET Core の Kestrel で立てる -->
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <!-- アプリを先にビルドさせるだけ (アセンブリは参照しない。起動は別のプロセスの dotnet run) -->
+    <ProjectReference Include="../../src/Noren/Noren.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- アプリを同じ Configuration で起動するため (dotnet run -c) -->
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>Configuration</_Parameter1>
+      <_Parameter2>$(Configuration)</_Parameter2>
+    </AssemblyAttribute>
+  </ItemGroup>
+</Project>
