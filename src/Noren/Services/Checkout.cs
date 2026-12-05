@@ -236,18 +236,19 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (!type.StartsWith("charge.dispute.", StringComparison.Ordinal))
         {
             var changed = orders.SetRefunded(order.Id, refunded, full);
+            // 知らせは評価し直すかに依らず、返した額か状態が変わったら出す
             if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
-            else if (reopen is not null)
+            else if (changed == "unrefunded")
             {
-                if (changed == "unrefunded")
-                {
-                    log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
-                    notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します ({Catalog.Yen(refunded)} 返金済み) {what}");
-                }
+                log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
+                notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します ({Catalog.Yen(refunded)} 返金済み) {what}");
+            }
+            else if (refunded != order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
+            if (changed != Status.Refunded && reopen is not null)
+            {
                 var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
                 return (status, $"{changed ?? "reevaluated"}: {body}");
             }
-            else if (refunded != order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
             return (200, changed ?? (full ? "already refunded" : refunded > 0 ? "refunded partially" : "not refunded"));
         }
         orders.SetDispute(order.Id, disputeStatus);
