@@ -13,18 +13,18 @@ Stripe Checkout で払うとファイルがメールで届くダウンロード�
 
 ## 技術スタック
 
-| 領域         | 使用技術                                                                          |
-| ------------ | --------------------------------------------------------------------------------- |
-| ランタイム   | .NET 11 (ASP.NET Core)。イメージは chiseled の `aspnet`(シェル無し)               |
-| 画面         | Blazor の静的 SSR(Razor コンポーネント)と素の CSS。明暗は OS に合わせる           |
-| データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)          |
-| 商品説明     | contenteditable の小さなエディタ(保存時にサーバで許可したタグだけに落とす)        |
-| 決済         | Stripe Checkout(オンライン。Webhook の署名は Stripe.net)、現金・Square POS(会場)  |
-| メール       | SMTP(自前のクライアント `src/Noren/Services/Smtp.cs`)                             |
-| ログイン     | OIDC(認可コード + PKCE。Microsoft.AspNetCore.Authentication.OpenIdConnect)        |
-| QR           | 生成はサーバで SVG(QRCoder)、読み取りは BarcodeDetector と zxing-wasm             |
-| テスト       | TUnit(単体)、Playwright(e2e)                                                      |
-| Lint/Format  | e2e の TypeScript に [oxlint](https://oxc.rs/docs/guide/usage/linter) + `bun fmt` |
+| 領域         | 使用技術                                                                                    |
+| ------------ | ------------------------------------------------------------------------------------------- |
+| ランタイム   | .NET 11 (ASP.NET Core)。イメージは chiseled の `aspnet`(シェル無し)                         |
+| 画面         | Blazor の静的 SSR(Razor コンポーネント)と素の CSS。明暗は OS に合わせる                     |
+| データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)                    |
+| 商品説明     | contenteditable の小さなエディタ(保存時にサーバで許可したタグだけに落とす)                  |
+| 決済         | Stripe Checkout(オンライン。Webhook の署名は Stripe.net)、現金・Square POS(会場)            |
+| メール       | SMTP(自前のクライアント `src/Noren/Services/Smtp.cs`)                                       |
+| ログイン     | OIDC(認可コード + PKCE。Microsoft.AspNetCore.Authentication.OpenIdConnect)                  |
+| QR           | 生成はサーバで SVG(QRCoder)、読み取りは BarcodeDetector と zxing-wasm(ビルドが npm から取る) |
+| テスト       | TUnit(単体)、Playwright for .NET と Deque.AxeCore.Playwright(e2e、TUnit で回す)             |
+| Lint/Format  | `dotnet format`(整形と analyzer。CI は `--verify-no-changes`)                               |
 
 ## 商品の種類
 
@@ -123,6 +123,7 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `SQUARE_APPLICATION_ID` / `SQUARE_CALLBACK_URL`           | 当日販売の Square POS。戻り先の既定は `<origin>/staff/square`                                                                                                                                                                                                                                 |
 | `NOTIFY_WEBHOOK_URL`                                      | Mattermost / Slack の incoming webhook                                                                                                                                                                                                                                                        |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                                                                                                                                                                   |
+| `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く。下の「zxing-wasm」)                                                                                                                                                                                              |
 | `ASPNETCORE_ENVIRONMENT`                                  | `Development` のときだけ `PUBLIC_URL` が空でも起動する(手元用)                                                                                                                                                                                                                                |
 
 店の名前・問い合わせ先・運営者・リンク・お店についての本文・特定商取引法の表記は、環境変数ではなく
@@ -130,26 +131,42 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 
 ## 開発
 
-.NET 11 の SDK と Bun(e2e と整形)を使う。
+.NET 11 の SDK だけを使う(Node や Bun は要らない)。
 
 ```shell
-bun install                     # e2e の道具と、QR の読み取りに配る zxing-wasm
 cp .env.example .env            # 使うものだけ埋める (dotnet run は .env を読まないので、シェルで export する)
 ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Noren   # http://localhost:3000
 ```
+
+- 最初のビルドで、QR の読み取りに配る zxing-wasm の JS と wasm を npm の tarball から取る(下の「zxing-wasm」)
 
 - Stripe の Webhook を手元に届けるには `stripe listen --forward-to localhost:3000/api/stripe/webhook`
   (表示される `whsec_…` を `STRIPE_WEBHOOK_SECRET` に)
 - `SMTP_HOST` が空ならメールは送らず、内容を標準出力に出す
 - データベースのテーブルは起動時に作る([`Db.cs`](src/Noren/Data/Db.cs))。マイグレーションの手順は無い
 
-| コマンド           | 内容                                                     |
-| ------------------ | -------------------------------------------------------- |
-| `bun run test`     | 単体テスト(`dotnet build` と TUnit)                      |
-| `bun run test:e2e` | e2e(Playwright。先に `bunx playwright install chromium`) |
-| `bun run check`    | e2e の TypeScript の型チェック(TypeScript 7)             |
-| `bun run lint`     | oxlint と書式の確認(`bun fmt --check`)                   |
-| `bun run format`   | oxlint の自動修正と整形(`bun fmt`)                       |
+| コマンド                                                                  | 内容                                                     |
+| ------------------------------------------------------------------------- | -------------------------------------------------------- |
+| `dotnet build Noren.slnx`                                                 | アプリと 2 つのテストをビルド(警告もエラー)              |
+| `dotnet run --project tests/Noren.Tests`                                  | 単体テスト(TUnit)                                        |
+| `pwsh tests/Noren.E2E/bin/Debug/net11.0/playwright.ps1 install chromium` | e2e のブラウザを入れる(ビルドの後に 1 回。Linux の CI は `--with-deps` も) |
+| `dotnet run --project tests/Noren.E2E`                                    | e2e(Playwright for .NET と TUnit)                        |
+| `dotnet format Noren.slnx --verify-no-changes`                            | 整形と analyzer の確認(CI と同じ。直すときは `--verify-no-changes` を外す) |
+
+### zxing-wasm
+
+QR の読み取り(BarcodeDetector の無い端末)に使う [zxing-wasm](https://github.com/Sec-ant/zxing-wasm) の JS と wasm は、
+外の CDN に頼らず自分で `/vendor/zxing/` から配る。ビルド(`src/Noren/Noren.csproj` の `FetchZxingWasm`)が
+npm の tarball を 1 回だけ取り、`ZxingWasmIntegrity`(npm の `dist.integrity` と同じ sha512)と合うのを確かめてから、
+2 つのファイルだけを出力の `zxing/` に置く(手元・CI・Docker のどれも同じ)。合わなければビルドが落ちる。
+
+版は Renovate が上げる(`renovate.json` の `customManagers`)。integrity は Renovate では書き換えられないので、
+版上げの PR は CI のビルドで落ちる。そのときは:
+
+1. CI のエラーに出る「取れたもの」の `sha512-…` と、npm の `https://registry.npmjs.org/zxing-wasm/<版>` の `dist.integrity` が同じなのを確かめる
+2. 同じなら `ZxingWasmIntegrity` をその値にして、PR の枝に push する
+
+zxing-wasm の PR は、ほかの依存の自動マージを巻き込まないよう別の PR になり、自動ではマージしない。
 
 ## 本番
 
@@ -181,13 +198,14 @@ docker compose up --build   # http://localhost:3000(.env があれば読む)
 
 2 層。どちらも外への通信は無い。
 
-|                    | 何を                                                                                                                                                                                                                                | どう                                                                                                                                       |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `bun run test`     | richtext の sanitize、SMTP の会話、OIDC のログインの通しとロール、商品と種類、注文の状態(Webhook の署名・予約・受け渡し・Square)、ダウンロードの期限、お店の設定                                                                    | TUnit([`tests/Noren.Tests`](tests/Noren.Tests))。偽 SMTP と偽 IdP はテスト内、Webhook は正しい署名で叩く                                   |
-| `bun run test:e2e` | 管理者のログインとロール、種類ごとの商品の作成、Checkout からの購入(ダウンロード・物販・チケット)、メールの注文ページと QR、スタッフの受け取り・入場、当日払いの予約、当日販売(現金・Square)、入金待ち・入金・失効、axe(明暗の両方) | Playwright(Chromium)。[`e2e/serve.ts`](e2e/serve.ts) が偽 IdP・偽 Stripe の API・偽 SMTP・通知の受け口を立ててから .NET のアプリを起動する |
+|                                    | 何を                                                                                                                                                                                                                                | どう                                                                                                                                                                                                                                       |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`tests/Noren.Tests`](tests/Noren.Tests) | richtext の sanitize、SMTP の会話、OIDC のログインの通しとロール、商品と種類、注文の状態(Webhook の署名・予約・受け渡し・Square)、ダウンロードの期限、お店の設定                                                                    | TUnit。偽 SMTP と偽 IdP はテスト内、Webhook は正しい署名で叩く                                                                                                                                                                             |
+| [`tests/Noren.E2E`](tests/Noren.E2E)     | 管理者のログインとロール、種類ごとの商品の作成、Checkout からの購入(ダウンロード・物販・チケット)、メールの注文ページと QR、スタッフの受け取り・入場、当日払いの予約、当日販売(現金・Square)、入金待ち・入金・失効、axe(明暗の両方)、画面の写し | Playwright for .NET(Chromium)を TUnit で回す。[`AppHost.cs`](tests/Noren.E2E/AppHost.cs) が偽 IdP・偽 Stripe の API・偽 SMTP・通知の受け口([`Side.cs`](tests/Noren.E2E/Side.cs))を同じプロセスに立ててから、.NET のアプリを別のプロセスで起動する |
 
-手元で何度も回すときは `bun e2e/serve.ts` を別に上げておけば起動を待たない
-(`reuseExistingServer`)。CI(`check.yml`)は lint → 型チェック → 単体 → e2e の順。
+e2e は単体と別のプロジェクトにしている(ブラウザが要り、遅く、アプリを別のプロセスで起動するため)。
+テストは 1 つずつ流す(商品テーブルとメールの箱を共有するため)。画面の写しは `screens/`、落ちたときの画面は `test-results/` に置く。
+CI(`check.yml`)は整形 → ビルド → 単体 → e2e の順。
 
 ## ライセンス
 

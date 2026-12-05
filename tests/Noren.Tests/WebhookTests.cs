@@ -80,7 +80,7 @@ public class WebhookTests
         {
             var order = F.Orders.Create(new() { Channel = Channel.Online, Method = "stripe", Status = Status.Open, Items = items });
             F.Orders.AttachSession(order.Id, sessionId);
-            return (order, overrides =>
+            Dictionary<string, object?> Session(Dictionary<string, object?>? overrides)
             {
                 var s = new Dictionary<string, object?>
                 {
@@ -95,7 +95,8 @@ public class WebhookTests
                 };
                 foreach (var (k, v) in overrides ?? []) s[k] = v;
                 return s;
-            });
+            }
+            return (order, Session);
         }
 
         public Task<(int Status, string Body)> Event(Dictionary<string, object?> session, string type = "checkout.session.completed")

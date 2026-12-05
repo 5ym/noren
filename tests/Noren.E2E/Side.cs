@@ -1,0 +1,443 @@
+using System.Collections.Concurrent;
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.Extensions.Logging;
+
+namespace Noren.E2E;
+
+/// <summary>SMTP で受け取った 1 通。</summary>
+/// <param name="Text">最初の text/plain パートを base64 から戻したもの。添付は入らない</param>
+public sealed record Mail(string From, IReadOnlyList<string> To, string Subject, string Text, string Raw);
+
+/// <summary>
+/// 本物の IdP・Stripe・SMTP・chat の通知先の代わり。テストと同じプロセスに立てる。
+/// アプリは環境変数しか見ないので、向き先を全部ここにすれば、アプリに e2e 用の分岐は要らない。
+///
+///   4174  偽 IdP (OIDC)・偽 Stripe の API・偽の決済画面・通知の受け口
+///   4175  偽 SMTP
+///
+/// 本番のコードとは 1 行も共有しない (ここが壊れてもアプリは壊れない)。
+/// </summary>
+public static partial class Side
+{
+    public const int Port = 4174;
+    public const int SmtpPort = 4175;
+    public static readonly string Url = $"http://127.0.0.1:{Port}";
+    public static readonly string Issuer = $"{Url}/idp";
+    public const string ClientId = "noren-e2e";
+    public const string ClientSecret = "shhh";
+
+    /// <summary>アプリの OIDC の戻り口 (Services/Oidc.cs の CallbackPath)</summary>
+    static readonly string Callback = $"{AppHost.Url}/login/callback";
+
+    static readonly RSA Key = RSA.Create(2048);
+    const string Kid = "e2e";
+
+    /// <summary>発行した code とそのログインの nonce・ロール・PKCE の challenge。token で引き換える</summary>
+    static readonly ConcurrentDictionary<string, (string Nonce, string Role, string Challenge)> Codes = new();
+
+    /// <summary>次のログインで id_token に載せるロール (admin / staff / none。none はロール無し)</summary>
+    public static volatile string NextRole = "admin";
+
+    /// <summary>偽 Stripe が作った Checkout の Session</summary>
+    static readonly ConcurrentDictionary<string, JsonObject> Sessions = new();
+
+    static readonly Lock Gate = new();
+    static readonly List<Mail> MailBox = [];
+    static readonly List<string> PostBox = [];
+
+    static WebApplication? web;
+    static TcpListener? smtp;
+
+    public static IReadOnlyList<Mail> Mails()
+    {
+        lock (Gate) return [.. MailBox];
+    }
+
+    public static void ClearMails()
+    {
+        lock (Gate) MailBox.Clear();
+    }
+
+    /// <summary>通知先に届いた本文 (text)</summary>
+    public static IReadOnlyList<string> Posts()
+    {
+        lock (Gate) return [.. PostBox];
+    }
+
+    public static void ClearPosts()
+    {
+        lock (Gate) PostBox.Clear();
+    }
+
+    /// <summary>偽 Stripe の Session の写し</summary>
+    public static JsonObject Session(string id) =>
+        Sessions.TryGetValue(id, out var s) ? (JsonObject)s.DeepClone() : throw new InvalidOperationException($"no session {id}");
+
+    /// <summary>偽 Stripe の Session を書き換える (払ったことにする など)。書き換えた後の写しを返す</summary>
+    public static JsonObject PatchSession(string id, JsonObject patch)
+    {
+        var s = Sessions[id];
+        lock (s)
+        {
+            foreach (var (k, v) in patch) s[k] = v?.DeepClone();
+            return (JsonObject)s.DeepClone();
+        }
+    }
+
+    public static async Task Start()
+    {
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.WebHost.UseUrls(Url);
+        builder.Logging.ClearProviders();
+        web = builder.Build();
+        web.Run(Handle);
+        await web.StartAsync();
+
+        smtp = new TcpListener(IPAddress.Loopback, SmtpPort);
+        smtp.Start();
+        _ = Task.Run(AcceptSmtp);
+    }
+
+    public static async Task Stop()
+    {
+        smtp?.Stop();
+        if (web is not null) await web.DisposeAsync();
+    }
+
+    static string B64Url(byte[] b) => Convert.ToBase64String(b).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+    static string Enc(object v) => B64Url(JsonSerializer.SerializeToUtf8Bytes(v));
+
+    static string IdToken(object claims)
+    {
+        var head = Enc(new { alg = "RS256", kid = Kid, typ = "JWT" });
+        var body = Enc(claims);
+        var sig = Key.SignData(Encoding.ASCII.GetBytes($"{head}.{body}"), HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return $"{head}.{body}.{B64Url(sig)}";
+    }
+
+    static async Task<string> Body(HttpRequest req)
+    {
+        using var reader = new StreamReader(req.Body, Encoding.UTF8);
+        return await reader.ReadToEndAsync();
+    }
+
+    static Task Text(HttpContext http, string text, int status = 200, string type = "text/plain; charset=utf-8")
+    {
+        http.Response.StatusCode = status;
+        http.Response.ContentType = type;
+        return http.Response.WriteAsync(text);
+    }
+
+    static Task Json(HttpContext http, object value, int status = 200)
+    {
+        http.Response.StatusCode = status;
+        return http.Response.WriteAsJsonAsync(value);
+    }
+
+    static long Now => DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+
+    static async Task Handle(HttpContext http)
+    {
+        var req = http.Request;
+        var p = req.Path.Value ?? "";
+        var q = req.Query;
+        switch (p)
+        {
+            // ---- 偽 IdP: 認可コードフロー + PKCE を最小限に。画面は出さず、決めたロールで通す ----
+            case "/idp/.well-known/openid-configuration":
+                await Json(http, new
+                {
+                    issuer = Issuer,
+                    authorization_endpoint = $"{Issuer}/authorize",
+                    token_endpoint = $"{Issuer}/token",
+                    jwks_uri = $"{Issuer}/keys",
+                });
+                return;
+            case "/idp/keys":
+                {
+                    var k = Key.ExportParameters(false);
+                    await Json(http, new { keys = new[] { new { kty = "RSA", kid = Kid, alg = "RS256", use = "sig", n = B64Url(k.Modulus!), e = B64Url(k.Exponent!) } } });
+                    return;
+                }
+            case "/idp/authorize":
+                {
+                    // 戻す先はアプリの戻り口だけ。違う redirect_uri は本物の IdP と同じく断る (送られてきた値へは飛ばさない)
+                    if (q["redirect_uri"] != Callback)
+                    {
+                        await Json(http, new { error = "invalid_request", error_description = "bad redirect_uri" }, 400);
+                        return;
+                    }
+                    // state はアプリ (OpenIdConnect ハンドラ) の base64url だけを通す。戻り先に載せるのは固定の戻り口・自分で作った code・確かめた state だけ
+                    var state = StateValue().Match(q["state"].ToString());
+                    if (!state.Success)
+                    {
+                        await Json(http, new { error = "invalid_request", error_description = "bad state" }, 400);
+                        return;
+                    }
+                    // 画面は出さない。すぐ code を持って戻す
+                    var code = Guid.NewGuid().ToString("N");
+                    Codes[code] = (q["nonce"].ToString(), NextRole, q["code_challenge"].ToString());
+                    http.Response.Redirect($"{Callback}?code={code}&state={state.Value}");
+                    return;
+                }
+            case "/idp/token" when HttpMethods.IsPost(req.Method):
+                {
+                    var form = await req.ReadFormAsync();
+                    var found = Codes.TryRemove(form["code"].ToString(), out var login);
+                    // PKCE (S256): 送られてきた verifier の SHA-256 が、認可のときの challenge と合うこと
+                    var pkce = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(form["code_verifier"].ToString())));
+                    if (!found || form["client_secret"] != ClientSecret || login.Challenge == "" || pkce != login.Challenge)
+                    {
+                        await Json(http, new { error_description = "bad code" }, 400);
+                        return;
+                    }
+                    // OIDC の仕様どおり access_token と token_type も返す (.NET の OpenIdConnect ハンドラは無いと断る)
+                    await Json(http, new
+                    {
+                        access_token = Guid.NewGuid().ToString(),
+                        token_type = "Bearer",
+                        id_token = IdToken(new
+                        {
+                            iss = Issuer,
+                            aud = ClientId,
+                            sub = $"e2e-{login.Role}",
+                            name = login.Role == "staff" ? "E2E スタッフ" : "E2E 管理者",
+                            nonce = login.Nonce,
+                            iat = Now,
+                            exp = Now + 3600,
+                            roles = login.Role == "none" ? new[] { "reader" } : [login.Role],
+                        }),
+                    });
+                    return;
+                }
+            // ---- 偽 Stripe。アプリの SDK が叩く API (/v1/…) ----
+            case "/v1/checkout/sessions" when HttpMethods.IsPost(req.Method):
+                await CreateSession(http);
+                return;
+            case "/hooks/notify" when HttpMethods.IsPost(req.Method):
+                {
+                    var post = JsonNode.Parse(await Body(req));
+                    lock (Gate) PostBox.Add(post?["text"]?.GetValue<string>() ?? "");
+                    await Text(http, "ok");
+                    return;
+                }
+        }
+        if (SessionPath().Match(p) is { Success: true } sm && HttpMethods.IsGet(req.Method))
+        {
+            if (Sessions.TryGetValue(sm.Groups[1].Value, out var s))
+            {
+                string json;
+                lock (s) json = s.ToJsonString();
+                await Text(http, json, type: "application/json");
+            }
+            else await Json(http, new { error = new { type = "invalid_request_error", message = "No such session" } }, 404);
+            return;
+        }
+        if (PaymentIntentPath().Match(p) is { Success: true } pm && HttpMethods.IsGet(req.Method))
+        {
+            // コンビニ払いの払込期限。3 日後
+            await Json(http, new
+            {
+                id = pm.Groups[1].Value,
+                @object = "payment_intent",
+                next_action = new { type = "konbini_display_details", konbini_display_details = new { expires_at = Now + 3 * 86400 } },
+            });
+            return;
+        }
+        if (p.StartsWith("/stripe/pay/", StringComparison.Ordinal))
+        {
+            await Text(http, """<!doctype html><html lang="ja"><title>偽の決済画面</title><h1>偽の決済画面</h1></html>""", type: "text/html; charset=utf-8");
+            return;
+        }
+        await Text(http, "not found", 404);
+    }
+
+    /// <summary>SDK は application/x-www-form-urlencoded の角かっこ記法で送ってくる</summary>
+    static async Task CreateSession(HttpContext http)
+    {
+        var form = await http.Request.ReadFormAsync();
+        long amount = 0;
+        for (var i = 0; form.ContainsKey($"line_items[{i}][quantity]"); i++)
+            amount += long.Parse(form[$"line_items[{i}][quantity]"]!, System.Globalization.CultureInfo.InvariantCulture)
+                * long.Parse(form[$"line_items[{i}][price_data][unit_amount]"]!, System.Globalization.CultureInfo.InvariantCulture);
+        var id = $"cs_test_{Guid.NewGuid():N}";
+        var names = new JsonArray();
+        foreach (var k in form.Keys.Where(k => LineItemName().IsMatch(k))) names.Add(form[k].ToString());
+        var session = new JsonObject
+        {
+            ["id"] = id,
+            ["object"] = "checkout.session",
+            ["url"] = $"{Url}/stripe/pay/{id}",
+            ["mode"] = "payment",
+            ["payment_status"] = "unpaid",
+            ["status"] = "open",
+            ["amount_total"] = amount,
+            ["currency"] = "jpy",
+            ["payment_method_types"] = new JsonArray("card"),
+            ["payment_intent"] = null,
+            ["customer_details"] = null,
+            ["client_reference_id"] = form["client_reference_id"].ToString(),
+            ["metadata"] = new JsonObject { ["order"] = form["metadata[order]"].ToString(), ["origin"] = form["metadata[origin]"].ToString() },
+            ["success_url"] = form["success_url"].ToString().Replace("{CHECKOUT_SESSION_ID}", id, StringComparison.Ordinal),
+            ["cancel_url"] = form["cancel_url"].ToString(),
+            ["line_items"] = names,
+        };
+        Sessions[id] = session;
+        await Text(http, session.ToJsonString(), type: "application/json");
+    }
+
+    [GeneratedRegex(@"^[A-Za-z0-9_-]{1,4096}\z")]
+    private static partial Regex StateValue();
+
+    [GeneratedRegex(@"^/v1/checkout/sessions/([^/]+)$")]
+    private static partial Regex SessionPath();
+
+    [GeneratedRegex(@"^/v1/payment_intents/([^/]+)$")]
+    private static partial Regex PaymentIntentPath();
+
+    [GeneratedRegex(@"^line_items\[\d+\]\[price_data\]\[product_data\]\[name\]$")]
+    private static partial Regex LineItemName();
+
+    // ---- 偽 SMTP。AUTH LOGIN (secret) を受け、DATA を 1 通として記録する ----
+
+    async static Task AcceptSmtp()
+    {
+        while (true)
+        {
+            TcpClient client;
+            try
+            {
+                client = await smtp!.AcceptTcpClientAsync();
+            }
+            catch (Exception e) when (e is SocketException or ObjectDisposedException)
+            {
+                return;
+            }
+            _ = Task.Run(() => Converse(client));
+        }
+    }
+
+    static async Task Converse(TcpClient client)
+    {
+        using var _ = client;
+        var stream = client.GetStream();
+        var reader = new StreamReader(stream, new UTF8Encoding(false));
+        var writer = new StreamWriter(stream, new UTF8Encoding(false)) { NewLine = "\r\n", AutoFlush = true };
+        var inData = false;
+        var from = "";
+        var to = new List<string>();
+        var data = new StringBuilder();
+        var authStep = 0;
+        await writer.WriteAsync("220 e2e ESMTP\r\n");
+        while (await reader.ReadLineAsync() is { } line)
+        {
+            if (inData)
+            {
+                if (line == ".")
+                {
+                    inData = false;
+                    var raw = data.ToString();
+                    var subject = DecodeWord(SubjectLine().Match(raw) is { Success: true } m ? m.Groups[1].Value : "");
+                    lock (Gate) MailBox.Add(new Mail(from, [.. to], subject, BodyText(raw), raw));
+                    data.Clear();
+                    to.Clear();
+                    await writer.WriteAsync("250 2.0.0 queued\r\n");
+                }
+                else data.Append(line).Append("\r\n");
+                continue;
+            }
+            var verb = line.Split(' ')[0].ToUpperInvariant();
+            if (authStep == 1)
+            {
+                authStep = 2;
+                await writer.WriteAsync("334 UGFzc3dvcmQ6\r\n");
+            }
+            else if (authStep == 2)
+            {
+                authStep = 0;
+                await writer.WriteAsync(line == Convert.ToBase64String("secret"u8) ? "235 2.7.0 ok\r\n" : "535 5.7.3 no\r\n");
+            }
+            else if (verb is "EHLO" or "HELO") await writer.WriteAsync("250-e2e\r\n250-AUTH LOGIN\r\n250 SIZE 157286400\r\n");
+            else if (line.Equals("AUTH LOGIN", StringComparison.OrdinalIgnoreCase))
+            {
+                authStep = 1;
+                await writer.WriteAsync("334 VXNlcm5hbWU6\r\n");
+            }
+            else if (verb == "MAIL")
+            {
+                from = Angle().Match(line).Groups[1].Value;
+                await writer.WriteAsync("250 OK\r\n");
+            }
+            else if (verb == "RCPT")
+            {
+                to.Add(Angle().Match(line).Groups[1].Value);
+                await writer.WriteAsync("250 OK\r\n");
+            }
+            else if (verb == "DATA")
+            {
+                inData = true;
+                await writer.WriteAsync("354 go ahead\r\n");
+            }
+            else if (verb == "QUIT")
+            {
+                await writer.WriteAsync("221 bye\r\n");
+                return;
+            }
+            else await writer.WriteAsync("250 OK\r\n");
+        }
+    }
+
+    /// <summary>multipart なら最初の text/plain パート、そうでなければ全体の本文を base64 から戻す</summary>
+    static string BodyText(string raw)
+    {
+        var boundary = Boundary().Match(raw);
+        var part = boundary.Success
+            ? raw.Split($"--{boundary.Groups[1].Value}").FirstOrDefault(p => PlainPart().IsMatch(p))
+            : raw;
+        if (part is null) return "";
+        var start = part.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+        var body = start < 0 ? "" : part[(start + 4)..];
+        return Base64Part().IsMatch(part)
+            ? Encoding.UTF8.GetString(Convert.FromBase64String(Whitespace().Replace(body, "")))
+            : body;
+    }
+
+    /// <summary>=?UTF-8?B?…?= の語を (折り返しも) 戻す</summary>
+    static string DecodeWord(string s) =>
+        string.Concat(Fold().Split(s).Select(w =>
+            EncodedWord().Match(w) is { Success: true } m ? Encoding.UTF8.GetString(Convert.FromBase64String(m.Groups[1].Value)) : w));
+
+    [GeneratedRegex("<([^>]*)>")]
+    private static partial Regex Angle();
+
+    // .NET の . は \r にも合うので、行の中身は [^\r\n] で書く
+    [GeneratedRegex("^Subject: ([^\r\n]*(?:\r\n\\s[^\r\n]*)*)", RegexOptions.IgnoreCase | RegexOptions.Multiline)]
+    private static partial Regex SubjectLine();
+
+    [GeneratedRegex("boundary=\"?([^\"\r\n;]+)\"?", RegexOptions.IgnoreCase)]
+    private static partial Regex Boundary();
+
+    [GeneratedRegex("content-type: text/plain", RegexOptions.IgnoreCase)]
+    private static partial Regex PlainPart();
+
+    [GeneratedRegex("content-transfer-encoding: base64", RegexOptions.IgnoreCase)]
+    private static partial Regex Base64Part();
+
+    [GeneratedRegex(@"\s+")]
+    private static partial Regex Whitespace();
+
+    [GeneratedRegex("\r\n\\s")]
+    private static partial Regex Fold();
+
+    [GeneratedRegex(@"^=\?UTF-8\?B\?(.*)\?=$")]
+    private static partial Regex EncodedWord();
+}
