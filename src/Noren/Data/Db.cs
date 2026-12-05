@@ -92,7 +92,8 @@ public sealed class Db
 
     readonly string connectionString;
 
-    public Db(string path)
+    /// <param name="steps">流す版の並び。無ければ店の DB (<see cref="Migrations.Shop"/>)</param>
+    public Db(string path, IReadOnlyList<Migrations.Step>? steps = null)
     {
         // 接続を使うたびに開いて閉じるので、:memory: (接続ごとに別の DB になる) は使えない。いつもファイル
         var dir = Path.GetDirectoryName(Path.GetFullPath(path));
@@ -112,7 +113,7 @@ public sealed class Db
             wal.CommandText = "PRAGMA journal_mode = WAL;";
             wal.ExecuteNonQuery();
         }
-        Migrations.Run(c, Migrations.Shop);
+        Migrations.Run(c, steps ?? Migrations.Shop);
     }
 
     /// <summary>環境変数 DB_PATH (既定 data/noren.db) の DB。</summary>

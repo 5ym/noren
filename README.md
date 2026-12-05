@@ -115,6 +115,9 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `OIDC_SCOPE`                                              | 既定 `openid profile`                                                                                                                      |
 | `SQUARE_APPLICATION_ID` / `SQUARE_CALLBACK_URL`           | 当日販売の Square POS。戻り先の既定は `<origin>/staff/square`                                                                              |
 | `NOTIFY_WEBHOOK_URL`                                      | Mattermost / Slack の incoming webhook                                                                                                     |
+| `BUYER_LOGIN` | `email` で買う人のログイン (`/me`。メールのコードかリンクで、そのアドレスの注文を見られる) を開く |
+| `CONTROL_DB_PATH` | 買う人のログインの DB (既定は `DB_PATH` の横の `control.db`) |
+| `CLIENT_IP_HEADER` | 前段が必ず付け直す、客の IP のヘッダ (`CF-Connecting-IP` など)。入れたときだけログインのメールに IP ごとの上限をかける |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                |
 | `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く)                                                               |
 
