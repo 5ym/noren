@@ -22,7 +22,8 @@ builder.WebHost.ConfigureKestrel(o => o.Limits.MaxRequestBodySize = null);
 
 // セルフホスト (single) の店は 1 つ。店のデータは DI にリクエストごとに入る (Data/ShopContext.cs)
 var shop = SingleShop.FromEnvironment();
-new Products(shop.Current().Db, shop.Current().ProductsDir).SeedIfEmpty();
+var seedShop = shop.Current();
+new Products(seedShop.Db, seedShop.ProductsDir).SeedIfEmpty();
 builder.Services.AddNorenShop(shop);
 builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
