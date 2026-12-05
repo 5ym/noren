@@ -78,60 +78,60 @@ public static class PlatformHost
                 await Home(http, platform, membership, token, null, null);
                 return;
             case "/login/start" when post:
-            {
-                var form = await req.ReadFormAsync();
-                var given = form["provider"].FirstOrDefault();
-                var provider = string.IsNullOrEmpty(given) ? AdminLogin.Google : given;
-                if (!membership.Providers.Contains(provider))
                 {
-                    await Text(http, 400, "ログインを始められません");
+                    var form = await req.ReadFormAsync();
+                    var given = form["provider"].FirstOrDefault();
+                    var provider = string.IsNullOrEmpty(given) ? AdminLogin.Google : given;
+                    if (!membership.Providers.Contains(provider))
+                    {
+                        await Text(http, 400, "ログインを始められません");
+                        return;
+                    }
+                    var bind = AdminLogin.Handoff(http);
+                    SeeOther(http, $"{saas.AuthOrigin}/start?platform=1&provider={provider}&bind={bind}");
                     return;
                 }
-                var bind = AdminLogin.Handoff(http);
-                SeeOther(http, $"{saas.AuthOrigin}/start?platform=1&provider={provider}&bind={bind}");
-                return;
-            }
             case "/login/complete" when get:
-            {
-                // 券を受けるので、画像や fetch からは使わせない (Fetch Metadata を送らない古いブラウザは通す)
-                if (Guard.NotDocument(req))
                 {
-                    await Text(http, 403, "このページは、ブラウザで直接開いたときだけ使えます");
+                    // 券を受けるので、画像や fetch からは使わせない (Fetch Metadata を送らない古いブラウザは通す)
+                    if (Guard.NotDocument(req))
+                    {
+                        await Text(http, 403, "このページは、ブラウザで直接開いたときだけ使えます");
+                        return;
+                    }
+                    var bind = http.ReadCookie(AdminLogin.HandoffCookie);
+                    http.DeleteCookie(AdminLogin.HandoffCookie);
+                    var signedIn = platform.SignIn(req.Query["t"].FirstOrDefault(), bind);
+                    if (signedIn.Token is not { } session)
+                    {
+                        // 券と bind が通った本人にだけ、PLATFORM_ADMINS に入れる値を見せる (最初の管理者が自分の値を知る道)
+                        await Text(http, 403, signedIn.Key is { } key
+                            ? $"プラットフォームの管理者ではありません。この人を管理者にするには、PLATFORM_ADMINS に {key} を入れて起動し直してください"
+                            : "ログインをやり直してください");
+                        return;
+                    }
+                    platform.Destroy(token);
+                    http.SetCookie(Cookie, session, Admins.SessionTtl);
+                    SeeOther(http, "/");
                     return;
                 }
-                var bind = http.ReadCookie(AdminLogin.HandoffCookie);
-                http.DeleteCookie(AdminLogin.HandoffCookie);
-                var signedIn = platform.SignIn(req.Query["t"].FirstOrDefault(), bind);
-                if (signedIn.Token is not { } session)
-                {
-                    // 券と bind が通った本人にだけ、PLATFORM_ADMINS に入れる値を見せる (最初の管理者が自分の値を知る道)
-                    await Text(http, 403, signedIn.Key is { } key
-                        ? $"プラットフォームの管理者ではありません。この人を管理者にするには、PLATFORM_ADMINS に {key} を入れて起動し直してください"
-                        : "ログインをやり直してください");
-                    return;
-                }
-                platform.Destroy(token);
-                http.SetCookie(Cookie, session, Admins.SessionTtl);
-                SeeOther(http, "/");
-                return;
-            }
             case "/logout" when post:
                 platform.Destroy(token);
                 http.DeleteCookie(Cookie);
                 SeeOther(http, "/");
                 return;
             case "/shop" when post:
-            {
-                var form = await req.ReadFormAsync();
-                var result = platform.NewShop(token, form["slug"].FirstOrDefault(), shops.Origin);
-                await (result.Outcome switch
                 {
-                    Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
-                    Platform.Outcome.Invalid => Home(http, platform, membership, token, null, result.Message, 400),
-                    _ => Home(http, platform, membership, token, result.Link, null),
-                });
-                return;
-            }
+                    var form = await req.ReadFormAsync();
+                    var result = platform.NewShop(token, form["slug"].FirstOrDefault(), shops.Origin);
+                    await (result.Outcome switch
+                    {
+                        Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
+                        Platform.Outcome.Invalid => Home(http, platform, membership, token, null, result.Message, 400),
+                        _ => Home(http, platform, membership, token, result.Link, null),
+                    });
+                    return;
+                }
             default:
                 await Text(http, 404, "Not Found");
                 return;

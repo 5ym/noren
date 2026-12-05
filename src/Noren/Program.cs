@@ -84,7 +84,7 @@ if (saas is not null)
     if (!app.Services.GetRequiredService<IMembership>().Enabled)
         app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
     if (saas.PlatformAdmins.Count == 0)
-        app.Logger.LogWarning("PLATFORM_ADMINS が空です。プラットフォームの管理の画面 (app.) は開けず、店を作れません");
+        app.Logger.LogWarning("PLATFORM_ADMINS が空です。プラットフォームの管理の画面 (app.) には誰も入れません (ログインすると 403 に入れる値が出ます)");
     if (!app.Services.GetRequiredService<BuyerLoginConfig>().Enabled)
         app.Logger.LogWarning("TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY が揃っていません。買う人のログイン (/me) は開けません");
     else if (saas.Scheme != "http")
