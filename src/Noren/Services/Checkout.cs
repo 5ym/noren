@@ -178,7 +178,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
     }
 
     /// <summary>返金と不審請求。注文の状態を変え、店に知らせる。メールは送らない (返金の知らせは Stripe が客に送る)</summary>
-    async Task<(int Status, string Body)> HandleCharge(string type, JsonNode obj)
+    async Task<(int Status, string Body)> HandleCharge(string type, JsonNode obj, string fallbackOrigin)
     {
         // 本文の額や状態は使わず、Stripe から今のものを取り直す (二度来る・順番が入れ替わる・返金が失敗して額が減る、のどれでも今の値になる)
         string? paymentIntent;
@@ -186,6 +186,7 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         var full = false;
         string disputeStatus = "unknown";
         Order? order;
+        JsonObject? reopen = null;
         try
         {
             if (type.StartsWith("charge.dispute.", StringComparison.Ordinal))
@@ -209,6 +210,12 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             }
             if (paymentIntent is null) return (200, "ignored");
             order = await FindOrderByPaymentIntent(paymentIntent);
+            // 「返金済み」の注文の返金が取り消された・まだ納品していない注文の返金。状態は手元で決めず、Stripe の Session を取り直して、決済の完了と同じ道で評価し直す
+            // (返金済みの間に completed が来て納品していない・入金待ちだった、のどれでも正しい状態とメールになる)。先に取り直し、取れなければ 500 で再送させる
+            // 評価し直しのメールが失敗して再送されたとき (もう返金済みでない・まだ送っていない) も同じ道を通す
+            if (order is not null && !full && !type.StartsWith("charge.dispute.", StringComparison.Ordinal)
+                && (order.Status is Status.Refunded or Status.Open || (order.Status == Status.Paid && order.MailedAt is null)))
+                reopen = await stripe.FindSessionByPaymentIntent(paymentIntent) ?? throw new StripeException("返金の取り消された決済の Session がありません", 404);
         }
         catch (Exception e)
         {
@@ -227,8 +234,16 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         {
             var changed = orders.SetRefunded(order.Id, refunded, full);
             if (changed == Status.Refunded) notifier.Send($"↩️ 返金 (全額) {what}");
-            else if (changed == "unrefunded")
-                notifier.Send($"⚠️ 返金が取り消されました。注文を「返金済み」から戻しました ({Catalog.Yen(refunded)} 返金済み) {what}\nメールが届いているかを確かめてください");
+            else if (reopen is not null)
+            {
+                if (changed == "unrefunded")
+                {
+                    log.LogWarning("返金が取り消されたので決済を評価し直します: {Order}", order.Id);
+                    notifier.Send($"⚠️ 返金が取り消されました。決済を評価し直します ({Catalog.Yen(refunded)} 返金済み) {what}");
+                }
+                var (status, body) = await HandleSession("checkout.session.completed", reopen, fallbackOrigin);
+                return (status, $"{changed ?? "reevaluated"}: {body}");
+            }
             else if (refunded != order.RefundedAmount) notifier.Send($"↩️ 返金 ({Catalog.Yen(refunded)}) {what}");
             return (200, changed ?? (full ? "already refunded" : refunded > 0 ? "refunded partially" : "not refunded"));
         }
@@ -279,7 +294,13 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
         if (type is null || !Handled.Contains(type)) return (200, "ignored");
         var session = ev?["data"]?["object"];
         if (session is null) return (200, "ignored");
-        if (type.StartsWith("charge.", StringComparison.Ordinal)) return await HandleCharge(type, session);
+        if (type.StartsWith("charge.", StringComparison.Ordinal)) return await HandleCharge(type, session, fallbackOrigin);
+        return await HandleSession(type, session, fallbackOrigin);
+    }
+
+    /// <summary>Checkout Session のイベント。返金の取り消しで Stripe から取り直した Session もここで評価し直す</summary>
+    async Task<(int Status, string Body)> HandleSession(string type, JsonNode session, string fallbackOrigin)
+    {
         var order = FindOrder(session);
         var email = session["customer_details"].Str("email");
         var what = order is null ? "(注文不明)" : string.Join("・", order.Items.Select(i => i.Label));
@@ -318,6 +339,8 @@ public sealed class Webhook(Orders orders, StripeApi stripe, Deliverer deliverer
             // こちらで作った明細どおりに決済画面を作る (クーポンも出さない) ので、合わないのはこちらで作っていない決済。
             // 番号を書き写した別の Checkout などで注文を進めない。再送されても直らないので 200 で止め、ログと通知で気づく
             log.LogError("金額が注文と違います: {Session} 注文 {Order} Stripe {Stripe}", session.Str("id"), order.Amount, amountTotal);
+            // 状態は進めないが、決済前の注文は一覧に出ないので、要対応の印と PaymentIntent を残す (通知の先が無いセルフホストでも、管理画面で気づけるように)
+            orders.MarkProblem(order.Id, Problem.AmountMismatch, session.Str("payment_intent"));
             notifier.Send($"🚨 金額の合わない決済 {summary} {session.Str("currency")} (注文は {Catalog.Yen(order.Amount)})\nSession: `{session.Str("id")}`");
             return (200, "amount mismatch");
         }

@@ -31,6 +31,7 @@ public static class Migrations
             ALTER TABLE purchase ADD COLUMN paymentIntentId TEXT;
             ALTER TABLE purchase ADD COLUMN refundedAmount INTEGER NOT NULL DEFAULT 0;
             ALTER TABLE purchase ADD COLUMN dispute TEXT;
+            ALTER TABLE purchase ADD COLUMN problem TEXT;
             CREATE INDEX purchase_payment_intent ON purchase(paymentIntentId);
             """),
     ];

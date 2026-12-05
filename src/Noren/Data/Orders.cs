@@ -10,7 +10,7 @@ public sealed class Orders(Db db)
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
         "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, " +
-        "refundedAmount AS RefundedAmount, dispute AS Dispute";
+        "refundedAmount AS RefundedAmount, dispute AS Dispute, problem AS Problem";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -69,7 +69,7 @@ public sealed class Orders(Db db)
     /// 返した額の合計を、Stripe から取り直した今の値 (charge の amount_refunded) で上書きする。
     /// 本文の額を使わず毎回取り直すので、同じイベントが二度来ても、順番が入れ替わっても、返金が失敗して額が減っても今の値になる。
     /// 全額 (full。Stripe の charge で決める) なら注文を「返金済み」にする (納品のメールより先に返金が届いた・メールの再送の間に返した、決済前・入金待ちの注文も)。
-    /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を払った注文は「支払い済み」に、払った記録の無い注文は「決済前」に戻す。
+    /// 返金が失敗・取り消されて全額でなくなったら、「返金済み」を「決済前」に戻す (呼び手が Stripe の Session で決済の完了と同じ道を通し直す)。
     /// 状態がどう変わったか (refunded・unrefunded・null) を返す
     /// </summary>
     public string? SetRefunded(long id, long refundedTotal, bool full) =>
@@ -81,11 +81,15 @@ public sealed class Orders(Db db)
                     new { id, full }, tx) > 0)
                 return Status.Refunded;
             return c.Execute(
-                    "UPDATE purchase SET status = CASE WHEN paidAt IS NULL THEN 'open' ELSE 'paid' END WHERE id = @id AND NOT @full AND status = 'refunded'",
+                    "UPDATE purchase SET status = 'open' WHERE id = @id AND NOT @full AND status = 'refunded'",
                     new { id, full }, tx) > 0
                 ? "unrefunded"
                 : null;
         });
+
+    /// <summary>要対応の印 (Problem) を付ける。PaymentIntent があれば、返金のイベントで引けるように書いておく</summary>
+    public void MarkProblem(long id, string problem, string? paymentIntentId) =>
+        Run("UPDATE purchase SET problem = @problem, paymentIntentId = COALESCE(paymentIntentId, @paymentIntentId) WHERE id = @id", new { id, problem, paymentIntentId });
 
     /// <summary>不審請求の状態 (Stripe の dispute の status) を書く</summary>
     public void SetDispute(long id, string status) =>
@@ -223,12 +227,13 @@ public sealed class Orders(Db db)
 
     /// <summary>
     /// 管理画面の注文一覧。決済画面を開いただけのものと、メールの無いネットの注文 (決済に進まなかった) は出さない。
+    /// 要対応の印 (Problem) のある注文は、決済前でも出す。
     /// 入金待ちを先に、あとは新しい順。
     /// </summary>
     public IReadOnlyList<Order> List(int limit = 300) => Many(
         $"""
         SELECT {Cols} FROM purchase
-        WHERE status != 'open' AND (channel = 'counter' OR email IS NOT NULL)
+        WHERE problem IS NOT NULL OR (status != 'open' AND (channel = 'counter' OR email IS NOT NULL))
         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, createdAt DESC LIMIT @limit
         """,
         new { limit });

@@ -58,6 +58,19 @@ public static class Dispute
     };
 }
 
+/// <summary>注文の要対応の印。お金は Stripe で受けたが、照らし合わせが合わず状態を進めなかった</summary>
+public static class Problem
+{
+    /// <summary>金額か通貨が注文と違う決済 (こちらで作っていない Checkout)。店がダッシュボードで確かめて返す</summary>
+    public const string AmountMismatch = "amount_mismatch";
+
+    public static string Label(string p) => p switch
+    {
+        AmountMismatch => "要対応: 金額の合わない決済",
+        _ => "要対応: " + p,
+    };
+}
+
 /// <summary>online … 客が自分で買った (Checkout・予約)。counter … スタッフが会場で売った</summary>
 public static class Channel
 {
@@ -130,10 +143,12 @@ public sealed record Order
     public long RefundedAmount { get; init; }
     /// <summary>不審請求 (Stripe の dispute の状態。無ければ null)</summary>
     public string? Dispute { get; init; }
+    /// <summary>要対応の印 (Problem)。無ければ null</summary>
+    public string? Problem { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
 
     /// <summary>一部返金・不審請求の注意書き。どちらも無ければ null</summary>
-    public string? MoneyNote => (RefundedAmount, Dispute) switch
+    public string? MoneyNote => Problem is { } p ? Domain.Problem.Label(p) : (RefundedAmount, Dispute) switch
     {
         (_, { } d) => $"不審請求 ({Domain.Dispute.Label(d)})",
         ( > 0, _) when Status != Domain.Status.Refunded => $"一部返金 {Catalog.Yen(RefundedAmount)}",
