@@ -33,7 +33,10 @@ else
 {
     builder.Services.AddNorenShop(sp => Shops.Open(saas, sp.GetRequiredService<ILogger<Shops>>()));
 }
-builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
+var oidc = OidcConfig.FromEnvironment();
+builder.Services.AddNorenOidc(oidc);
+// 門番が読む今の人。saas は auth. の窓口と Google (docs/saas.md の「PR 10a」)
+builder.Services.AddAdminLogin(saas, oidc, saas is null ? null : GoogleConfig.From(Env.Get, saas));
 var buyerLogin = BuyerLoginConfig.FromEnvironment();
 builder.Services.AddBuyerLogin(buyerLogin);
 builder.Services.AddBuyerOidc(BuyerOidcConfig.FromEnvironment(buyerLogin));
@@ -74,7 +77,9 @@ if (saas is not null)
 {
     // control の DB をここで開く (版の移行に失敗すれば起動が止まる)
     app.Services.GetRequiredService<IShopResolver>();
-    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。管理画面・スタッフ画面・/me・オンライン決済・メールの送信は、それぞれを店ごとにする PR まで閉じています");
+    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。/me・オンライン決済・メールの送信は、それぞれを店ごとにする PR まで閉じています");
+    if (!app.Services.GetRequiredService<IMembership>().Enabled)
+        app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET が揃っていません。店の管理画面とスタッフ画面は開けません");
 }
 else
 {
@@ -105,6 +110,8 @@ else
 app.UseForwardedHeaders();
 // 全部の応答を枠に入れさせない (入口の 404 と /api/health にも)
 app.UseFrameDeny();
+// saas のログインの窓口 (auth.<SAAS_BASE_DOMAIN>)。店の入口より前の別の枝で、店のデータを使わない
+if (saas is not null) app.UseAuthHost(saas);
 // Host から店を決める。認証と門番は店のデータを使うので、それより前
 app.UseShop();
 // saas の、他所からの状態の変更を断る (店の origin が要るので入口の後)
@@ -123,7 +130,7 @@ if (Directory.Exists(zxing))
 else
     app.Logger.LogWarning("zxing-wasm が {Dir} にありません。BarcodeDetector の無い端末では QR を読めません", zxing);
 app.MapPublic();
-app.MapAuth();
+app.MapAuth(saas);
 app.MapBuyerOidc();
 app.MapRazorComponents<App>();
 

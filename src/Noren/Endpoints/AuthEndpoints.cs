@@ -38,16 +38,16 @@ public static class AuthEndpoints
     {
         app.Use(async (http, next) =>
         {
-            var sessions = http.RequestServices.GetRequiredService<Sessions>();
-            if (sessions.Find(http.ReadCookie(Sessions.Cookie)) is { } session) http.Items[UserKey] = session;
+            var membership = http.RequestServices.GetRequiredService<IMembership>();
+            if (membership.Current(http) is { } session) http.Items[UserKey] = session;
 
             var path = http.Request.Path;
             var admin = Under(path, "/admin");
             if (admin || Under(path, "/staff"))
             {
-                if (!http.RequestServices.GetRequiredService<OidcConfig>().Enabled)
+                if (!membership.Enabled)
                 {
-                    await Text(404, "管理画面とスタッフ画面は OIDC を設定すると開きます").ExecuteAsync(http);
+                    await Text(404, "管理画面とスタッフ画面は、ログインの手段 (OIDC) を設定すると開きます").ExecuteAsync(http);
                     return;
                 }
                 var user = http.User();
@@ -73,21 +73,28 @@ public static class AuthEndpoints
         });
     }
 
-    public static void MapAuth(this WebApplication app)
+    public static void MapAuth(this WebApplication app, SaasConfig? saas)
     {
         // ログインを始める。IdP へ送るのはハンドラ (state・nonce・PKCE もハンドラが作って確かめる)。
         // 戻り (/login/callback) もハンドラが受け、ロールを見て DB の控えを作る (Services/Oidc.cs)
-        app.MapGet("/login", (HttpContext http, OidcConfig config) =>
-            !config.Enabled
-                ? Text(404, "OIDC が設定されていません")
-                : Results.Challenge(new AuthenticationProperties { RedirectUri = Oidc.SafeReturn(http.Request.Query["to"].FirstOrDefault()) }, [Oidc.Scheme]));
+        // saas は Google のボタンの画面 (Components/Pages/Login.razor) が受ける。single はここが先に受ける (WithOrder)
+        if (saas is null)
+        {
+            app.MapGet("/login", (HttpContext http, IMembership membership) =>
+                !membership.Enabled
+                    ? Text(404, "OIDC が設定されていません")
+                    : Results.Challenge(new AuthenticationProperties { RedirectUri = Oidc.SafeReturn(http.Request.Query["to"].FirstOrDefault()) }, [Oidc.Scheme])).WithOrder(-1);
+        }
+        else
+        {
+            app.MapAdminLogin(saas);
+        }
 
         // POST だけ。リンクを踏ませてログアウトさせられないように
-        app.MapPost("/logout", (HttpContext http, Sessions sessions) =>
+        app.MapPost("/logout", (HttpContext http, IMembership membership) =>
         {
             if (!SameOrigin(http)) return Text(403, "origin が違います");
-            sessions.Destroy(http.ReadCookie(Sessions.Cookie));
-            http.DeleteCookie(Sessions.Cookie);
+            membership.SignOut(http);
             return Results.Redirect("/");
         }).DisableAntiforgery();
 

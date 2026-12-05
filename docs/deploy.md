@@ -41,6 +41,19 @@
 ログインに失敗すると、理由(ロールが無い・署名が合わない など)を画面に出す。ロールは控えを作ったときのもので、
 ロールを外した人も控え(最長 7 日)が切れるまで入れる。すぐ止めるなら DB の `session` からその行を消す。
 
+### `saas` の店の管理者 (Google)
+
+`saas` では `OIDC_*` を使わず、店の管理者とスタッフは `auth.<SAAS_BASE_DOMAIN>` で Google にログインする (Microsoft は後の PR)。プラットフォームの運営者が 1 回だけ登録する:
+
+1. Google Cloud の「API とサービス」→「OAuth 同意画面」で外部向けのアプリを作る (scope は `openid` と `profile` だけ)
+2. 「認証情報」で OAuth クライアント ID (ウェブ アプリケーション) を作り、承認済みのリダイレクト URI に `https://auth.<SAAS_BASE_DOMAIN>/oidc/google` だけを入れる
+3. クライアント ID とシークレットを `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` に (無ければ管理画面とスタッフ画面は 404)
+4. DNS で `auth.<SAAS_BASE_DOMAIN>` も店と同じアプリへ向ける
+
+`GOOGLE_ISSUER` は手元と e2e の偽の IdP のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない。
+人は Google の `sub` で決まり、アドレスは読まない。役は店ごとの `member` から毎回引くので、外せばすぐ入れない (控えも消える)。
+メンバーを足す画面はまだ無い (招待は後の PR)。
+
 ## メール(SMTP)
 
 送信用の SMTP なら何でもよい(Microsoft 365 / Google Workspace の SMTP リレー、Amazon SES、Postmark、自前の Postfix など)。

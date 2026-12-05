@@ -177,7 +177,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - **クッキー**: 名前と属性はアプリのクッキー (`noren_session`・`noren_buyer`・`noren_login`) もフォームの改ざん防止のクッキーも 1 か所で決める。`saas` (要求に店の `Origin` がある) では名前に `__Host-` を付け、`Secure`・`Path=/`・`Domain` 無し。要求が http でも `Secure` を付ける (本番は前段で https。`*.localhost` のブラウザは http でも受ける)。改ざん防止のクッキーは `__Host-noren_af` (`SameSite=Strict` のまま)。`single` は今の名前と属性のまま。OIDC のハンドラのクッキーは `saas` にまだ無い (OIDC を開ける PR 10 で同じ形にする)
 - **他所からの要求 (`saas`)**: GET と HEAD 以外は、`Origin` があれば店の正式な origin と同じときだけ、無ければ `Sec-Fetch-Site` が `same-origin` のときだけ通し、ほかは 403 (`Origin: null` も。なのでフォームのある画面は `Referrer-Policy: no-referrer` にせず、`/me` は `same-origin` にする)。外す口は 1 か所の一覧で、今は `/api/stripe/webhook` だけ (サーバーからの要求で、中は署名で守る。SES の知らせは PR 16 で足す)。置き場所は `UseShop` のすぐ後 (店の origin が要る。古い slug の 301 はその前で、状態を変えない)
-- **GET で状態を変える口 (`saas`)**: `/staff/square` (と PR 10 の `/login/complete`) へは、メソッドによらず `Sec-Fetch-Dest` が `document` でないと 403 (画像や fetch で踏ませない)。OIDC の戻り (`/login/callback`・`/me/oidc/callback`) は state・nonce・PKCE でも結ばれているので、`Sec-Fetch-Dest` があって `document` でないときだけ 403 (Fetch Metadata を送らない Safari 16.4 より前でもログインできる)。IdP からのログアウトの口 (`/signout-oidc`) は GET で控えを消せるので閉じる。パスは大文字と小文字と末尾の `/` を区別しない (ルーティングと同じ)。上と同じ所で確かめる
+- **GET で状態を変える口 (`saas`)**: `/staff/square` へは、メソッドによらず `Sec-Fetch-Dest` が `document` でないと 403 (画像や fetch で踏ませない)。OIDC の戻り (`/login/callback`・`/me/oidc/callback`。PR 10a の `/login/complete` も) は state・nonce・PKCE (引換券は 1 回きりと bind のクッキー) でも結ばれているので、`Sec-Fetch-Dest` があって `document` でないときだけ 403 (Fetch Metadata を送らない Safari 16.4 より前でもログインできる)。IdP からのログアウトの口 (`/signout-oidc`) は GET で控えを消せるので閉じる。パスは大文字と小文字と末尾の `/` を区別しない (ルーティングと同じ)。上と同じ所で確かめる
 - **枠の禁止 (`single` でも)**: 全部の応答 (入口の 404 と `/api/health` も) に `Content-Security-Policy: frame-ancestors 'none'` と `X-Frame-Options: DENY`。`UseForwardedHeaders` のすぐ後 (`UseShop` の前) で付ける。改ざん防止が付ける `SAMEORIGIN` は止める
 - **`/staff/square` の 1 回きりの値 (`single` でも)**: 当日販売で Square の注文を作るとき 256 ビットの乱数を作り、そのハッシュを注文に書き (店の版 5 `purchase.squareNonce`)、`REQUEST_METADATA` を `<番号>.<値>` にする。戻りは、番号の注文が当日販売の Square で、値のハッシュが合う (時間が一定の比較) ときだけ済ませる。済んだ注文への同じ戻り (再読み込み) は済んだと出すだけで、取り消し・期限切れの注文には出さない。上げる前に作った会計待ちは値が無いので戻りで済まない (会計をやり直す)
 - **DataProtection の証明書**: `DATAPROTECTION_CERT_PATH` (PEM の証明書) と `DATAPROTECTION_KEY_PATH` (PEM の RSA の秘密鍵) で鍵の束を包む (`ProtectKeysWithCertificate`)。片方だけ・読めない・証明書と鍵が合わない・RSA でないときは起動しない。`saas` では無いと起動しない。`single` は任意で、無ければ今のまま。替えるときは古いものを `DATAPROTECTION_OLD_CERTS` (`;` 区切りで、1 つが証明書と秘密鍵を 1 つにした PEM) に入れ、`UnprotectKeysWithAnyCertificate` で読むだけに使う。古いものは、それで包んだ鍵で守ったものが要るあいだ外さない (DataProtection は鍵を包み直さない。今は鍵の寿命の 90 日。長く残す秘密を置く PR では、外す前に包み直す手順を決める)。前から包まずに置いてある鍵もそのまま読める。パスワードつきの PFX は受けない。deploy.md に書く
@@ -186,6 +186,28 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 単体: 枠の 2 つのヘッダが店の画面・入口の 404・`/api/health` に付く (`single` と `saas`)。`saas` の POST・PUT・DELETE は、同じ origin の `Origin` か、`Origin` が無く `Sec-Fetch-Site: same-origin` なら通り、別の店の origin・`null`・`same-site`・どちらも無いものは 403。`/api/stripe/webhook` はヘッダが無くても通る。`saas` の一覧の口は `Sec-Fetch-Dest` が `image`・大文字のパス・末尾の `/` で 403、`document` で通り、無いときは `/staff/square` だけ 403。`single` は `Origin` の無い POST が今のまま通る。`saas` のクッキーは `__Host-` で http でも `Secure`、`single` は今の名前。Square は値の違う・無い戻りで済まず、合う戻りで済み、2 度目は済んだと出す。DataProtection は証明書で包んだ鍵の束に平文の鍵が無い、古い証明書を `DATAPROTECTION_OLD_CERTS` に入れれば新しい証明書でも前の値を読め、入れなければ読めない、設定の誤り (片方だけ・鍵が合わない・RSA でない・`saas` で無い) で起動しない
 - e2e: `saas` の店で無料の商品を申し込める (改ざん防止の `__Host-` のクッキーが http の `*.localhost` で通る)。`saas` の応答の `Set-Cookie` がみな `__Host-` で `Secure`。別の店の `Origin` の POST は 403。`single` の Square の e2e は `<番号>.<値>` で済む
+
+## PR 10a: 店の管理者のログイン (`auth.` と引換券・Google・`member`・`IMembership`)
+
+`saas` で管理画面とスタッフ画面を開ける。IdP は Google だけで、Microsoft は PR 10b。メンバーを足す道はコード (`Admins.AddMember`) とテストだけ (招待と登録は PR 12)。`single` の動きは変わらない。
+
+- **設定**: `GOOGLE_CLIENT_ID`・`GOOGLE_CLIENT_SECRET` (`saas` だけが読む)。無ければ管理画面とスタッフ画面は今のように 404 で、起動のときに警告する。`GOOGLE_ISSUER` は偽の IdP のためだけで、`SAAS_BASE_DOMAIN` が `localhost` のときしか受けない (起動しない。人の鍵は発行元を含まないので、偽の発行元が本番に残ると好きな `sub` で既にいる人になれるため)。既定は `https://accounts.google.com` で、そのときだけ `iss` の `accounts.google.com` も受ける。Google に登録する戻り先は `https://auth.<SAAS_BASE_DOMAIN>/oidc/google` (deploy.md に書く)
+- **control の版 4**: `admin_user` (`id`・`provider`・`subject`・`name`・`createdAt`、`(provider, subject)` UNIQUE)・`member` (`shopId`・`userId`・`role` は `owner`・`admin`・`staff`・`createdAt`、主キー `(shopId, userId)`)・`login_ticket` (`tokenHash` が主キー・`kind`・`shopId`・`bindHash`・`userId`・`expiresAt`) を足し、`session` に `userId` を足す。人の鍵は `(provider, subject)` で、Google は `sub` (アドレスは読まない)。`provider` は設定の名前 (`google`) で、`iss` の書き方の揺れに依らない
+- **`IMembership`**: 門番・`/logout`・画面の名前は、今の人を `IMembership` から読む。`single` は今の `Sessions` と `OIDC_*` のロールのまま。`saas` は control の `session` を **トークンのハッシュ・今の店・種類 `admin`** の 3 つで引き、役は毎回 `member` から引く (外せばすぐ通らない。外すときはその人のその店の控えも同じトランザクションで消し、足し直しても古い控えは生き返らない)。`owner` と `admin` は管理画面とスタッフ画面、`staff` はスタッフ画面だけ。控えは 7 日 (`single` と同じ)。クッキーは `__Host-noren_session` (PR 9 の形)
+
+流れ (§2 の窓口):
+
+1. 店の `/login` (GET) は Google のボタンだけの画面で、ボタンは POST `/login/start` (`to` つき。PR 9 の門が Origin を確かめる)。店は 256 ビットの乱数のクッキー `__Host-noren_handoff` (10 分) を付け、`<auth>/start?shop=<店の id>&bind=<そのハッシュ>&to=<SafeReturn(to)>` へ 303
+2. `auth.<SAAS_BASE_DOMAIN>` (port 込み) の要求は、店の入口 (`UseShop`) より前の別の枝で扱い、`/start` と `/oidc/google` のほかは 404。店のデータも店のクッキーも読まない。店の Host の `/oidc/*` は 404。`/start` は `shop` が control の `shop` にあり `bind` が 43 文字の base64url のときだけ Google へ (`prompt=select_account`。shop・bind・to はハンドラの state に入る)。ほかは 400。ハンドラのクッキー (相関・nonce) は `__Host-`・`Secure`・`Path=/`・`SameSite=Lax`。戻り先 (`redirect_uri`) は `SAAS_BASE_DOMAIN` から組む (Host から組まない)
+3. 戻りで ID トークンを PR 7 と同じ組み立てで確かめたら、`admin_user` を `(provider, sub)` で作るか引いて `name` を書き替え、60 秒・1 回きりの引換券 (256 ビット。DB にはハッシュ) を作り、**state の shop の control の slug から組んだ正式な origin** の `/login/complete?t=<券>&to=<to>` へ送る。auth は控えを持たない (毎回 IdP を通す)
+4. 店の `/login/complete` (PR 9 の OIDC の戻りと同じ扱い。`Sec-Fetch-Dest` があって `document` でないときだけ 403。Fetch Metadata を送らない古いブラウザでもログインできる) は、券を 1 本の `DELETE … RETURNING` で消してから確かめる (外れた券も二度と使えない): 期限内・`shopId` が今の店・`kind` が `admin`・`bindHash` が `__Host-noren_handoff` のハッシュと同じ (時間が一定の比較)。`__Host-noren_handoff` は結果によらず消す。通れば、今の店の `member` に居るときだけ前の控えを消して控えを作り、`SafeReturn(to)` (無ければ役の画面) へ。居なければ 403「この店のメンバーではありません」。ほかの外れは 403「ログインをやり直してください」
+5. `/logout` (POST) は control の控えを消す
+6. `to` は `SafeReturn` を通す。`/` で始まり、`//` で始まらず、`\` と制御文字 (U+0000〜U+001F・U+007F) を含まないものだけ (ブラウザはタブと改行を取り除くので `/%09/evil` が `//evil` になる)。`single` の `/login` も同じ
+
+テスト:
+
+- 単体: 券は 1 回きり (2 度目は通らない)・60 秒で切れる・別の店・別の `bind`・クッキーの無い要求では通らず、どれも券は消える。控えは別の店と別の種類で通らず、`member` を外すとすぐ通らない。`staff` は `/admin` で 403。`auth.` の Host は `/start` と戻りのほかは 404 で、店の Host の `/oidc/google` は 404。`/start` は知らない店・形の違う `bind` で 400。券は `to` に別の origin を入れても state の店の正式な origin へ送られ、`to` は店の中のパスだけ (`/%09/x`・`/%0a/x`・`/\x` は `/`)。外して足し直したメンバーの古い控えは通らない。偽の Google で通しで (Host ヘッダを付けて)。`single` の今のテストが通る
+- e2e: `a.localhost` の `/admin` → ボタン → 偽の Google → `/admin` が開く。同じブラウザで `b.localhost` の `/admin` はログインの画面のまま (a のメンバーだけ)。使った券の URL をもう一度開くと 403
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -236,7 +258,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - `saas` では全部のクッキーを `__Host-` と `Secure` にする (兄弟のサブドメインからの上書きを断る)。e2e の `*.localhost` でも確かめる
 - `Origin` は今の店の正式な origin と確かめたドメインと比べる。メールのリンクも control の値で組む。`saas` では状態を変える要求で `Origin` が無く `Sec-Fetch-Site` も `same-origin` でないものを断る。外す口は 1 か所の一覧 (Stripe の Webhook と、後で SES の知らせ。OIDC の戻りは GET なので下の GET の一覧で守り、`/api/health` は入口が先に答える)
-- 全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY` (`single` でも)。GET で状態を変える口は一覧のもの (`/staff/square`・`/login/complete`・OIDC の戻り) だけで、`Sec-Fetch-Dest` が `document` でないと断る (OIDC の戻りは、あって `document` でないときだけ。「PR 9」)。`/staff/square` は 1 回きりの値を注文に書いて照らす
+- 全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY` (`single` でも)。GET で状態を変える口は一覧のもの (`/staff/square`・`/login/complete`・OIDC の戻り) だけで、`Sec-Fetch-Dest` が `document` でないと断る (OIDC の戻りと `/login/complete` は、あって `document` でないときだけ。「PR 9」「PR 10a」)。`/staff/square` は 1 回きりの値を注文に書いて照らす
 
 独自ドメイン: Cloudflare for SaaS。
 
@@ -247,7 +269,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 方向: Google と Microsoft (`common`) を最初から、Apple と一般の OIDC は後。役は `owner` (Stripe・プラン・メンバー・削除。1 人以上)・`admin`・`staff`。`single` は今のロールのまま (`IMembership` を 2 つ)。
 
-- 人の鍵は `(issuer, subject)`。Microsoft は `<tid>:<oid>` (`sub` がアプリの登録ごとに違う)。発行元の確認は `AadIssuerValidator` (自前にしない)。招待のリンク (7 日) は確認の画面だけで、POST とログインで受ける。IdP がそのアドレスを今も持つと言える (4 の表) ときだけすぐメンバー、違えば owner の承認待ち
+- 人の鍵は `(provider, subject)` (provider は設定の名前。「PR 10a」)。Microsoft は `<tid>:<oid>` (`sub` がアプリの登録ごとに違う)。発行元の確認は `AadIssuerValidator` (自前にしない)。招待のリンク (7 日) は確認の画面だけで、POST とログインで受ける。IdP がそのアドレスを今も持つと言える (4 の表) ときだけすぐメンバー、違えば owner の承認待ち
 - **管理者とスタッフには auth の控えを持たない。** 毎回 IdP を通し `prompt=select_account` (会場の共用の端末のため)。`app.` の控えは店を持たず、店の Host で使えない。Stripe・メンバー・店の削除の前は 5 分以内のログイン (`max_age=300`。`auth_time` が無い・古いと断る。来ない IdP は `prompt=login` と `iat`)。役を外したら控えをすぐ消す
 - owner が IdP を失ったら、プラットフォームの管理者が売り手の情報と Stripe のアカウントの持ち主であることの両方で確かめて戻す。プラットフォームの管理者は環境変数 `PLATFORM_ADMINS` だけ (画面から足せない)。毎回 5 分以内のログイン、全部の操作を `platform_audit` に残し、消す道を作らない
 
@@ -332,7 +354,7 @@ v2 にして残る穴 (作る前に確かめる):
 7. 買う人の OIDC (上の「PR 7」)
 8. `saas` の土台: 店の表・Host から店・301・店ごとのファイル・`ForBackground`。**店をまたいで見えないこと**
 9. `saas` のクッキーと CSRF (`__Host-`・`Origin`・枠の禁止・GET の口・鍵の置き場)
-10. 店の管理者: `auth.` と引換券・Google と Microsoft・`member`・`IMembership`
+10. 店の管理者: `auth.` と引換券・Google・`member`・`IMembership` (上の「PR 10a」)。Microsoft (`AadIssuerValidator`・`<tid>:<oid>`) は 10b
 11. 買う人を `auth.` に載せる: 1 人として扱う決まり・Turnstile・30 日の控え・初めての店の確認
 12. 店の登録 (`invite`)・招待・ログインし直し・プラットフォームの管理者・owner の戻し方
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`

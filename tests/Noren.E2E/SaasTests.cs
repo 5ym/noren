@@ -27,6 +27,9 @@ public static class SaasSeed
         }
         // 名前を替えた店。古い slug は新しい slug へ 301
         shops.Rename(shops.Create("c-old"), "c");
+        // 店 a だけのメンバー (偽の IdP の管理者のロールのログインの sub)。招待の画面はまだ無い
+        var a = shops.Find($"a.{config.BaseDomain}", "/").Shop!.Id;
+        shops.Admins.AddMember(a, shops.Admins.SignedIn("google", "e2e-admin", ""), "owner");
     }
 }
 
@@ -54,7 +57,7 @@ public class SaasTests : E2ETest
     }
 
     [Test]
-    [DisplayName("saas: 古い slug は新しい slug へ 301、店にならない Host は 404、管理画面と /me は閉じている")]
+    [DisplayName("saas: 古い slug は新しい slug へ 301、店にならない Host は 404、/me は閉じている")]
     public async Task Hosts()
     {
         // .NET の HttpClient は 127.0.0.1 につなぎ、Host ヘッダを付ける
@@ -81,8 +84,7 @@ public class SaasTests : E2ETest
             using var health = await Get(host, "/api/health");
             await Assert.That(health.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(host);
         }
-        foreach (var path in new[] { "/admin", "/staff", "/me" })
-            await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + path))!.Status).IsEqualTo(404).Because(path);
+        await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + "/me"))!.Status).IsEqualTo(404);
     }
 
     [Test]
@@ -113,5 +115,33 @@ public class SaasTests : E2ETest
         req.Headers.Add("Origin", AppHost.SaasShop("b"));
         using var res = await http.SendAsync(req);
         await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+    }
+    [Test]
+    [DisplayName("saas: 店 a のメンバーは auth. と偽の Google で a の管理画面に入れ、b には入っていない。使った券は 403")]
+    public async Task AdminLogin()
+    {
+        Side.NextRole = "admin";
+        var a = AppHost.SaasShop("a");
+        await Page.GotoAsync(a + "/admin");
+        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(a) + "/login[?]to="));
+        string? ticketUrl = null;
+        Page.Request += (_, r) =>
+        {
+            if (r.Url.StartsWith(a + "/login/complete", StringComparison.Ordinal)) ticketUrl = r.Url;
+        };
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/admin");
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "管理" })).ToBeVisibleAsync();
+        foreach (var c in await Page.Context.CookiesAsync([a]))
+            await Assert.That(c.Name).StartsWith("__Host-");
+
+        // 同じブラウザでも b ではログインの画面のまま (a のメンバーだけ)
+        var b = AppHost.SaasShop("b");
+        await Page.GotoAsync(b + "/admin");
+        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(b) + "/login[?]to="));
+
+        // 使った券はもう使えない
+        await Assert.That(ticketUrl).IsNotNull();
+        await Assert.That((await Page.GotoAsync(ticketUrl!))!.Status).IsEqualTo(403);
     }
 }
