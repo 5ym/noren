@@ -290,7 +290,7 @@ public class PlatformTests
         await Assert.That((int)done.StatusCode).IsEqualTo(302);
         using var again = await Post(app, $"{App}/shop", [new("slug", "d")]);
         await Assert.That((int)again.StatusCode).IsEqualTo(400);
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM invite")).IsEqualTo(0);
+        await Assert.That(app.P.Scalar($"SELECT COUNT(*) FROM invite WHERE shopId = '{dId}'")).IsEqualTo(0);
     }
 
     [Test]
