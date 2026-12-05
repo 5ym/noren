@@ -41,6 +41,8 @@ public static class Migrations
             ALTER TABLE purchase ADD COLUMN buyerKey TEXT;
             CREATE INDEX purchase_buyer ON purchase(buyerKey);
             """),
+        // 版 5: Square の戻りを照らす 1 回きりの値のハッシュ (docs/saas.md の「PR 9」)
+        new("ALTER TABLE purchase ADD COLUMN squareNonce TEXT;"),
     ];
 
     /// <summary>店をまたぐものの DB (control.db) の変更。docs/saas.md の「PR 6」。i 番目が版 i + 1。</summary>

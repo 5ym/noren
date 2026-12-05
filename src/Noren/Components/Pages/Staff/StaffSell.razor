@@ -114,15 +114,18 @@ else
             Nav.NavigateTo($"/staff/o/{sold.Code}?sold=1");
             return;
         }
+        // Square の戻りは番号と 1 回きりの値を照らしてから済ませる (他所から /staff/square を踏ませて済ませられないため)
+        var nonce = Rand.Token();
         var order = Orders.Create(new Orders.NewOrder
         {
             Channel = Channel.Counter,
             Method = "square",
             Status = Status.Pending,
             Items = items,
+            SquareNonce = nonce,
         });
         var callback = Env.Get("SQUARE_CALLBACK_URL") ?? $"{Site.Origin(Http.Request)}/staff/square";
-        squareUrl = Square.Url(order.Code, order.Amount, SquareId!, callback);
+        squareUrl = Square.Url($"{order.Code}.{nonce}", order.Amount, SquareId!, callback);
         squareAmount = order.Amount;
     }
 

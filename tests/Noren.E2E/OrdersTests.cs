@@ -330,13 +330,17 @@ public class SellTests : E2ETest
         var href = await open.GetAttributeAsync("href") ?? "";
         await Assert.That(href).Contains("i.com.squareup.pos.TOTAL_AMOUNT=1000;");
         await Assert.That(href).Contains("S.com.squareup.pos.CLIENT_ID=sq0idp-e2e;");
-        var code = Regex.Match(href, @"REQUEST_METADATA=(\w+);").Groups[1].Value;
+        // 「番号.1 回きりの値」。番号だけでは済まない (docs/saas.md の「PR 9」)
+        var metadata = Regex.Match(href, @"REQUEST_METADATA=([\w-]+\.[\w-]+);").Groups[1].Value;
+        var code = metadata.Split('.')[0];
 
         // 取り消して戻ってきたとき
         await Page.GotoAsync("/staff/square?com.squareup.pos.ERROR_DESCRIPTION=取り消し");
         await Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("取り消し");
-        // 会計が済んで戻ってきたとき
         await Page.GotoAsync($"/staff/square?com.squareup.pos.CLIENT_TRANSACTION_ID=tx1&com.squareup.pos.REQUEST_METADATA={code}");
+        await Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("見つかりません");
+        // 会計が済んで戻ってきたとき
+        await Page.GotoAsync($"/staff/square?com.squareup.pos.CLIENT_TRANSACTION_ID=tx1&com.squareup.pos.REQUEST_METADATA={metadata}");
         await Expect(Page.GetByRole(AriaRole.Status)).ToContainTextAsync("会計を記録しました");
         await Page.GotoAsync($"/staff/o/{code}");
         await Expect(Page.GetByText("支払い済み")).ToBeVisibleAsync();

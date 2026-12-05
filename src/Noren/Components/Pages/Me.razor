@@ -125,18 +125,16 @@
             Nav.NotFound();
             return;
         }
-        // 控えとコードは URL や Referer に残さない
+        // 控えとコードは URL や他所への Referer に残さない (same-origin: no-referrer だとフォームの POST の Origin が null になり、saas の門で断られる)
         Http.Response.Headers.CacheControl = "no-store";
-        Http.Response.Headers["Referrer-Policy"] = "no-referrer";
-        buyer = buyers.Find(Http.Request.Cookies[Buyers.Cookie], Shop.Id);
+        Http.Response.Headers["Referrer-Policy"] = "same-origin";
+        buyer = buyers.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id);
         if (buyer is not null) orders = Orders.ForBuyer(buyer.Email, buyer.Keys);
         if (Http.Request.Path.StartsWithSegments("/me/link")) linkToken = HttpMethods.IsPost(Http.Request.Method) ? Form("t") : Query;
-        askCode = Http.Request.Cookies.ContainsKey(Buyers.BindCookie) && (buyer is null || Buyers.CanLink(buyer));
+        askCode = Http.ReadCookie(Buyers.BindCookie) is not null && (buyer is null || Buyers.CanLink(buyer));
     }
 
     string? Form(string name) => Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
-
-    CookieOptions BindOptions() => Sessions.CookieOptions(Http.Request, Buyers.ChallengeTtl);
 
     async Task Send()
     {
@@ -149,14 +147,14 @@
             Http.Response.StatusCode = 400;
             message = "メールアドレスの形が正しくありません (半角の英数字で入れてください)";
             tone = "err";
-            askCode = Http.Request.Cookies.ContainsKey(Buyers.BindCookie);
+            askCode = Http.ReadCookie(Buyers.BindCookie) is not null;
             return;
         }
         // OIDC から戻って 10 分のうちだけ、通ったらこの人にアドレスをつなぐ
         var linkBuyerId = buyer is not null && Buyers.CanLink(buyer) ? buyer.Id : (long?)null;
         var started = buyers.Start(email, Config.ClientIp(Http.Request), linkBuyerId);
-        if (started.Bind is { } bind) Http.Response.Cookies.Append(Buyers.BindCookie, bind, BindOptions());
-        else if (!Http.Request.Cookies.ContainsKey(Buyers.BindCookie)) Http.Response.Cookies.Append(Buyers.BindCookie, Rand.Token(), BindOptions());
+        if (started.Bind is { } bind) Http.SetCookie(Buyers.BindCookie, bind, Buyers.ChallengeTtl);
+        else if (Http.ReadCookie(Buyers.BindCookie) is null) Http.SetCookie(Buyers.BindCookie, Rand.Token(), Buyers.ChallengeTtl);
         if (!started.Send) return;
         var origin = Site.Origin(Http.Request);
         var shop = Settings.Shop().Name;
@@ -181,7 +179,7 @@
     void Code()
     {
         if (buyers is null) return;
-        var (result, verified) = buyers.VerifyCode(Http.Request.Cookies[Buyers.BindCookie], Form("code"));
+        var (result, verified) = buyers.VerifyCode(Http.ReadCookie(Buyers.BindCookie), Form("code"));
         askCode = true;
         switch (result)
         {
@@ -205,14 +203,14 @@
     void UseLink()
     {
         if (buyers is null) return;
-        var (result, verified) = buyers.VerifyLink(Form("t"), Http.Request.Cookies[Buyers.BindCookie]);
+        var (result, verified) = buyers.VerifyLink(Form("t"), Http.ReadCookie(Buyers.BindCookie));
         if (result == Buyers.LinkResult.Ok)
         {
             SignIn(verified!);
             return;
         }
         linkToken = null;
-        askCode = Http.Request.Cookies.ContainsKey(Buyers.BindCookie) && (buyer is null || Buyers.CanLink(buyer));
+        askCode = Http.ReadCookie(Buyers.BindCookie) is not null && (buyer is null || Buyers.CanLink(buyer));
         message = result == Buyers.LinkResult.OtherBrowser
             ? "メールを頼んだブラウザで開くか、そのブラウザでメールのコードを入れてください"
             : "リンクの期限が切れたか、もう使われています。メールを送り直してください";
@@ -244,16 +242,16 @@
         {
             token = b.SignIn(verified.Email, Shop.Id);
         }
-        b.SignOut(Http.Request.Cookies[Buyers.Cookie]);
-        Http.Response.Cookies.Delete(Buyers.BindCookie, new CookieOptions { Path = "/" });
-        Http.Response.Cookies.Append(Buyers.Cookie, token, Sessions.CookieOptions(Http.Request, Buyers.Ttl));
+        b.SignOut(Http.ReadCookie(Buyers.Cookie));
+        Http.DeleteCookie(Buyers.BindCookie);
+        Http.SetCookie(Buyers.Cookie, token, Buyers.Ttl);
         Nav.NavigateTo("/me");
     }
 
     void Logout()
     {
-        buyers?.SignOut(Http.Request.Cookies[Buyers.Cookie]);
-        Http.Response.Cookies.Delete(Buyers.Cookie, new CookieOptions { Path = "/" });
+        buyers?.SignOut(Http.ReadCookie(Buyers.Cookie));
+        Http.DeleteCookie(Buyers.Cookie);
         Nav.NavigateTo("/me");
     }
 }

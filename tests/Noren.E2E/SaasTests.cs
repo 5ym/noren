@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Playwright;
 using Noren.Data;
@@ -20,6 +21,9 @@ public static class SaasSeed
             products.SaveFile($"only-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
             products.SaveImage($"only-{slug}", "image/png", 3, new MemoryStream("png"u8.ToArray()), default).GetAwaiter().GetResult();
             new Settings(shop.Db).Save(k => k == "name" ? name : null);
+            // 無料の申し込み (フォームの改ざん防止のクッキーが saas で通るかを見る)
+            products.Create($"free-{slug}", $"{slug.ToUpperInvariant()} の無料の品", "0", null);
+            products.SaveFile($"free-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
         }
         // 名前を替えた店。古い slug は新しい slug へ 301
         shops.Rename(shops.Create("c-old"), "c");
@@ -79,5 +83,35 @@ public class SaasTests : E2ETest
         }
         foreach (var path in new[] { "/admin", "/staff", "/me" })
             await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + path))!.Status).IsEqualTo(404).Because(path);
+    }
+
+    [Test]
+    [DisplayName("saas: フォームは __Host- の Secure のクッキーで通り、別の店からの POST は 403、枠に入れさせない")]
+    public async Task CookiesAndCsrf()
+    {
+        var origin = AppHost.SaasShop("a");
+        var page = await Page.GotoAsync(origin + "/items/free-a");
+        await Assert.That(await page!.HeaderValueAsync("x-frame-options")).IsEqualTo("DENY");
+        await Assert.That(await page.HeaderValueAsync("content-security-policy")).IsEqualTo("frame-ancestors 'none'");
+        await Page.GetByLabel(new Regex("^メールアドレス")).FillAsync("saas@example.test");
+        await Page.GetByLabel("お名前").FillAsync("店 A の客");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "申し込む" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(origin) + "/orders/"));
+
+        var cookies = await Page.Context.CookiesAsync([origin]);
+        await Assert.That(cookies.Count).IsGreaterThan(0);
+        foreach (var c in cookies)
+        {
+            await Assert.That(c.Name).StartsWith("__Host-");
+            await Assert.That(c.Secure).IsTrue().Because(c.Name);
+        }
+
+        // 兄弟の店のページから送られた POST (同じ site なので Lax のクッキーは付く)
+        using var http = new HttpClient { BaseAddress = new Uri("http://127.0.0.1:4176") };
+        using var req = new HttpRequestMessage(HttpMethod.Post, "/items/free-a") { Content = new FormUrlEncodedContent([new("act", "reserve")]) };
+        req.Headers.Host = $"a.{AppHost.SaasBase}";
+        req.Headers.Add("Origin", AppHost.SaasShop("b"));
+        using var res = await http.SendAsync(req);
+        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
     }
 }

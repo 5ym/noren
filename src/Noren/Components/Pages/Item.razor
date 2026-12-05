@@ -226,7 +226,7 @@
     string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
 
     /// <summary>ログインしている買う人の key。注文をその人に結ぶ (docs/saas.md の「PR 7」)</summary>
-    string? BuyerKey() => Services.GetService<Buyers>()?.Find(Http.Request.Cookies[Buyers.Cookie], Shop.Id)?.Key;
+    string? BuyerKey() => Services.GetService<Buyers>()?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id)?.Key;
 
     async Task Submit()
     {

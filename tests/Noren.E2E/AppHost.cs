@@ -100,6 +100,15 @@ public static class AppHost
         // saas のアプリ。店は前もって作り (登録の画面はまだ無い)、別の商品を入れておく
         var saasDir = Path.Combine(tmp, "saas");
         SaasSeed.Run(new Noren.Data.SaasConfig(SaasBase, Path.Combine(saasDir, "control.db"), Path.Combine(saasDir, "shops")));
+        // saas は鍵の束を包む証明書が要る (docs/saas.md の「PR 9」)。毎回作る自己署名の RSA
+        var (certPath, keyPath) = (Path.Combine(saasDir, "dp.crt"), Path.Combine(saasDir, "dp.key"));
+        using (var rsa = System.Security.Cryptography.RSA.Create(2048))
+        {
+            var cert = new System.Security.Cryptography.X509Certificates.CertificateRequest("CN=noren-e2e", rsa, System.Security.Cryptography.HashAlgorithmName.SHA256, System.Security.Cryptography.RSASignaturePadding.Pkcs1)
+                .CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+            File.WriteAllText(certPath, cert.ExportCertificatePem());
+            File.WriteAllText(keyPath, rsa.ExportPkcs8PrivateKeyPem());
+        }
         var saasStart = App(configuration);
         foreach (var (k, v) in new Dictionary<string, string>
         {
@@ -110,6 +119,8 @@ public static class AppHost
             ["NOREN_MODE"] = "saas",
             ["SAAS_BASE_DOMAIN"] = SaasBase,
             ["DB_PATH"] = Path.Combine(saasDir, "noren.db"),
+            ["DATAPROTECTION_CERT_PATH"] = certPath,
+            ["DATAPROTECTION_KEY_PATH"] = keyPath,
         }) saasStart.Environment[k] = v;
         saas = Process.Start(saasStart) ?? throw new InvalidOperationException("dotnet run (saas) を起動できません");
         await WaitHealthy(saas, "http://127.0.0.1:4176");

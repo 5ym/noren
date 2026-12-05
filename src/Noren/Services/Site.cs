@@ -97,10 +97,10 @@ public static class Square
 {
     /// <summary>
     /// Square POS アプリを開く URL (Android の intent。Square POS API の Web 向けのもの)。
-    /// 会計が終わると Square が callback へ戻し、REQUEST_METADATA に入れた注文の番号で
+    /// 会計が終わると Square が callback へ戻し、REQUEST_METADATA に入れた「注文の番号.1 回きりの値」で
     /// 会計待ちの注文を済ませる (/staff/square)。
     /// </summary>
-    public static string Url(string code, long amount, string applicationId, string callback) => string.Join(';',
+    public static string Url(string metadata, long amount, string applicationId, string callback) => string.Join(';',
         "intent:#Intent",
         "action=com.squareup.pos.action.CHARGE",
         "package=com.squareup",
@@ -111,7 +111,7 @@ public static class Square
         "S.com.squareup.pos.CURRENCY_CODE=JPY",
         "S.com.squareup.pos.TENDER_TYPES=com.squareup.pos.TENDER_CARD,com.squareup.pos.TENDER_CASH",
         "l.com.squareup.pos.AUTO_RETURN_TIMEOUT_MS=3200",
-        $"S.com.squareup.pos.REQUEST_METADATA={code}",
+        $"S.com.squareup.pos.REQUEST_METADATA={metadata}",
         "end");
 }
 

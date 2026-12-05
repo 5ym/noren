@@ -23,7 +23,8 @@ public static class AuthEndpoints
     /// <summary>
     /// フォームの送信が自分のところからかを、Origin で確かめる。
     /// 比べる相手は <see cref="Site.Origin(HttpRequest)"/> (saas は店の正式な origin、single は PUBLIC_URL の origin で、無ければリクエストの origin)。Host ヘッダは信じない。
-    /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からの POST には付かない
+    /// Origin が無いリクエスト (古いブラウザ・curl) は通す。クッキーは SameSite=Lax なので、他所からの POST には付かない。
+    /// saas は店どうしが same-site なので、その前に門 (Guard.UseCrossOriginGuard) が Origin の無い要求も Sec-Fetch-Site で断る
     /// </summary>
     public static bool SameOrigin(HttpContext http) => Matches(http, Site.Origin(http.Request));
 
@@ -38,7 +39,7 @@ public static class AuthEndpoints
         app.Use(async (http, next) =>
         {
             var sessions = http.RequestServices.GetRequiredService<Sessions>();
-            if (sessions.Find(http.Request.Cookies[Sessions.Cookie]) is { } session) http.Items[UserKey] = session;
+            if (sessions.Find(http.ReadCookie(Sessions.Cookie)) is { } session) http.Items[UserKey] = session;
 
             var path = http.Request.Path;
             var admin = Under(path, "/admin");
@@ -85,8 +86,8 @@ public static class AuthEndpoints
         app.MapPost("/logout", (HttpContext http, Sessions sessions) =>
         {
             if (!SameOrigin(http)) return Text(403, "origin が違います");
-            sessions.Destroy(http.Request.Cookies[Sessions.Cookie]);
-            http.Response.Cookies.Delete(Sessions.Cookie, new CookieOptions { Path = "/" });
+            sessions.Destroy(http.ReadCookie(Sessions.Cookie));
+            http.DeleteCookie(Sessions.Cookie);
             return Results.Redirect("/");
         }).DisableAntiforgery();
 

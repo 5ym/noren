@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.IdentityModel.Tokens;
 using Noren.Data;
+using Noren.Endpoints;
 
 namespace Noren.Services;
 
@@ -54,7 +55,7 @@ public static class BuyerOidc
                 var http = ctx.HttpContext;
                 var shop = http.RequestServices.GetRequiredService<ShopContext>();
                 var token = http.RequestServices.GetRequiredService<Buyers>().SignInOidc(config.Issuer, sub, shop.Id);
-                http.Response.Cookies.Append(Buyers.Cookie, token, Sessions.CookieOptions(http.Request, Buyers.Ttl));
+                http.SetCookie(Buyers.Cookie, token, Buyers.Ttl);
                 http.Response.Redirect("/me");
                 // ここで止める。ハンドラのサインイン (管理者の控え) へは進ませない
                 ctx.HandleResponse();

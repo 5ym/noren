@@ -1,6 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Unicode;
-using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
 using Noren.Components;
@@ -43,10 +43,19 @@ builder.Host.UseDefaultServiceProvider(o =>
     o.ValidateScopes = true;
     o.ValidateOnBuild = true;
 });
-// フォームの改ざん防止の鍵を DB と同じボリュームに置く (saas は control の DB の横)。メモリだけだと、入れ替えのたびに開いていた画面のフォームが通らなくなる
-builder.Services.AddDataProtection()
-    .SetApplicationName("noren")
-    .PersistKeysToFileSystem(new DirectoryInfo(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(saas?.ControlPath ?? Env.Get("DB_PATH") ?? "data/noren.db"))!, "keys")));
+// フォームの改ざん防止の鍵を DB と同じボリュームに置く (saas は control の DB の横)。メモリだけだと、入れ替えのたびに開いていた画面のフォームが通らなくなる。
+// 鍵の束は DATAPROTECTION_CERT_PATH の証明書で包む (saas は必ず。docs/saas.md の「PR 9」)
+builder.Services.AddNorenDataProtection(
+    Path.Combine(Path.GetDirectoryName(Path.GetFullPath(saas?.ControlPath ?? Env.Get("DB_PATH") ?? "data/noren.db"))!, "keys"),
+    KeyRingCerts.From(Env.Get, required: saas is not null));
+builder.Services.Configure<AntiforgeryOptions>(o =>
+{
+    // 枠の禁止は Guard.UseFrameDeny が全部の応答に DENY で付ける (改ざん防止の SAMEORIGIN は付けない)
+    o.SuppressXFrameOptionsHeader = true;
+    // saas は兄弟の店から上書きされないよう __Host- にし、要求が http でも Secure
+    if (saas is not null)
+        o.Cookie = new Guard.SecureCookie { Name = Guard.AntiforgeryCookie, Path = "/", HttpOnly = true, SameSite = SameSiteMode.Strict, IsEssential = true };
+});
 builder.Services.AddRazorComponents();
 // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
 builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
@@ -94,8 +103,12 @@ else
 }
 
 app.UseForwardedHeaders();
+// 全部の応答を枠に入れさせない (入口の 404 と /api/health にも)
+app.UseFrameDeny();
 // Host から店を決める。認証と門番は店のデータを使うので、それより前
 app.UseShop();
+// saas の、他所からの状態の変更を断る (店の origin が要るので入口の後)
+app.UseCrossOriginGuard();
 // OIDC の戻り (/login/callback) をハンドラが受ける
 app.UseAuthentication();
 app.UseAuthGate();
