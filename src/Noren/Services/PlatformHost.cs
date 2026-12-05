@@ -224,7 +224,7 @@ public static class PlatformHost
             var t = shop.Tokushoho;
             return $"<p class=\"muted\">店の表記: 販売業者 {Enc(t.GetValueOrDefault("seller"))} / 所在地 {Enc(t.GetValueOrDefault("address"))} / 電話番号 {Enc(t.GetValueOrDefault("phone"))} / 問い合わせ先 {Enc(shop.Email)}</p>";
         }
-        catch (Exception e) when (e is ShopException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or IOException)
+        catch (Exception e) when (e is ShopException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException or IOException or UnauthorizedAccessException)
         {
             return "<p class=\"err\">店の表記を読めません</p>";
         }
