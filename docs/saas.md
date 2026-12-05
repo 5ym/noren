@@ -45,7 +45,7 @@ noren を、1 つの店を自分で動かすアプリ (セルフホスト) の�
 | DB・ファイル         | 今の `DB_PATH`・`PRODUCTS_DIR` のまま (データの移行は無い) | 店ごと (下の 1 と 8)                                                     |
 | URL                  | `PUBLIC_URL`                                               | `<slug>.<SAAS_BASE_DOMAIN>` と、店の独自ドメイン                              |
 | 管理者・スタッフ     | 今の 1 つの IdP とロールの対応 (`OIDC_*`)                  | Google・Microsoft などでログインし、店ごとの「メンバー」の表で決める     |
-| 買う人のログイン     | 使える (メールの確認だけなら追加の設定は要らない)          | 使える                                                                   |
+| 買う人のログイン     | 既定では切る。`BUYER_LOGIN=email` で開く (9)              | 使える                                                                   |
 | 決済                 | 今の Stripe のキー                                          | プラットフォームの Stripe と、店ごとの連結アカウント (Connect)           |
 | メール               | 今の SMTP                                                   | プラットフォームの送信ドメイン、または店ごとの SMTP                     |
 | 料金と上限           | 無い                                                        | プランで決める                                                           |
@@ -140,7 +140,7 @@ C にするなら Npgsql だけを使い、今の `Data/Sql.cs` と同じ薄い�
 
 - `Db` を DI の singleton から外し、`ShopContext` (リクエストごと) が持つ形にする。商品・注文・設定のクラスは `ShopContext` からしか DB を受け取れない
 - 店を決めるのは入口の 1 か所 (`ShopResolver`) だけ。Host → control の `shop` / `shop_domain` → `ShopContext`。知らない Host は 404。決まらないまま店の DB に触ると例外
-- 店でない Host は先に分ける。Host に関係なく通すのは `/api/health` だけ (kubelet は Pod の IP で聞くため)。プラットフォームの Host は次の表のとおりで、ここでは店を決めず、店の DB に触らない
+- 店でない Host は先に分ける。Host に関係なく通すのは `/api/health` だけ (kubelet は Pod の IP で聞くため)。プラットフォームの Host は次の表のとおりで、**Host からは店を決めない**
 
   | Host                              | 中身                                                             |
   | --------------------------------- | ---------------------------------------------------------------- |
@@ -148,6 +148,10 @@ C にするなら Npgsql だけを使い、今の `Data/Sql.cs` と同じ薄い�
   | `app.<SAAS_BASE_DOMAIN>`          | 店の登録・自分の店の一覧・プラットフォームの管理                   |
   | `api.<SAAS_BASE_DOMAIN>`          | 外からの知らせ (Stripe の Connect の Webhook・SES の知らせ)      |
   | `account.<SAAS_BASE_DOMAIN>`      | 買う人の全部の店の注文 (後の PR 20)                               |
+- **Host 以外で店を決める道は 1 つだけ**: `ShopContext.ForBackground(shopId, reason)`。プラットフォームの Host の処理とリクエストでない流れが店のファイルに触るときは、必ずここを通る。
+  渡してよい `shopId` は control の信頼できる行から引いたものだけ: Connect の Webhook の `account` → `stripe_account`、SES の知らせ → `mail_due`・`mail_suppression`、送る箱 → `mail_outbox`、
+  プラットフォームの管理の操作 → `platform_audit` に書いてから。リクエストの値 (クエリ・本文・Host) から作らない。`reason` はログに出す。
+  呼んでよい型を一覧にして、構成のテストで「一覧にない型から呼ばれていない」を確かめる (`new Db(` を探すテストと同じやり方)
 
 - 店の Host でも、正式でない Host (`<slug>.<SAAS_BASE_DOMAIN>` で正式が独自ドメインのとき・古い slug・古いドメイン) は、何よりも先に正式な origin の同じパスへ 301 で送る。ログインもフォームも正式な origin でだけ動く
 - Stripe の Webhook は、イベントの `account` から店を引き、その店のファイルの中で注文を探す。注文の番号は店ごとに 1 から数えるので、
@@ -209,7 +213,15 @@ Google などの OIDC は、戻り先の URL をあらかじめ全部登録し�
 - **枠に入れさせない**: 今のアプリは `X-Frame-Options` も CSP の `frame-ancestors` も出していない。店どうしと `auth.` は same-site なので、別の店のページの iframe の中でも SameSite=Lax のクッキーが付く。
   悪い店が `auth.` の同意の画面 (4) や他の店の `/admin` を透明な枠に入れてボタンを押させる (クリックジャッキング) のを断つため、全部の Host の全部の応答に `Content-Security-Policy: frame-ancestors 'none'` と `X-Frame-Options: DENY` を付ける (`single` でも付ける)
 - **GET で状態を変える口**: `/staff/square` は Square POS からの戻りで GET のまま注文を支払い済み・受け渡し済みにする (Square の戻りは GET しか無い)。same-site の他の店の `<img>` からもスタッフのクッキーつきで飛ぶので、
-  会計を始めるときに 1 回きりの値を注文に書いて `REQUEST_METADATA` に含め、戻りでその値と照らして使い済みにする。`Sec-Fetch-Dest` が `document` でない要求も断る。ほかに GET で状態を変える口は作らない
+  会計を始めるときに 1 回きりの値を注文に書いて `REQUEST_METADATA` に含め、戻りでその値と照らして使い済みにする。`Sec-Fetch-Dest` が `document` でない要求も断る。
+  GET で状態を変える口は次の一覧だけにし、全部で `Sec-Fetch-Dest` が `document` でない要求を断る (PR 9 のテストで一覧の全部を確かめる。一覧に足さずに作らない):
+
+  | 口                               | 変えるもの                 | 守り                                                                 |
+  | -------------------------------- | -------------------------- | -------------------------------------------------------------------- |
+  | `/staff/square`                  | 注文を支払い済み・受け渡し済み | 1 回きりの値・スタッフの控え                                          |
+  | `/login/complete?ticket=`        | ログインの控えを作る       | 引換券とブラウザのクッキーの結び付き・1 回きり・店 (下の窓口)        |
+  | OIDC の `/login/callback` など   | ログインの控えを作る       | OIDC の `state`・nonce・相関のクッキー (ハンドラの守り)              |
+  | 店の Host の `/stripe/callback`  | 連結アカウントをつなぐ     | `state` の行と今の owner の控えの結び付き・5 分以内のログイン (5)     |
 - メールのリンク・Stripe の戻り先・QR の URL は、店の正式な origin で組む。独自ドメインを替えても、古いドメインは `shop_domain` に残して正式なものへ送る (印刷した QR を生かす)
 
 ### 証明書と独自ドメイン
@@ -329,6 +341,11 @@ Google には新しい依存は要りません (今の `Microsoft.AspNetCore.Aut
 - 回数の上限: 同じアドレスへ 1 時間に 5 通、同じ IP から 1 時間に 20 回。ログインのメールは店の通数の上限 (7) では数えず、プラットフォーム全体の枠で数える (認証の無い口なので、他人が店の枠を使い切ってその店の客がログインできなくなるのを防ぐ)。数えるのは DB (今の予約の上限 `RecentReservations` と同じやり方) と、ASP.NET Core に組み込みの rate limiter (IP ごと)。依存は増えない
 - IP の取り方: 今は `X-Forwarded-Proto` しか読まず、前段が Cloudflare Tunnel なので、アプリの見る相手の IP は cloudflared の Pod です。そのまま IP で分けると全員が 1 つの枠を分け合い、サービス全体のログインが止まる。
   そこで、IP の上限の鍵は `CLIENT_IP_HEADER` (既定は空 = 相手の IP、Tunnel の後ろなら `CF-Connecting-IP`) で読むヘッダにする。このヘッダを信じてよいのは、Tunnel を通らずにアプリへ届く道が無いとき (Service を外に出さない) だけで、deploy.md にそう書く
+- 多くの IP を持つ相手には上の上限が効かず、全体の枠を使い切られる・戻ってきたメールの率で SES の送信を止められる (全部の店の注文のメールも止まる) おそれがある。そこで `saas` では:
+  - ログインのメールを頼む口と、認証の無い予約・申し込みの口に、ボットの確認 (Cloudflare Turnstile) を置く。前段に今も Cloudflare を使っていて、確かめるのは決まった URL への HttpClient の 1 回なので、依存は増えない。`single` では入れない (設定したときだけ)
+  - ログインのメールと注文のメールで、SES の configuration set と送信のサブドメインを分ける (ログインのメールの評判が注文のメールに移らないため)
+  - SES の評判の指標 (戻ってきた率・迷惑メールと言われた率) に CloudWatch の警報を付ける
+  - 全体の枠が尽きたときは「今はメールのログインが混み合っています。Google などでログインしてください」と出す
 - 届かなかったアドレス (6 の `mail_suppression`) には送らない。画面には「このアドレスにはメールが届きませんでした。Google などでログインしてください」と出す (外し方は 6)
 - 送るメールは「あなたが頼んでいなければ無視してください」と、頼まれた日時・店の名前を書く。存在しないアドレスでも同じ画面を出し、アドレスが登録済みかを漏らさない
 
@@ -441,7 +458,8 @@ OAuth の戻り先も事前に登録が要りワイルドカードは使えな�
   フルのダッシュボードの店は自分のアカウントで Checkout を自由に作れるので、1 円の Checkout に `metadata[order]=<番号>` を付ければ、手数料を払わずに注文を「支払い済み」にできてしまう。
   `saas` では、(1) `session.id` が注文の `sessionId` と同じ、(2) `amount_total` が注文の金額と同じ、(3) 手数料を取る注文なら PaymentIntent の `application_fee_amount` が決めた額と同じ、
   (4) PaymentIntent の `application` がプラットフォームの Connect のアプリの id と同じ (プラットフォームが作った決済で、店が自分で作ったものではない)、の 4 つがそろわなければ納品しない。
-  (4) を満たさないイベント (店が同じ Stripe を別の用途にも使っている) は、知らせずに 200 を返して捨てる。(4) を満たして (1)〜(3) が合わないときだけ、店の owner とプラットフォームに知らせる。
+  (4) を満たさないイベント (店が同じ Stripe を別の用途にも使っている) は、知らせずに 200 を返して捨てる。
+  ただし返金と不審請求 (`charge.*`) は注文を止める向きにしか働かないので、(4) では捨てず、PaymentIntent で注文を引けたら扱う (取り込んだ店の、`application` の無い注文の返金でもダウンロードを止めるため)。(4) を満たして (1)〜(3) が合わないときだけ、店の owner とプラットフォームに知らせる。
   `single` も (1) と (2) にそろえる (自分の店の Stripe なので害は小さいが、同じ道にする)。
   取る手数料の額は、注文を作るときに注文に書いておく (`feeAmount`。プランの率が後で変わっても、取り込んだ店の手数料の無い注文でも、その注文の値で比べる)
 - 今の `Checkout.Start` は Session を作ってから `AttachSession` で注文に Session ID を書くので、その間でプロセスが落ちると、払われた注文の `sessionId` が空のまま残る。
@@ -451,7 +469,11 @@ OAuth の戻り先も事前に登録が要りワイルドカードは使えな�
 - `account.updated` を受け、`charges_enabled` を `stripe_account` に写す。決済できない店では Checkout を作らず、商品のページに「今は買えません」と出し、owner に知らせる。お金を取る商品の公開の条件 (7) もこの値で決める
 - メールのリンクの origin は、いつも control の店の正式な origin で組む。`saas` では `metadata[origin]` を読まない (店が作った Checkout の metadata で、プラットフォームの送信ドメインから他所へのリンクを送らせないため)
 - 店がアカウントの接続を切った (`account.application.deauthorized`) ら、店の決済を止め、owner に知らせる
-- `single`: 今の `/api/stripe/webhook` と今のキーのまま。`saas` では店の Host の `/api/stripe/webhook` は 404 を返す (取り込んだ店の Stripe に古い送り先が残っていても、500 で 3 日再送され続けないため。9 の手順 6 で消してもらう)
+- `single`: 今の `/api/stripe/webhook` と今のキーのまま。`saas` では店のどの Host (正式でない Host も、2 の 301 より前に) でも `/api/stripe/webhook` を受け、署名も確かめず何も変えずに 200 (`ignored`) を返す
+  (取り込んだ店の Stripe に古い送り先が残っていると、Stripe は 2xx 以外ならどの状態コードでも 3 日再送し、送り先を止めたと店にメールが行くため。9 の手順 6 で消してもらう)
+- **プラットフォームの呼び出しと連結アカウントの呼び出しを分ける**: `StripeApi` の呼び出しは 2 種類にし、型で分ける。
+  連結アカウントの側 (Checkout Session の作成・取得・一覧、PaymentIntent の取得) は `Stripe-Account` のヘッダが必須で、無ければ呼ぶ前に例外。
+  プラットフォームの側 (`application_fees` の返金、`oauth/token`・Accounts・Account Links) はヘッダを付けない。PR 13〜15 のテストは、偽の Stripe で「前者には必ず付き、後者には付かない」の両方を確かめる
 
 ### 返金
 
@@ -480,7 +502,8 @@ OAuth の戻り先も事前に登録が要りワイルドカードは使えな�
   当たるかどうかと、無料・当日払いだけの店の確かめ方は、登録を開ける前に専門家に確かめる
 - **適格請求書**: 手数料とプランの料金はプラットフォームの売り上げなので、店が仕入れの税額控除を受けるには、プラットフォームが適格請求書発行事業者として登録し、月ごとに登録番号つきの明細を出す必要がある。
   手数料を取るので登録すると決めた。Stripe の手数料の請求書は Stripe が店に出す。
-  全額の返金で手数料を返したときは対価の返還になるので、月ごとの明細に返した手数料と税の額も載せ、返還インボイスを兼ねる形にする
+  全額の返金で手数料を返したときは対価の返還になるので、月ごとの明細に返した手数料と税の額も載せ、返還インボイスを兼ねる形にする。
+  税の額の端数処理は 1 枚の明細につき税率ごとに 1 回なので、注文ごとに税を丸めて足さない。明細の税の額は、その月の税込みの手数料の合計 (と返した手数料の合計) から税率ごとに 1 回で計算する。`fee_ledger` の行は税込みの額だけを持つ
 - 消費税: 手数料は税込みの割合で決める (表示も税込み)。明細に税の額を書く
 - **資金移動業・収納代行**: direct charges ではお金は客から店の Stripe のアカウントへ直接入り、プラットフォームは受けも渡しもしない (受けるのは Stripe から来る手数料だけ)。
   この形で資金移動業の登録が要らないことは、始める前に専門家に確かめる
@@ -618,15 +641,17 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
 ### セルフホストの店を SaaS の店にする
 
 1. SaaS で店を作る (owner になる)
-2. 管理のコマンド `noren import-shop --db noren.db --files <PRODUCTS_DIR> --slug <slug>` が、DB とファイルを `SHOPS_DIR/<新しい id>/` に写し、版を最新にする (形は同じなので変換は無い)。
+2. プラットフォームの管理者が、管理のコマンド `noren import-shop --db noren.db --files <PRODUCTS_DIR> --slug <slug>` で、手順 1 で作った空の店に DB とファイルを入れ、版を最新にする (形は同じなので変換は無い)。
+   店が空でなければ断る。実行したことは `platform_audit` に残す。取り込む DB に決済前 (`open`) と入金待ち (`pending`) の注文があれば断る
+   (セルフホストの間に店のキーで作った Checkout は `application` が無く、切り替えたあとに来る `completed`・`async_payment_succeeded` が 5 の (4) で捨てられ、払ったのに納品されないため)。
    ただし、取り込むファイルは店の持ち主が作った、信用できないファイルとして扱う: `PRAGMA trusted_schema = OFF` で開き、`PRAGMA integrity_check` を流し、
    決まったテーブルと索引のほかの物 (トリガー・ビュー・知らない表) があれば断る。そのうえで、ファイルをそのまま使わず、新しく作った店のファイルに行を写す。`session` の中身は写さない。
    商品のファイルは、`PRODUCTS_DIR/<slug>/files|images/` の形のふつうのファイルだけを写す (シンボリックリンクは断る)
 3. 今の Stripe のアカウントを v1 の OAuth でつなぐ (フルのダッシュボードの連結アカウントになる)。商品と注文はそのまま
 4. 今のドメイン (`shop.example.com`) を店の独自ドメインにし、DNS を Cloudflare for SaaS へ向ける。今までに送ったメールのリンク (`/orders/<token>`・`/dl/…`) と、印刷した QR (`/staff/o/<code>`) が同じ所を開く
 5. 今の管理者・スタッフを招待する (IdP のロールは使わなくなる。店が自分の IdP を使い続けたいなら、上のプランの「一般の OIDC」)
-6. 入金待ちの注文の Webhook は、切り替えの前は古い送り先に来るので、入金待ちが無いときに切り替える (または古い送り先を、切り替えまで生かしておく)。
-   切り替えたら、店の Stripe のダッシュボードから古い送り先 (`https://<今のドメイン>/api/stripe/webhook`) を消してもらう (`saas` では店の Host のその口は 404 を返す。5 の「Webhook」)
+6. 手順 2 のとおり、決済前と入金待ちの注文が無くなってから切り替える (セルフホストの側で商品の公開を止め、入金待ちが済むか期限が切れるのを待つ)。
+   切り替えたら、店の Stripe のダッシュボードから古い送り先 (`https://<今のドメイン>/api/stripe/webhook`) を消してもらう (`saas` では店の Host のその口は何もせず 200 を返す。5 の「Webhook」)
 
 逆 (SaaS の店をセルフホストへ書き出す) も、同じファイルを渡すだけでできます。店が出ていける作りは、AGPL で配る意味にも合います。
 
@@ -665,19 +690,19 @@ Amazon SES に決めました (東京の地域があり安い。送信の上限�
 | 4  | Webhook の注文の引き方 (Session ID・金額・`checkoutNonce`)、`paymentIntentId`、`charge.refunded` (全額は「返金済み」・一部は返した額) と不審請求 (`charge.dispute.*`)、返金済みのダウンロードと受け渡しを止める、deploy.md のイベント (`single` でも役に立つ) | 正しい署名の Webhook で状態が変わる。二度来ても同じ。一部返金と全額返金。番号は合うが Session ID か金額が違う Checkout では納品しない。`sessionId` が空の注文を nonce で拾う。返金済みの注文のダウンロードは開かない |
 | 5  | control の DB の土台 (`Control` の名前空間・版の仕組み・`single` では `BUYER_LOGIN` のときだけ `DB_PATH` の横に作る)、控えをトークンのハッシュで持つ | control の版。`BUYER_LOGIN` が無いと control.db を作らない。控えの id が DB に平文で無い                                                       |
 | 6  | 買う人のメールのログイン (`single` で `BUYER_LOGIN=email` のときだけ)、`CLIENT_IP_HEADER`                       | コードの期限・回数・アドレスごとの総当たりの上限・使い回し・別のブラウザでのリンク・GET で使われない・回数の上限・アドレスの有無を漏らさない・届かなかったアドレス。`BUYER_LOGIN` が無いと口が無い。e2e は偽の SMTP からコードを読んでログインし、自分の注文の一覧を見る |
-| 7  | 買う人の OIDC (Google・Microsoft・Apple)。1 人として扱う決まり、確かめ直しの 1 年                                  | 偽の IdP で `email_verified` の真・偽・無し、gmail.com・`hd`・外のアドレス、つなぐ・つながないの表を全部。Apple の `form_post` とクッキー           |
-| 8  | `saas` の土台: control の `shop`・`shop_slug`・`shop_domain`、プラットフォームの Host と `/api/health`、Host から店を決める、正式でない Host の 301、店ごとの SQLite とフォルダ、接続の数の上限、予約の slug、`NOTIFY_WEBHOOK_URL` を読まない | **店をまたいで見えないこと** (1 のテストの単体と e2e)。知らない Host は 404。どの Host でも health は通る。Host を偽ってもメールのリンクは店の正式な origin。一度使った slug を取れない |
-| 9  | `saas` のクッキーと CSRF: 全部のクッキーの `__Host-` と `Secure`、`Origin` の無い要求を断る (外す口の一覧)、全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY`、`/staff/square` の 1 回きりの値、DataProtection の鍵の置き場 | e2e で `__Host-` が付く。`Origin` の無い POST を断り、外す口 (Webhook・OIDC の戻り・health) は通る。全部の Host の応答に枠の禁止のヘッダ。`/staff/square` は値が合わない・`Sec-Fetch-Dest` が document でないと断る |
+| 7  | 買う人の OIDC (`single` の `BUYER_OIDC_*`。一般の OIDC と同じくアドレスではつながない)                    | 偽の IdP でログインし、自分の注文の一覧を見る。`email_verified` が真でも、同じアドレスのメールのログインの買う人とはつながない。`BUYER_OIDC_*` が無いと口が無い |
+| 8  | `saas` の土台: control の `shop`・`shop_slug`・`shop_domain`、プラットフォームの Host と `/api/health`、Host から店を決める、正式でない Host の 301、店ごとの SQLite とフォルダ、接続の数の上限、予約の slug、`NOTIFY_WEBHOOK_URL` を読まない、`ShopContext.ForBackground` とその呼び出し元の一覧 | **店をまたいで見えないこと** (1 のテストの単体と e2e)。知らない Host は 404。どの Host でも health は通る。Host を偽ってもメールのリンクは店の正式な origin。一度使った slug を取れない。一覧にない型から `ForBackground` を呼んでいない (構成のテスト) |
+| 9  | `saas` のクッキーと CSRF: 全部のクッキーの `__Host-` と `Secure`、`Origin` の無い要求を断る (外す口の一覧)、全部の応答に `frame-ancestors 'none'` と `X-Frame-Options: DENY`、`/staff/square` の 1 回きりの値、DataProtection の鍵の置き場 | e2e で `__Host-` が付く。`Origin` の無い POST を断り、外す口 (Webhook・OIDC の戻り・health) は通る。全部の Host の応答に枠の禁止のヘッダ。`/staff/square` は値が合わない・使い済みだと断る。GET で状態を変える口の一覧 (2) の全部が、`Sec-Fetch-Dest` が document でないと断る |
 | 10 | 店の管理者: `auth.` の窓口と引換券 (種類・`auth_time`・ブラウザに結ぶ)、Google と Microsoft、`member`・役、`IMembership` の 2 つ、控えを店と種類で引く | 引換券の使い回し・期限・別の店・別のブラウザ・外への `to`・種類の違い。Microsoft の発行元の確認。店 A のメンバーが店 B に入れない。店 A の控えのクッキーを店 B の Host に送ると未ログイン。買う人の控えで `/staff` を開けない。役を外すとすぐ入れない。管理者は毎回 IdP を通る。`single` の今の OIDC のテストがそのまま通る |
-| 11 | 買う人を `auth.` に載せる: メールのログインと OIDC を auth. で行う、auth の 30 日の控え、初めての店の確認の画面 (`buyer_consent`) と提供の記録 (`provision_log`)                         | 初めての店では確認の画面を出し、黙って引換券を出さない。2 回目は黙って通る。全部の店からのログアウト                                            |
+| 11 | 買う人を `auth.` に載せる: メールのログインと OIDC を auth. で行う、買う人の Google・Microsoft・Apple と 1 人として扱う決まり・確かめ直しの 1 年、ボットの確認 (Turnstile)、auth の 30 日の控え、初めての店の確認の画面 (`buyer_consent`) と提供の記録 (`provision_log`)                         | 初めての店では確認の画面を出し、黙って引換券を出さない。2 回目は黙って通る。全部の店からのログアウト。偽の IdP で `email_verified` の真・偽・無し、gmail.com・`hd`・外のアドレス、つなぐ・つながないの表を全部。Apple の `form_post` とクッキー。ボットの確認が無い・違うと送らない |
 | 12 | 店の登録 (`SAAS_SIGNUP=invite`) と招待、メンバーの画面、ログインし直しを求める操作、プラットフォームの管理者 (`PLATFORM_ADMINS`・`app.` の管理の画面・操作の記録)、owner が IdP を失ったときの戻し方 | 招待の期限・使い回し・別の店の招待・GET で使われない・アドレスが違うと承認待ち・最後の owner を外せない。`auth_time` が無い・古いと断る。`PLATFORM_ADMINS` に無い人は管理の画面に入れない。管理の操作が記録に残る |
-| 13 | Stripe Connect の決済: `StripeApi` の全部の呼び出しにアカウント、direct charges と `feeAmount`、Connect の Webhook の店の引き方と 4 つの照らし合わせ、`livemode` | 偽の Stripe で全部の呼び出しに `Stripe-Account` のヘッダと手数料が載る。Webhook の `account` で店を引く・知らない `account`・別の店の注文の番号・手数料が違う・`application` が違う決済は納品しない (`application` が違うものは知らせずに捨てる)。`livemode` が違うイベントを捨てる。外した古いアカウントのイベントも店を引ける |
+| 13 | Stripe Connect の決済: `StripeApi` を連結アカウントの側とプラットフォームの側に分ける、direct charges と `feeAmount`、Connect の Webhook の店の引き方と 4 つの照らし合わせ、`livemode` | 偽の Stripe で連結アカウントの側の呼び出しには必ず `Stripe-Account` のヘッダが載り、プラットフォームの側には載らない。手数料が載る。Webhook の `account` で店を引く・知らない `account`・別の店の注文の番号・手数料が違う・`application` が違う決済は納品しない (`application` が違うものは知らせずに捨てる)。`livemode` が違うイベントを捨てる。外した古いアカウントのイベントも店を引ける |
 | 14 | 連結アカウントを作る・つなぐ: Accounts v2 と v1 の OAuth、`app.` の戻りと `state`、`stripe_account` の履歴、`account.updated`・deauthorized | `state` が違う・別の店・使い回し・owner でない・5 分以内のログインが無いと断る。同じアカウントを別の店でつなげない。同じ店でのつなぎ直し。`account.updated` で決済を止める・戻す |
-| 15 | 手数料の台帳 (`fee_ledger`)、全額の返金で手数料を返す、月ごとの適格請求書の明細 (登録番号・税率ごとの税の額・返した手数料) を owner に出して写しを残す | 手数料の返金は 1 回だけ。明細の合計が台帳と合う。返した手数料が明細に載る。店を消しても台帳と明細の写しが残る |
-| 16 | メール: 送信ドメインと「店の名前 (via サービス名)」・Reply-To、送る箱 (`mail_outbox` と `mail_due`)、届かなかった知らせ (EventBridge の API destination)、抑止を外す道、上限、店の SMTP (SSRF の守り) | 偽の SMTP で差出人と Reply-To。送る箱の再送。知らせの秘密の値が違う・無いと断る。上限を超えたときの振る舞い。私的な住所の SMTP を断る |
+| 15 | 手数料の台帳 (`fee_ledger`)、全額の返金で手数料を返す、月ごとの適格請求書の明細 (登録番号・税率ごとの税の額・返した手数料) を owner に出して写しを残す | 手数料の返金は 1 回だけ。明細の合計が台帳と合う。税は税率ごとに 1 回で計算する (注文ごとに丸めて足した値と違う例で確かめる)。返した手数料が明細に載る。店を消しても台帳と明細の写しが残る |
+| 16 | メール: 送信ドメインと「店の名前 (via サービス名)」・Reply-To、送る箱 (`mail_outbox` と `mail_due`)、届かなかった知らせ (EventBridge の API destination)、抑止を外す道、上限、ログインのメールと注文のメールの configuration set を分ける、店の SMTP (SSRF の守り) | 偽の SMTP で差出人と Reply-To。送る箱の再送。知らせの秘密の値が違う・無いと断る。上限を超えたときの振る舞い。私的な住所の SMTP を断る |
 | 17 | 上限と使った量 (`usage`)、特商法の表記の必須の欄と最終確認の画面、売り手の確認、店を止める操作、「この店を報告する」                         | 上限の手前と超えたとき。Content-Length の無い・大きすぎるアップロードを読む前に断り、流している途中で超えたら止めて消す。表記の欠けで公開できない。止めた店の公開ページ・Webhook の扱い |
 | 18 | 独自ドメイン (Cloudflare for SaaS、持ち主の確認は TXT だけ)                                                     | 偽の Cloudflare の API。確認前は使えない・CNAME だけで TXT の無いドメインは有効にならない・古いドメインから正式なものへ送る・店を消すと Custom Hostname も消す・同じドメインを 2 店で使えない |
-| 19 | `import-shop` のコマンドと手順 (docs/deploy.md)                                                                  | 今の形の DB とファイルを取り込み、注文のトークンと QR の番号で同じ注文が開く。トリガー・ビュー・壊れたファイル・シンボリックリンクを断る         |
+| 19 | `import-shop` のコマンドと手順 (docs/deploy.md)。空の店にだけ入れる・プラットフォームの管理者が実行して記録                                                                  | 今の形の DB とファイルを取り込み、注文のトークンと QR の番号で同じ注文が開く。トリガー・ビュー・壊れたファイル・シンボリックリンクを断る。空でない店・決済前や入金待ちの注文がある DB を断る |
 | 20 | 買う人の全部の店の注文の一覧 (`account.`)、月額のプラン (Stripe Billing)、`IFileStore` の R2 (要るものから)       | それぞれの PR で                                                                                                                               |
 | 21 | 一般の OIDC (店が自分の IdP を登録する。管理者と買う人)                                                           | 登録した IdP の `email_verified` ではアドレスでつながない。店 A の IdP で店 B に入れない                                                         |
 
