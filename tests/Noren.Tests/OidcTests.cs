@@ -84,7 +84,9 @@ public class OidcRoleTests
         await Assert.That(Oidc.SafeReturn("/\n/evil.example")).IsEqualTo("/");
         await Assert.That(Oidc.SafeReturn("/a\\b")).IsEqualTo("/");
         await Assert.That(Oidc.SafeReturn("/admin/x")).IsEqualTo("/admin/x");
-        await Assert.That(Oidc.SafeReturn("/admin/x?q=日本")).IsEqualTo("/admin/x?q=日本");
+        // ASCII でない文字は %XX に (Location のヘッダに書けるように)。4 バイトの文字も
+        await Assert.That(Oidc.SafeReturn("/admin/x?q=日本")).IsEqualTo("/admin/x?q=%E6%97%A5%E6%9C%AC");
+        await Assert.That(Oidc.SafeReturn("/あ/😀")).IsEqualTo("/%E3%81%82/%F0%9F%98%80");
     }
 }
 

@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Security.Claims;
+using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
@@ -83,9 +85,27 @@ public static class Oidc
     /// <summary>
     /// 戻る先は自分のところの絶対パスだけ。//evil・/\evil・/%09/evil (ブラウザはタブと改行を取り除く) で外へ飛ばす踏み台にしない。
     /// 決まっていなければ "/" (ログインのあとロールに合った画面へ送る)。
+    /// ASCII でない文字は UTF-8 の %XX にする (Location のヘッダに ASCII でない値は書けず、券を使ったあとで 500 になるため)。
     /// </summary>
     public static string SafeReturn(string? to) =>
-        to is null || !to.StartsWith('/') || (to.Length > 1 && to[1] == '/') || to.Any(ch => ch == '\\' || char.IsControl(ch) && ch <= '\u007f') ? "/" : to;
+        to is null || !to.StartsWith('/') || (to.Length > 1 && to[1] == '/') || to.Any(ch => ch == '\\' || char.IsControl(ch) && ch <= '\u007f') ? "/" : EscapeNonAscii(to);
+
+    static string EscapeNonAscii(string s)
+    {
+        if (s.All(char.IsAscii)) return s;
+        var b = new StringBuilder(s.Length * 3);
+        Span<byte> utf8 = stackalloc byte[4];
+        foreach (var r in s.EnumerateRunes())
+        {
+            if (r.IsAscii)
+            {
+                b.Append((char)r.Value);
+                continue;
+            }
+            foreach (var x in utf8[..r.EncodeToUtf8(utf8)]) b.Append('%').Append(x.ToString("X2", CultureInfo.InvariantCulture));
+        }
+        return b.ToString();
+    }
 
     static IReadOnlyList<string>? Strings(JsonNode? v) =>
         v is JsonArray a ? a.OfType<JsonValue>().Select(x => x.TryGetValue<string>(out var s) ? s : null).OfType<string>().ToList() : null;

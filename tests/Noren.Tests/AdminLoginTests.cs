@@ -210,7 +210,7 @@ public class AdminLoginTests
                 r.Headers.Add("Origin", $"https://{shop}.{Base}");
                 r.Content = new FormUrlEncodedContent([new("to", to)]);
             });
-            await Assert.That((int)start.StatusCode).IsEqualTo(302);
+            await Assert.That((int)start.StatusCode).IsEqualTo(303);
             var auth = start.Headers.Location!.ToString();
             await Assert.That(auth).StartsWith($"https://auth.{Base}/start?");
             using var challenge = await Get(auth);
@@ -348,6 +348,21 @@ public class AdminLoginTests
         });
         await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
         await Assert.That(app.Jar.ContainsKey($"a.{Base}")).IsFalse();
+    }
+
+    [Test]
+    public async Task ASCIIでない戻り先でもログインが終わる()
+    {
+        await using var app = await App.Start();
+        Member(app, app.P.A, "admin");
+        var complete = await app.ToTicket(to: "/admin/あ");
+        using var done = await app.Complete(complete);
+        await Assert.That((int)done.StatusCode).IsEqualTo(302);
+        await Assert.That(done.Headers.Location!.OriginalString).IsEqualTo("/admin/%E3%81%82");
+        await Assert.That(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_session")).IsTrue();
+        // 券の URL の to に ASCII でない文字を入れても 500 にならない
+        using var raw = await app.Complete((await app.ToTicket()).Replace("&to=%2Fadmin%2Fx", "&to=%2F%E3%81%84", StringComparison.Ordinal));
+        await Assert.That(raw.Headers.Location!.OriginalString).IsEqualTo("/%E3%81%84");
     }
 
     [Test]
