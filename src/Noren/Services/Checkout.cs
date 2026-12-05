@@ -6,11 +6,18 @@ using Noren.Domain;
 namespace Noren.Services;
 
 /// <summary>客の注文の入口。Stripe Checkout へ進めるか、Stripe を通さない予約・申し込みにする。</summary>
-public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log)
+public sealed class Checkout(Orders orders, ShopStripe pay, Settings settings, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log)
 {
     /// <summary>同じメールアドレスで、この時間 (ms) のあいだに受ける予約・申し込みの数</summary>
     const long ReserveWindow = 60 * 60 * 1000;
     const int ReserveLimit = 5;
+
+    /// <summary>saas の店は、特商法の表記の必須の欄が埋まるまで注文を受けない (docs/saas.md の「PR 17b」)。single は今のまま</summary>
+    void EnsureReady()
+    {
+        if (pay.Saas && settings.Shop().MissingForSale().Count > 0)
+            throw new SelectionException("この店は準備中です (特定商取引法に基づく表記がまだです)");
+    }
 
     /// <summary>
     /// Stripe を通さない注文。値段が 0 の商品は「申し込み」(そのまま支払い済み)、
@@ -21,6 +28,7 @@ public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer,
     /// </summary>
     public async Task<Order> Reserve(ProductView product, List<Orders.NewItem> items, (string Email, string Name) contact, string origin, string? buyerKey = null)
     {
+        EnsureReady();
         var free = product.Price == 0;
         if (!free && (!product.Product.PayOnSite || product.Kind == Kind.Download))
             throw new SelectionException("この商品は当日払いの予約を受けていません");
@@ -58,6 +66,7 @@ public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer,
     /// </summary>
     public async Task<string> Start(ProductView product, List<Orders.NewItem> items, string origin, string? buyerKey = null)
     {
+        EnsureReady();
         // saas で連結アカウントの無い店 (購入のボタンは出していない)。プラットフォームのアカウントでは決済を作らない
         var stripe = pay.Api ?? throw new SelectionException("オンラインでのお支払いは準備中です");
         // 手数料は注文を作るときに決めて書く (docs/saas.md の「PR 13」)。率が替わっても、作った注文の手数料は替わらない
@@ -95,6 +104,8 @@ public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer,
             }
             var id = order.Id.ToString(CultureInfo.InvariantCulture);
             form.Add(new("client_reference_id", id));
+            // 最後のボタンは Stripe の決済画面にあるので、そこにも特商法の表記を出す (12 条の 6。docs/saas.md の「PR 17b」)
+            form.Add(new("custom_text[submit][message]", $"特定商取引法に基づく表記: {origin}/tokushoho"));
             if (pay.Saas)
             {
                 // 連結アカウントの決済 (direct charges) からプラットフォームが取る手数料。0 なら付けない (Stripe からは無いと返る。照らすときは 0 とみなす)

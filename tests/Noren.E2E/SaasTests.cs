@@ -25,7 +25,7 @@ public static class SaasSeed
             products.SaveFile($"only-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
             products.SaveImage($"only-{slug}", "image/png", 3, new MemoryStream("png"u8.ToArray()), default).GetAwaiter().GetResult();
             // 問い合わせ先は saas のメールの Reply-To になる (docs/saas.md の「PR 16」)
-            new Settings(shop.Db).Save(k => k switch { "name" => name, "email" => $"contact-{slug}@example.test", _ => null });
+            new Settings(shop.Db).Save(k => Filled(k, name, $"contact-{slug}@example.test"));
             // 無料の申し込み (フォームの改ざん防止のクッキーが saas で通るかを見る)
             products.Create($"free-{slug}", $"{slug.ToUpperInvariant()} の無料の品", "0", null);
             products.SaveFile($"free-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
@@ -35,7 +35,11 @@ public static class SaasSeed
         var payProducts = new Products(shops.ForBackground(pay, "e2e").Db, shops.ForBackground(pay, "e2e").ProductsDir);
         payProducts.Create("only-pay", "決済の店の品", "500", null);
         payProducts.SaveFile("only-pay", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
+        new Settings(shops.ForBackground(pay, "e2e").Db).Save(k => Filled(k, "決済の店", "contact-pay@example.test"));
         shops.Admins.AddMember(pay, shops.Admins.SignedIn("google", "e2e-admin", ""), "owner");
+        // 特商法の表記を埋めていない店 (docs/saas.md の「PR 17b」)。商品はあるが売らない
+        var draft = shops.ForBackground(shops.Create("draft"), "e2e");
+        new Products(draft.Db, draft.ProductsDir).Create("only-draft", "準備中の店の品", "500", null);
         // 名前を替えた店。古い slug は新しい slug へ 301
         shops.Rename(shops.Create("c-old"), "c");
         // 店 a だけのメンバー (偽の IdP の管理者のロールのログインの sub)。招待の画面はまだ無い
@@ -44,6 +48,16 @@ public static class SaasSeed
         // 偽の Microsoft の人 (鍵は <tid>:<oid>)
         shops.Admins.AddMember(a, shops.Admins.SignedIn("microsoft", $"{Side.MsTid}:{Side.MsOid}", ""), "admin");
     }
+
+    /// <summary>お店の設定のフォームの値。特商法の表記の必須の欄を全部埋める (docs/saas.md の「PR 17b」)</summary>
+    static string? Filled(string key, string name, string email) => key switch
+    {
+        "name" => name,
+        "email" => email,
+        "tokushoho.private" => null,
+        _ when key.StartsWith("tokushoho.", StringComparison.Ordinal) => $"{name}の{key["tokushoho.".Length..]}",
+        _ => null,
+    };
 }
 
 /// <summary>saas: Host から店を決め、店をまたいで見えない</summary>
@@ -435,6 +449,21 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByText($"{slug} を戻しました")).ToBeVisibleAsync();
         var back = await buyer.GotoAsync(shop + "/");
         await Assert.That(back!.Status).IsEqualTo(200);
+    }
+
+    [Test]
+    [DisplayName("saas: 特商法の表記を埋めていない店は売らず、埋めた店はボタンの直前に支払・引渡し・返品と表記へのリンクを出す")]
+    public async Task TokushohoGate()
+    {
+        await Page.GotoAsync(AppHost.SaasShop("draft") + "/items/only-draft");
+        await Expect(Page.GetByText("この店は準備中です。")).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "購入する" })).ToHaveCountAsync(0);
+
+        await Page.GotoAsync(AppHost.SaasShop("a") + "/items/only-a");
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "購入する" })).ToBeVisibleAsync();
+        await Expect(Page.GetByText("店 Aのreturns")).ToBeVisibleAsync();
+        await Page.GetByRole(AriaRole.Link, new() { Name = "特定商取引法に基づく表記" }).First.ClickAsync();
+        await Expect(Page.GetByText("店 Aのseller")).ToBeVisibleAsync();
     }
 
     [Test]

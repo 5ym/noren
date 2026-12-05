@@ -1,0 +1,8 @@
+@inject Settings Settings
+@inject ShopContext Shop
+
+@* saas の店は、特商法の表記の必須の欄が埋まるまで注文を受けない (docs/saas.md の「PR 17b」)。欠けた欄の名前を出す *@
+@if (Shop.Origin is not null && Settings.Shop().MissingForSale() is { Count: > 0 } missing)
+{
+    <Notice Tone="warn">特定商取引法に基づく表記が埋まるまで、注文を受けません。<a href="/admin/settings">お店の設定</a>で書いてください (見本のままの欄も): @string.Join("・", missing)</Notice>
+}

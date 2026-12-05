@@ -5,6 +5,9 @@
 
 @{
     var shop = Settings.Shop();
+    var report = ReportIntake.Url(Services, Shop.Slug);
+    // 公開しない所在地と電話番号 (docs/saas.md の「PR 17b」)。本当の値は出さず、請求の宛先を書く
+    var disclose = $"請求があった場合、遅滞なく開示します。{shop.Email} {(report is null ? "まで" : "か、下の運営の窓口から")}ご請求ください。";
 }
 
 <PageTitle>特定商取引法に基づく表記 | @shop.Name</PageTitle>
@@ -20,7 +23,11 @@
         <tbody>
             @foreach (var (key, label) in ShopDefaults.TokushohoRows)
             {
-                @if (shop.Tokushoho.GetValueOrDefault(key) is { Length: > 0 } value)
+                @if (shop.ContactPrivate && key is "address" or "phone")
+                {
+                    <tr><th scope="row">@label</th><td>@disclose</td></tr>
+                }
+                else if (shop.Tokushoho.GetValueOrDefault(key) is { Length: > 0 } value)
                 {
                     <tr><th scope="row">@label</th><td>@value</td></tr>
                 }
@@ -31,7 +38,7 @@
             }
         </tbody>
     </table>
-    @if (ReportIntake.Url(Services, Shop.Slug) is { } report)
+    @if (report is not null)
     {
         @* saas の窓口 (docs/saas.md の「PR 17a」)。店に連絡がつかないときの苦情と、売り手の情報の開示の請求も *@
         <p>売り手の情報の開示の請求・苦情・規約に反する店の報告は、<a href="@report">運営 (プラットフォーム) の窓口</a>へ。</p>

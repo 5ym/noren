@@ -65,6 +65,7 @@ public sealed partial class Settings(Db db)
             Links = links,
             AboutHtml = Read("aboutHtml") ?? d.AboutHtml,
             Tokushoho = tokushoho,
+            ContactPrivate = Read("tokushoho.private") == "1",
         };
     }
 
@@ -109,6 +110,11 @@ public sealed partial class Settings(Db db)
             ("links", JsonSerializer.Serialize(ParseLinks(form("links") ?? ""), Json)),
             ("aboutHtml", RichText.Sanitize(form("aboutHtml") ?? "")),
         };
+        // 所在地と電話番号を公開しない (docs/saas.md の「PR 17b」)。開示の請求の宛先が要るので、問い合わせ先が空なら断る
+        var contactPrivate = form("tokushoho.private") is "on" or "1";
+        if (contactPrivate && email == "")
+            throw new SettingsException("所在地と電話番号を公開しないときは、請求の宛先になる問い合わせ先を入れてください");
+        values.Add(("tokushoho.private", contactPrivate ? "1" : ""));
         foreach (var (key, label) in ShopDefaults.TokushohoRows)
             values.Add(($"tokushoho.{key}", Str(form($"tokushoho.{key}"), 1000, label)));
         db.Tx((c, tx) =>

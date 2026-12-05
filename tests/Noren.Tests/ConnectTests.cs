@@ -241,13 +241,14 @@ public class ConnectTests
 
     // ---- Checkout ----
 
-    static Checkout NewCheckout(World w, ShopContext shop, ShopStripe pay)
+    static Checkout NewCheckout(World w, ShopContext shop, ShopStripe pay, bool tokushoho = true)
     {
         var mail = new Outbox();
         var settings = new Settings(shop.Db);
         var products = new Products(shop.Db, shop.ProductsDir);
         var notifier = new Notifier(new NoHttp(), NullLogger<Notifier>.Instance);
-        return new Checkout(new Orders(shop.Db), pay, new Deliverer(settings, products, mail), notifier, NullLogger<Checkout>.Instance);
+        if (tokushoho) TokushohoTests.Fill(settings);
+        return new Checkout(new Orders(shop.Db), pay, settings, new Deliverer(settings, products, mail), notifier, NullLogger<Checkout>.Instance);
     }
 
     [Test]
@@ -266,6 +267,8 @@ public class ConnectTests
         // 1234 × 10% = 123.4 → 123
         await Assert.That(form["payment_intent_data[application_fee_amount]"].ToString()).IsEqualTo("123");
         await Assert.That(form.ContainsKey("metadata[origin]")).IsFalse();
+        // 最後のボタンのある Stripe の決済画面にも特商法の表記 (docs/saas.md の「PR 17b」)
+        await Assert.That(form["custom_text[submit][message]"].ToString()).IsEqualTo("特定商取引法に基づく表記: https://a.shop.test/tokushoho");
         var order = new Orders(shop.Db).BySession("cs_test_new")!;
         await Assert.That(order.FeeAmount).IsEqualTo(123L);
     }
@@ -296,6 +299,27 @@ public class ConnectTests
             .Throws<SelectionException>();
         await Assert.That(w.Stripe.Requests).IsEmpty();
         await Assert.That(new Orders(shop.Db).List().Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task 特商法の表記が欠けたsaasの店は購入も申し込みも断り何も作らない()
+    {
+        await using var w = new World();
+        w.Stripe.On("acct_a", "/v1/checkout/sessions", new { id = "cs_test_ready", url = "https://checkout.stripe.test/r" });
+        var shop = w.ShopA;
+        var pay = new ShopStripe(new StripeApi(w.Stripe, connected: true).For("acct_a"), saas: true, feeBp: 1000);
+        var products = new Products(shop.Db, shop.ProductsDir);
+        products.Create("free", "無料の品", "0", Kind.Goods);
+        var item = new Orders.NewItem("shirt", "シャツ", Kind.Goods, null, null, 1234, 1);
+        var unready = NewCheckout(w, shop, pay, tokushoho: false);
+        await Assert.That(() => unready.Start(products.Get("shirt")!, [item], "https://a.shop.test")).Throws<SelectionException>();
+        await Assert.That(() => unready.Reserve(products.Get("free")!, [new Orders.NewItem("free", "無料の品", Kind.Goods, null, null, 0, 1)], ("x@example.test", "X"), "https://a.shop.test"))
+            .Throws<SelectionException>();
+        await Assert.That(w.Stripe.Requests).IsEmpty();
+        await Assert.That(new Orders(shop.Db).List().Count).IsEqualTo(0);
+        // 埋めると買える
+        await NewCheckout(w, shop, pay).Start(products.Get("shirt")!, [item], "https://a.shop.test");
+        await Assert.That(w.Stripe.Requests.Count).IsEqualTo(1);
     }
 
     // ---- api. の thin のイベント ----

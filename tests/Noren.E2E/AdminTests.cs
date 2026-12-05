@@ -206,7 +206,7 @@ public class AdminTests : E2ETest
         await Page.GetByLabel(new Regex("^運営者")).FillAsync("見本 運営");
         await Page.GetByLabel(new Regex("^リンク")).FillAsync("サイト https://example.com");
         await Page.GetByLabel("販売業者").FillAsync("E2E の店");
-        await Page.GetByLabel("電話番号").FillAsync("");
+        await Page.GetByLabel(new Regex("^電話番号")).FillAsync("");
         var editor = Page.Locator("[contenteditable=\"true\"]");
         await editor.ClickAsync();
         await editor.PressAsync("ControlOrMeta+a");

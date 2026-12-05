@@ -1385,3 +1385,17 @@ dialog.zoom button {
     scrollbar-width: none;
   }
 }
+
+/* 最終確認の表記の行 (商品の画面のボタンの直前。docs/saas.md の「PR 17b」) */
+.confirm {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0.25rem 0.75rem;
+  margin: 0;
+}
+.confirm dt {
+  font-weight: 600;
+}
+.confirm dd {
+  margin: 0;
+}

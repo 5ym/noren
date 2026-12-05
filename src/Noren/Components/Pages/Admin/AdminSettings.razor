@@ -1,5 +1,6 @@
 @page "/admin/settings"
 @inject Settings Settings
+@inject ShopContext Shop
 
 @* お店の設定。店の名前・問い合わせ先・お店について・特定商取引法に基づく表記 *@
 
@@ -17,6 +18,9 @@ else if (saved)
 {
     <Notice Tone="ok">保存しました</Notice>
 }
+
+@* saas は表記の必須の欄が埋まるまで売れない (docs/saas.md の「PR 17b」) *@
+<MissingTokushoho />
 
 <form method="post" @formname="settings" @onsubmit="Save" class="stack settings">
     <AntiforgeryToken />
@@ -52,6 +56,10 @@ else if (saved)
     <section class="stack">
         <h2>特定商取引法に基づく表記 (/tokushoho)</h2>
         <p class="small muted">空にした行は出しません。連絡先には上の問い合わせ先が出ます。</p>
+        <label class="check">
+            <input type="checkbox" name="tokushoho.private" checked="@(error is not null ? Form("tokushoho.private") is "on" : shop.ContactPrivate)" />
+            <span>所在地と電話番号を公開せず、請求があれば開示する (個人の方向け。下の欄には本当の値を書きます。表記には「請求があった場合、遅滞なく開示します」と問い合わせ先が出ます)</span>
+        </label>
         @foreach (var (key, label) in ShopDefaults.TokushohoRows)
         {
             <label class="field">
