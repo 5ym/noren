@@ -105,11 +105,11 @@ public static class AuthEndpoints
             if (!SameOrigin(http)) return Text(403, "origin が違います");
             try
             {
-                await products.SaveFile(slug, name, http.Request.Body, http.RequestAborted);
+                await products.SaveFile(slug, name, http.Request.Body, http.RequestAborted, http.Request.ContentLength);
             }
             catch (ProductException e)
             {
-                return Text(400, e.Message);
+                return Text(e.Status, e.Message);
             }
             return Results.Json(new { ok = true });
         });

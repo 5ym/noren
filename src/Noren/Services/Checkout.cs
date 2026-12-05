@@ -6,7 +6,7 @@ using Noren.Domain;
 namespace Noren.Services;
 
 /// <summary>客の注文の入口。Stripe Checkout へ進めるか、Stripe を通さない予約・申し込みにする。</summary>
-public sealed class Checkout(Orders orders, ShopStripe pay, Settings settings, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log)
+public sealed class Checkout(Orders orders, ShopStripe pay, Settings settings, Deliverer deliverer, Notifier notifier, ILogger<Checkout> log, ShopLimits? limits = null)
 {
     /// <summary>同じメールアドレスで、この時間 (ms) のあいだに受ける予約・申し込みの数</summary>
     const long ReserveWindow = 60 * 60 * 1000;
@@ -35,6 +35,9 @@ public sealed class Checkout(Orders orders, ShopStripe pay, Settings settings, D
         // 認証の無い入口なので、同じアドレス宛の連投 (他人のアドレスへの大量のメール) を止める
         if (orders.RecentReservations(contact.Email, ReserveWindow) >= ReserveLimit)
             throw new SelectionException("このメールアドレスでの予約が続いています。しばらくしてからお試しください");
+        // 手数料の無い注文の月のアドレスの数 (saas。docs/saas.md の「PR 17c」)。もう数えたアドレスは続けて受ける
+        if (limits?.FreeBuyers is { } max && !orders.FreeBuyerAllowed(contact.Email, ShopLimits.MonthStart(Clock.Now()), max))
+            throw new SelectionException("この店は今月の申し込みの上限に達しました。店にお問い合わせください");
         var order = orders.Create(new()
         {
             Channel = Channel.Online,

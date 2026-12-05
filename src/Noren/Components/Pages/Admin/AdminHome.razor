@@ -2,6 +2,7 @@
 @inject Products Products
 @inject Orders Orders
 @inject NavigationManager Nav
+@inject ShopLimits Limits
 
 @* 管理画面のトップ。商品の一覧と、商品の追加 *@
 
@@ -13,6 +14,12 @@
 </WorkHead>
 
 <MissingTokushoho />
+
+@if (Limits.StorageBytes is { } maxBytes && Limits.FreeBuyers is { } maxBuyers)
+{
+    @* 店ごとの上限と今の使い方 (saas。docs/saas.md の「PR 17c」) *@
+    <p class="small muted">ファイルの置き場 @Mb(Products.UsedBytes()) / @Mb(maxBytes) MB・今月 (日本時間) の申し込み・予約のアドレス @Orders.FreeBuyers(ShopLimits.MonthStart(Clock.Now())) / @maxBuyers</p>
+}
 
 @* 1 件を 1 つの面にする (画像・名前・種類・価格・公開)。並びは公開側と同じ (並び順の小さいほど先) *@
 @if (products.Count == 0)
@@ -105,6 +112,8 @@ else
         HttpMethods.IsPost(Http.Request.Method) && Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : fallback;
 
     string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    static string Mb(long bytes) => (bytes / (1024.0 * 1024)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
 
     void Create()
     {

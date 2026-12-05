@@ -81,7 +81,13 @@ public static class ShopServices
         services.AddHttpContextAccessor();
         services.AddScoped(sp => ShopContext.Of(sp.GetRequiredService<IHttpContextAccessor>().HttpContext)
             ?? throw new InvalidOperationException("このリクエストの店が決まっていません (入口の UseShop を通っていない)"));
-        services.AddScoped(sp => new Products(sp.GetRequiredService<ShopContext>().Db, sp.GetRequiredService<ShopContext>().ProductsDir));
+        services.AddSingleton(sp => sp.GetRequiredService<IShopResolver>() is Shops shops
+            ? new ShopLimits(shops.Config.FreeBuyersPerMonth, shops.Config.StorageBytes)
+            : new ShopLimits(null, null));
+        services.AddScoped(sp => new Products(sp.GetRequiredService<ShopContext>().Db, sp.GetRequiredService<ShopContext>().ProductsDir)
+        {
+            MaxBytes = sp.GetRequiredService<ShopLimits>().StorageBytes,
+        });
         services.AddScoped(sp => new Settings(sp.GetRequiredService<ShopContext>().Db));
         services.AddScoped(sp => new Orders(sp.GetRequiredService<ShopContext>().Db));
         services.AddScoped(sp => new Sessions(sp.GetRequiredService<ShopContext>().Db));
