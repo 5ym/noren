@@ -269,12 +269,18 @@ public class PlatformTests
         await SignIn(app);
         var first = await NewShop(app, "d");
         var second = await NewShop(app, "d");
+        // 作ったときは出し直しの文を出さない
+        using (var fresh = await Post(app, $"{App}/shop", [new("slug", "f")]))
+            await Assert.That(await fresh.Content.ReadAsStringAsync()).DoesNotContain("前のリンクは使えなくなりました");
+        // 出し直したときは、別の人の店のリンクを消したと気づけるよう文を出す
+        using (var reissued = await Post(app, $"{App}/shop", [new("slug", "f")]))
+            await Assert.That(await reissued.Content.ReadAsStringAsync()).Contains("前のリンクは使えなくなりました");
         await Assert.That(second).IsNotEqualTo(first);
         await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM shop WHERE slug = 'd'")).IsEqualTo(1);
         var dId = app.P.Shops.Find($"d.{Base}", "/").Shop!.Id;
         await Assert.That(app.P.Admins.LiveInvite(first, dId)).IsNull();
         await Assert.That(app.P.Admins.LiveInvite(second, dId)).IsNotNull();
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.invite'")).IsEqualTo(1);
+        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.invite'")).IsEqualTo(2);
         // 期限が切れても出し直せる
         app.P.Exec("UPDATE invite SET expiresAt = createdAt - 1");
         var third = await NewShop(app, "d");

@@ -141,7 +141,7 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
             c.Execute("DELETE FROM invite WHERE shopId = @empty", new { empty }, tx);
             var again = Admins.FirstOwnerInviteIn(c, tx, empty, me);
             Admins.Audit(c, tx, empty, me, "platform.invite", new { slug = s });
-            return new Result(Outcome.Done, $"{origin(s)}/invite?t={again}");
+            return new Result(Outcome.Done, $"{origin(s)}/invite?t={again}", "owner のいない既にある店です。招待を出し直したので、前のリンクは使えなくなりました");
         }
         var shopId = Shops.CreateIn(c, tx, s);
         var invite = Admins.FirstOwnerInviteIn(c, tx, shopId, me);

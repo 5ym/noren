@@ -37,7 +37,7 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// <summary>プラットフォームの管理者の画面の origin</summary>
     public string AppOrigin => $"{Scheme}://{AppHost}";
 
-    /// <summary>プラットフォームの管理者 (PLATFORM_ADMINS の &lt;provider&gt;:&lt;subject&gt;)。空なら app. は 404</summary>
+    /// <summary>プラットフォームの管理者 (PLATFORM_ADMINS の &lt;provider&gt;:&lt;subject&gt;)。空なら誰も入れない (app. は開くが、ログインはみな 403)</summary>
     public IReadOnlySet<string> PlatformAdmins { get; init; } = new HashSet<string>();
 
     public static SaasConfig? FromEnvironment() => From(Env.Get);

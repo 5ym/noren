@@ -128,7 +128,7 @@ public static class PlatformHost
                     {
                         Platform.Outcome.Forbidden => Text(http, 403, "できません (ログインが切れました)。画面を開き直してください"),
                         Platform.Outcome.Invalid => Home(http, platform, membership, token, null, result.Message, 400),
-                        _ => Home(http, platform, membership, token, result.Link, null),
+                        _ => Home(http, platform, membership, token, result.Link, null, notice: result.Message),
                     });
                     return;
                 }
@@ -138,7 +138,7 @@ public static class PlatformHost
         }
     }
 
-    static Task Home(HttpContext http, Platform platform, IMembership membership, string? token, string? link, string? error, int status = 200)
+    static Task Home(HttpContext http, Platform platform, IMembership membership, string? token, string? link, string? error, int status = 200, string? notice = null)
     {
         var b = new StringBuilder();
         if (platform.Find(token) is not { } name)
@@ -158,6 +158,7 @@ public static class PlatformHost
             <form method="post" action="/logout"><button type="submit">ログアウト</button></form>
             """);
         if (error is not null) b.Append(CultureInfo.InvariantCulture, $"<p class=\"err\" role=\"alert\">{Enc(error)}</p>");
+        if (notice is not null) b.Append(CultureInfo.InvariantCulture, $"<p class=\"err\" role=\"status\">{Enc(notice)}</p>");
         if (link is not null)
         {
             b.Append(CultureInfo.InvariantCulture, $"""
