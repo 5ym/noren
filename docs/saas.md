@@ -334,7 +334,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - **`app.` の枝**: `auth.` と同じく店の入口 (`UseShop`) より前の別の枝で、店のデータを読まない。口は `GET /`・`POST /login/start`・`GET /login/complete`・`POST /logout`・`POST /shop`・`POST /owner`・`POST /approve`・`POST /cancel` で、ほかは 404。POST は `Origin` が `app.` の origin のとき (無ければ `Sec-Fetch-Site: same-origin`) だけ通す (PR 9 と同じ確かめ方)。`/login/complete` は PR 9 の OIDC の戻りと同じ扱い。クッキーは `__Host-` で `Secure`
 - **ログイン**: 店と同じ窓口 (PR 10a) を使う。`POST /login/start` は `__Host-noren_handoff` を付けて auth の `/start?platform=1&bind=…&provider=…` へ。auth は `platform=1` なら `shop` を見ず、券の種類を `platform` にして `app.` の `/login/complete` へ送る。`app.` は券 (種類 `platform`・bind) を確かめ、人の `<provider>:<subject>` が `PLATFORM_ADMINS` にあるときだけ control の `session` (種類 `platform`・`shopId` は空) を作る。無ければ 403。控えは管理者と同じ 12 時間で延ばさず、引くたびに `PLATFORM_ADMINS` にいるかを見る (外せば次の要求から通らない)。店の控えは `app.` で、`platform` の控えは店で通らない (種類と店で引く)
 - **画面** (`GET /` の 1 つ):
-  - 「新しい店」の欄 (slug)。`POST /shop` は店を作り (PR 8 の slug の決まり。使った slug なら断る)、その店にプラットフォームの招待を作る
+  - 「新しい店」の欄 (slug)。`POST /shop` は店を作り (PR 8 の slug の決まり。使った slug なら断る)、その店にプラットフォームの招待を作る。運用者は店を作る前に、頼んだ人の売り手の情報と連絡先を noren の外に控える (noren には持たない。owner を戻すときに照らす)
   - 「owner を替える」の欄 (今の正式な slug)。`POST /owner` は `shop.slug` で引けた店にだけプラットフォームの招待を作る (古い slug・無い slug は断る。店を作らない)
   - どちらもリンク `<店の origin>/invite?t=` を一度だけ出す (7 日・1 回きり)。メールは送らず、宛先のアドレスも持たない (`invite.email` は空の文字列。`LinkableEmail` は空を返さないので、どのアドレスとも合わない)
   - 一覧は、生きているプラットフォームの招待 (店の slug・状態・照合の番号) で、承認 (`POST /approve`) と取り消す (`POST /cancel`)。行は `tokenHash` で引き、プラットフォームの招待にしか届かない
@@ -446,7 +446,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 **Stripe でできることは Stripe に任せます。** 返金・不審請求・入金・領収書は、店が自分の Stripe のダッシュボードで扱い、noren に返金と不審請求の画面は作りません。Stripe の状態を noren の表に写すのは、取って来るかリンクで済まない所だけです (全額の返金で注文を止めるのは第 1 段のとおり)。
 
-- アカウントは `POST /v2/core/accounts` で作り、本人確認と口座は Account Links v2 の画面で店がする。**戻りは何も決めない。** 決済できるかは `card_payments` が `active` かで、アカウントのイベントを受けて読み直す。リンクを作るのは owner だけで、`audit` に残す。既にある Stripe のアカウントはつながない (取り込む店も新しいアカウント)
+- アカウントは `POST /v2/core/accounts` で作り、本人確認と口座は Account Links v2 の画面で店がする。**戻りは何も決めない。** 決済できるかは `card_payments` が `active` かで、アカウントのイベントを受けて読み直す。リンクを作るのは owner だけで、`audit` に残す。既にある Stripe のアカウントはつながない (取り込む店も新しいアカウント)。**店の連結アカウントは 1 つで、作ったあとは店の owner が別のアカウントに替えられない** (owner の戻し方が連結アカウントのメールアドレスに頼るため。「PR 12b」)
 - `StripeApi` を型で 2 つに分ける: 連結アカウントの側は `Stripe-Account` (v2 は `Stripe-Context`) が必須で無ければ例外、プラットフォームの側 (`application_fees`・`/v2/core/*`) は付けない
 - 手数料は注文を作るときに `feeAmount` に書く。0 円と当日払いからは取らない
 - Webhook は `api.` の 1 つの送り先。本文は信じない (第 1 段の決まり)。`context` で店を引き Stripe から読み直す。知らない `context` は 200 で捨て、読めなければ 500
@@ -502,7 +502,7 @@ v2 にして残る穴 (作る前に確かめる):
 11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b (上の「PR 11b」)、Apple は後
 12. 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (招待だけ)・owner の戻し方は 12b
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
-14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す
+14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す。店の owner は連結アカウントを別のものに替えられない (PR 12b の owner の戻し方)
 15. 手数料の返金と適格請求書は Stripe でできる所まで (足りない所だけ noren に)
 16. メール: 差出人・送る箱・上限・店の SMTP (SSRF)・届かなかったアドレスは SES でできない所だけ
 17. 上限と使った量・アップロードの上限・特商法と最終確認・売り手の確認・店を止める・報告
