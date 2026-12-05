@@ -13,6 +13,15 @@
 
 <WorkHead Area="admin" Title="注文" Current="/admin/orders" />
 
+@if (error is not null)
+{
+    <Notice Tone="err">@error</Notice>
+}
+else if (done is not null)
+{
+    <Notice Tone="ok">@done</Notice>
+}
+
 <p class="small muted">入金待ちの注文は、コンビニは払込期限、銀行振込は決済画面の失効 (24 時間) で Stripe 側が自動的に終わらせます。終わると「未入金で終了」か「失効」に変わり、購入者へのメールは送られません。こちらで取り消す操作はありません。「当日払い・未払い」は会場で現金を受けると支払い済みになります。</p>
 
 @if (pending.Count > 0)
@@ -48,9 +57,41 @@
 <p class="small muted">「支払い」は決済手段の種別。「期限」はコンビニの払込期限 (銀行振込は Stripe 側に期限が無いため出ません)。Session ID など詳しくは Stripe のダッシュボードで。</p>
 
 @code {
-    IReadOnlyList<Order> orders = [];
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
 
-    protected override void OnInitialized() => orders = Orders.List();
+    IReadOnlyList<Order> orders = [];
+    // saas の owner だけ、取り込んだ Stripe の注文を返金済みにできる (古いアカウントのイベントは届かない。docs/saas.md の「PR 19」)
+    bool importOwner;
+    string? error;
+    string? done;
+
+    protected override void OnInitialized()
+    {
+        importOwner = Guard.Saas(Http) && Http.User()?.Owner == true;
+        orders = Orders.List();
+    }
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    void Refund()
+    {
+        var refunded = Form("op") == "refund";
+        if (!importOwner || Form("op") is not ("refund" or "unrefund") || Form("confirm") != "on")
+        {
+            Http.Response.StatusCode = 400;
+            error = "確かめのチェックを入れてください";
+            return;
+        }
+        var shops = (Shops)Http.RequestServices.GetRequiredService<IShopResolver>();
+        var outcome = shops.Admins.SetImportedRefunded(Http.ReadCookie(Sessions.Cookie), ShopContext.Of(Http)!.Id, Orders, Form("code"), refunded);
+        if (outcome == Admins.Outcome.Done) done = refunded ? "返金済みにしました" : "支払い済みに戻しました";
+        else
+        {
+            Http.Response.StatusCode = outcome == Admins.Outcome.Forbidden ? 403 : 400;
+            error = "できませんでした。画面を開き直してください";
+        }
+        orders = Orders.List();
+    }
 
     RenderFragment Card(Order o) => @<li class="panel order">
         <div class="order-head">
@@ -99,5 +140,16 @@
             <dt>番号</dt>
             <dd><a class="mono" href="/staff/o/@o.Code">@o.Code</a></dd>
         </dl>
+        @if (importOwner && Orders.Imported(o) && o.Status is Status.Paid or Status.Refunded)
+        {
+            var refund = o.Status == Status.Paid;
+            <form method="post" @formname="@($"refund-{o.Code}")" @onsubmit="Refund" class="cluster small">
+                <AntiforgeryToken />
+                <input type="hidden" name="code" value="@o.Code" />
+                <label><input type="checkbox" name="confirm" required />
+                    @(refund ? "前の Stripe のアカウントで返金したのを確かめた (アドレスか金額で探す)" : "前の Stripe のアカウントで返金が失敗・取り消しになったのを確かめた")</label>
+                <button type="submit" name="op" value="@(refund ? "refund" : "unrefund")" class="btn @(refund ? "danger" : "")">@(refund ? "返金済みにする (届けるのを止める)" : "支払い済みに戻す")</button>
+            </form>
+        }
     </li>;
 }

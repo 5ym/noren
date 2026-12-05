@@ -286,6 +286,17 @@ public sealed class Admins(Db control)
         return Outcome.Done;
     });
 
+    /// <summary>
+    /// 取り込んだ注文を返金済みにする・支払い済みに戻す (docs/saas.md の「PR 19」)。owner を control の書くトランザクションの中で確かめ、
+    /// その中で店の DB の行を替えて記録する。替える行が無ければ (取り込んだ注文でない・状態が違う) Invalid
+    /// </summary>
+    public Outcome SetImportedRefunded(string? session, string shopId, Orders orders, string? code, bool refunded) => AsOwner(session, shopId, (c, tx, me) =>
+    {
+        if (string.IsNullOrEmpty(code) || !orders.SetImportedRefunded(code, refunded)) return Outcome.Invalid;
+        Audit(c, tx, shopId, me, refunded ? "order.refund" : "order.unrefund", new { code });
+        return Outcome.Done;
+    });
+
     /// <summary>Stripe の登録のリンクを渡したことを記録する (owner を確かめてから。owner でなければリンクを渡さない)</summary>
     public Outcome AuditStripeLink(string? session, string shopId, string accountId) => AsOwner(session, shopId, (c, tx, me) =>
     {

@@ -151,6 +151,21 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 - `CLOUDFLARE_API_URL`・`DNS_JSON_URL` は手元と e2e の偽のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない
 - 要確認: Tunnel が fallback origin 経由の独自ドメインの Host をそのままアプリへ渡すか。Cloudflare の一覧の `hostname.exact` の絞り込みが本物で効くか
 
+### セルフホストの店を `saas` に取り込む
+
+[docs/saas.md](saas.md) の「PR 19」。画面は無く、運用者が流す。
+
+1. 古いアプリで商品を全部非公開にして新しい注文を止める
+2. 古い Stripe のダッシュボードで、届いていないイベントと終わっていない返金が無いのを確かめる。払われうる注文 (決済前・入金待ち) が終わるまで古いアプリを動かしておき、終わったら止める
+3. `app.` で店を作る (招待のリンクはまだ渡さない)
+4. 古いアプリを止めたあとに、シェルのあるイメージの一時の Pod でアプリの PVC を付け、古い `noren.db` (`-wal` があれば一緒に) と `PRODUCTS_DIR` を `SHOPS_DIR` の外に置く
+5. アプリと同じ環境変数・PVC の一時の Pod で `dotnet Noren.dll import-shop <slug> <置いた noren.db> <置いた PRODUCTS_DIR>` を流す。0 なら済み、1 なら理由を読んで直し、流し直す (何度でも流せる)。終わらない注文は、古いダッシュボードで終わっている (取り消した) のを確かめてから、その注文の番号 (`code`) を `--failed <code,…>` で渡す
+6. 置いたものを消す。`app.` で owner の招待のリンクを出し直して渡す
+7. owner が新しい Stripe のアカウントを作り、今のドメインを独自ドメインにし (`/orders/<token>` と QR が生きる)、古いアカウントの Webhook の送り先を消す
+
+- 古いアカウントで返した・返金が失敗した取り込んだ注文は、owner が注文の一覧の「返金済みにする」「支払い済みに戻す」で合わせる (古いアカウントのイベントは届かない)
+- リンク (シンボリック・ハード) と、古いアプリでも使わない名前のファイルは断るか飛ばす。古い DB は写しを開くだけで、置いたものには書かない
+
 ## メール(SMTP)
 
 送信用の SMTP なら何でもよい(Microsoft 365 / Google Workspace の SMTP リレー、Amazon SES、Postmark、自前の Postfix など)。

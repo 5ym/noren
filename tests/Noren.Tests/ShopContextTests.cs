@@ -175,7 +175,7 @@ public class ShopContextTests
     }
 
     /// <summary>Host 以外で店を開いてよい型 (src/Noren からの相対パス)。足すときは、渡す shopId が control の行から来ることを確かめてから</summary>
-    static readonly string[] BackgroundCallers = [Path.Combine("Services", "ApiHost.cs"), Path.Combine("Services", "PlatformHost.cs")];
+    static readonly string[] BackgroundCallers = [Path.Combine("Data", "ShopImport.cs"), Path.Combine("Services", "ApiHost.cs"), Path.Combine("Services", "PlatformHost.cs")];
 
     [Test]
     public async Task ForBackgroundを呼ぶのは一覧の型だけ()

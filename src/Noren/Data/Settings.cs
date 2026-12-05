@@ -34,10 +34,12 @@ public sealed partial class Settings(Db db)
     }
 
     /// <summary>店の情報。まだ設定していない項目は見本の値。毎回 DB から読む (安い)</summary>
-    public Shop Shop()
+    public Shop Shop() => ShopOf(ReadAll());
+
+    /// <summary>setting の行から店の情報を組む。無い項目は見本の値 (取り込みも同じ組み方で読む)</summary>
+    internal static Shop ShopOf(IReadOnlyDictionary<string, string> all)
     {
         var d = ShopDefaults.Value;
-        var all = ReadAll();
         IReadOnlyList<ShopLink> links = d.Links;
         if (all.TryGetValue("links", out var rawLinks))
         {
@@ -96,6 +98,38 @@ public sealed partial class Settings(Db db)
     /// <summary>フォームの値を確かめて保存する。form は欄の name から値を返す。</summary>
     public void Save(Func<string, string?> form)
     {
+        var values = Validate(form);
+        db.Tx((c, tx) => WriteIn(c, tx, values));
+    }
+
+    /// <summary>管理画面が店の情報から出すフォームの値 (取り込みは古い DB の設定をこれで保存と同じ確かめに通す)</summary>
+    internal static Func<string, string?> FormOf(Shop shop) => name => name switch
+    {
+        "name" => shop.Name,
+        "tagline" => shop.Tagline,
+        "email" => shop.Email,
+        "owner" => shop.Owner,
+        "links" => string.Join("\n", shop.Links.Select(l => $"{l.Label} {l.Href}")),
+        "aboutHtml" => shop.AboutHtml,
+        "tokushoho.private" => shop.ContactPrivate ? "1" : null,
+        _ when name.StartsWith("tokushoho.", StringComparison.Ordinal) => shop.Tokushoho.GetValueOrDefault(name["tokushoho.".Length..], ""),
+        _ => null,
+    };
+
+    /// <summary>呼ぶ側のトランザクションの中で設定を書く (同じ key は上書き)</summary>
+    internal static void WriteIn(Microsoft.Data.Sqlite.SqliteConnection c, Microsoft.Data.Sqlite.SqliteTransaction tx, IEnumerable<(string Key, string Value)> values)
+    {
+        foreach (var (k, v) in values)
+        {
+            c.Execute(
+                "INSERT INTO setting (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                new { k, v }, tx);
+        }
+    }
+
+    /// <summary>フォームの値を確かめ、書く値にする。通らなければ SettingsException</summary>
+    internal static List<(string Key, string Value)> Validate(Func<string, string?> form)
+    {
         var name = Str(form("name"), 60, "店の名前");
         if (name == "") throw new SettingsException("店の名前を入れてください");
         var email = Str(form("email"), 200, "問い合わせ先");
@@ -117,15 +151,7 @@ public sealed partial class Settings(Db db)
         values.Add(("tokushoho.private", contactPrivate ? "1" : ""));
         foreach (var (key, label) in ShopDefaults.TokushohoRows)
             values.Add(($"tokushoho.{key}", Str(form($"tokushoho.{key}"), 1000, label)));
-        db.Tx((c, tx) =>
-        {
-            foreach (var (k, v) in values)
-            {
-                c.Execute(
-                    "INSERT INTO setting (key, value) VALUES (@k, @v) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    new { k, v }, tx);
-            }
-        });
+        return values;
     }
 
     /// <summary>店の控えの宛先。SHOP_MAIL_TO が無ければ問い合わせ先</summary>
