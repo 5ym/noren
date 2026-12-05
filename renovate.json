@@ -3,11 +3,11 @@
   "extends": ["github>5ym/repo-config"],
   "customManagers": [
     {
-      "description": "QR の読み取りに配る zxing-wasm (src/Noren/Noren.csproj の ZxingWasmVersion)。ビルドが npm の tarball を取って ZxingWasmIntegrity と照らす",
+      "description": "src/Noren/Noren.csproj の ZxingWasmVersion (QR の読み取りに配る zxing-wasm) と TypeScriptVersion (画面のスクリプトを書き出す tsc)。ビルドが npm の tarball を取って integrity と照らす",
       "customType": "regex",
       "managerFilePatterns": ["/^src/Noren/Noren\\.csproj$/"],
       "matchStrings": [
-        "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+) -->\\s*<ZxingWasmVersion>(?<currentValue>[^<]+)</ZxingWasmVersion>"
+        "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+) -->\\s*<(?:ZxingWasm|TypeScript)Version>(?<currentValue>[^<]+)</(?:ZxingWasm|TypeScript)Version>"
       ]
     }
   ],
@@ -17,6 +17,14 @@
       "matchPackageNames": ["zxing-wasm"],
       "groupName": "zxing-wasm",
       "groupSlug": "zxing-wasm",
+      "automerge": false
+    },
+    {
+      "description": "TypeScript の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、ビルドが落ちる (README の「TypeScript の版上げ」)。別の PR にし、自動ではマージしない",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["typescript"],
+      "groupName": "typescript",
+      "groupSlug": "typescript",
       "automerge": false
     }
   ]

@@ -30,3 +30,5 @@
 # .NET のビルドの出力 (イメージの中で作り直す)
 **/bin/
 **/obj/
+# Scripts/*.ts から書き出す JS (イメージの中で作り直す)
+/src/Noren/wwwroot/js/

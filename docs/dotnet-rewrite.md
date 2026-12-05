@@ -58,6 +58,8 @@ noren を SvelteKit + Bun から .NET (ASP.NET Core と Blazor) に書き換え�
 
 JS が要る所は、ビルドの道具を使わない素の JS を `wwwroot/js/` に置き、JS が無くてもフォームとして動く形にします (今の `use:enhance` と同じ考え方)。
 
+(のちに、JS は `src/Noren/Scripts/*.ts` に TypeScript で書き、ビルドが TypeScript 7 の tsc (Go の実行ファイル。Node は使わない) で型を確かめて `wwwroot/js/` に書き出す形にしました。README の「画面のスクリプト (TypeScript)」)
+
 | 画面                   | JS で足すこと                                                            |
 | ---------------------- | ------------------------------------------------------------------------ |
 | 商品ページ             | 画像の切り替えと拡大 (gallery.js)                                        |

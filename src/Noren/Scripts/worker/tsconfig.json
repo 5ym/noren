@@ -1,0 +1,12 @@
+{
+  // QR を読む Worker (qr-worker.ts)。importScripts を使うので module ではなく普通のスクリプトで出し、
+  // lib は dom ではなく webworker
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "moduleDetection": "auto",
+    "lib": ["es2023", "webworker"],
+    "rootDir": ".",
+    "outDir": "../../wwwroot/js"
+  },
+  "include": ["*.ts", "../qr.d.ts"]
+}

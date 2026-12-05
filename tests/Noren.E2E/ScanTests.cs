@@ -5,7 +5,7 @@ namespace Noren.E2E;
 
 /// <summary>
 /// e2e のブラウザ (Linux の Chromium) には BarcodeDetector もカメラも無い。
-/// そこで注文ページの QR を絵にして、scan.js が使う Worker (zxing-wasm、自分のサーバの wasm) に直接読ませる。
+/// そこで注文ページの QR を絵にして、scan.ts (wwwroot/js/scan.js) が使う Worker (data-worker の URL。zxing-wasm、自分のサーバの wasm) に直接読ませる。
 /// </summary>
 [NotInParallel(Serial)]
 [RetryOnCi]
@@ -36,8 +36,8 @@ public class ScanTests : E2ETest
               ctx.drawImage(img, 20, 20, 360, 360);
               const image = ctx.getImageData(0, 0, 400, 400);
               const root = document.querySelector("[data-scanner]");
-              const worker = new Worker("/js/qr-worker.js");
-              worker.postMessage({ init: { script: root.dataset.zxing, wasm: root.dataset.wasm } });
+              const worker = new Worker(root.dataset.worker);
+              worker.postMessage({ init: { base: root.dataset.zxingBase, script: root.dataset.zxing, wasm: root.dataset.wasm } });
               return new Promise((resolve) => {
                 worker.onmessage = (e) => resolve(e.data);
                 worker.postMessage({ image }, [image.data.buffer]);
