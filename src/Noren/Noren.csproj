@@ -73,22 +73,22 @@
     <TypeScriptIntegrityDarwinX64>sha512-SZ9xZInqApNlNGc9s0W1VSsktYSOe9cFqNOIqmN1Gs8SmkjKZYFt017G4VwPxASInODuAdbTW7sXiFUf893RgA==</TypeScriptIntegrityDarwinX64>
     <TypeScriptIntegrityDarwinArm64>sha512-gowzar9MwS/aRWp6f3a4KUqzRjAZjOsmGNCM6LcTgXum+dBfgsBVMN+AgvOCCbguXyick6LJhpBszxMebJ8syA==</TypeScriptIntegrityDarwinArm64>
 
-    <_TscOs Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_TscOs>
-    <_TscOs Condition="$([MSBuild]::IsOSPlatform('Windows'))">win32</_TscOs>
-    <_TscOs Condition="$([MSBuild]::IsOSPlatform('OSX'))">darwin</_TscOs>
-    <_TscArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)</_TscArch>
-    <_TscArch>$(_TscArch.ToLowerInvariant())</_TscArch>
-    <_TscPlatform>$(_TscOs)-$(_TscArch)</_TscPlatform>
-    <_TscIntegrity Condition="'$(_TscPlatform)' == 'linux-x64'">$(TypeScriptIntegrityLinuxX64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_TscPlatform)' == 'linux-arm64'">$(TypeScriptIntegrityLinuxArm64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_TscPlatform)' == 'win32-x64'">$(TypeScriptIntegrityWin32X64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_TscPlatform)' == 'win32-arm64'">$(TypeScriptIntegrityWin32Arm64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_TscPlatform)' == 'darwin-x64'">$(TypeScriptIntegrityDarwinX64)</_TscIntegrity>
-    <_TscIntegrity Condition="'$(_TscPlatform)' == 'darwin-arm64'">$(TypeScriptIntegrityDarwinArm64)</_TscIntegrity>
-    <_TscExe Condition="'$(_TscOs)' == 'win32'">tsc.exe</_TscExe>
-    <_TscExe Condition="'$(_TscOs)' != 'win32'">tsc</_TscExe>
-    <_TscDir>$(BaseIntermediateOutputPath)typescript/$(TypeScriptVersion)/$(_TscPlatform)/</_TscDir>
-    <_TscTarball>$(_TscDir)typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz</_TscTarball>
+    <_HostOs Condition="$([MSBuild]::IsOSPlatform('Linux'))">linux</_HostOs>
+    <_HostOs Condition="$([MSBuild]::IsOSPlatform('Windows'))">win32</_HostOs>
+    <_HostOs Condition="$([MSBuild]::IsOSPlatform('OSX'))">darwin</_HostOs>
+    <_HostArch>$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)</_HostArch>
+    <_HostArch>$(_HostArch.ToLowerInvariant())</_HostArch>
+    <_HostPlatform>$(_HostOs)-$(_HostArch)</_HostPlatform>
+    <_TscIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(TypeScriptIntegrityLinuxX64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(TypeScriptIntegrityLinuxArm64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_HostPlatform)' == 'win32-x64'">$(TypeScriptIntegrityWin32X64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_HostPlatform)' == 'win32-arm64'">$(TypeScriptIntegrityWin32Arm64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_HostPlatform)' == 'darwin-x64'">$(TypeScriptIntegrityDarwinX64)</_TscIntegrity>
+    <_TscIntegrity Condition="'$(_HostPlatform)' == 'darwin-arm64'">$(TypeScriptIntegrityDarwinArm64)</_TscIntegrity>
+    <_TscExe Condition="'$(_HostOs)' == 'win32'">tsc.exe</_TscExe>
+    <_TscExe Condition="'$(_HostOs)' != 'win32'">tsc</_TscExe>
+    <_TscDir>$(BaseIntermediateOutputPath)typescript/$(TypeScriptVersion)/$(_HostPlatform)/</_TscDir>
+    <_TscTarball>$(_TscDir)typescript-$(_HostPlatform)-$(TypeScriptVersion).tgz</_TscTarball>
     <_TscStamp>$(_TscDir)verified</_TscStamp>
     <_TscPath>$(_TscDir)package/lib/$(_TscExe)</_TscPath>
   </PropertyGroup>
@@ -102,7 +102,7 @@
   </ItemGroup>
 
   <Target Name="FetchTypeScript">
-    <Error Condition="'$(_TscIntegrity)' == ''" Text="この OS と CPU ($(_TscPlatform)) の TypeScript の integrity がありません。Noren.csproj の TypeScriptIntegrity* に足す (README の「TypeScript の版上げ」)" />
+    <Error Condition="'$(_TscIntegrity)' == ''" Text="この OS と CPU ($(_HostPlatform)) の TypeScript の integrity がありません。Noren.csproj の TypeScriptIntegrity* に足す (README の「TypeScript の版上げ」)" />
     <ReadLinesFromFile File="$(_TscStamp)" Condition="Exists('$(_TscStamp)')">
       <Output TaskParameter="Lines" PropertyName="_TscVerified" />
     </ReadLinesFromFile>
@@ -111,14 +111,14 @@
 
   <Target Name="_DownloadTypeScript">
     <RemoveDir Directories="$(_TscDir)" />
-    <DownloadFile SourceUrl="https://registry.npmjs.org/@typescript/typescript-$(_TscPlatform)/-/typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz" DestinationFolder="$(_TscDir)" DestinationFileName="typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz" Retries="3" />
+    <DownloadFile SourceUrl="https://registry.npmjs.org/@typescript/typescript-$(_HostPlatform)/-/typescript-$(_HostPlatform)-$(TypeScriptVersion).tgz" DestinationFolder="$(_TscDir)" DestinationFileName="typescript-$(_HostPlatform)-$(TypeScriptVersion).tgz" Retries="3" />
     <GetFileHash Files="$(_TscTarball)" Algorithm="SHA512" HashEncoding="base64">
       <Output TaskParameter="Hash" PropertyName="_TscHash" />
     </GetFileHash>
     <Delete Files="$(_TscTarball)" Condition="'sha512-$(_TscHash)' != '$(_TscIntegrity)'" />
-    <Error Condition="'sha512-$(_TscHash)' != '$(_TscIntegrity)'" Text="TypeScript $(TypeScriptVersion) ($(_TscPlatform)) の tarball の sha512 が合いません。取れたもの: sha512-$(_TscHash)、Noren.csproj の値: $(_TscIntegrity)。版を上げたなら、npm の dist.integrity (https://registry.npmjs.org/@typescript/typescript-$(_TscPlatform)/$(TypeScriptVersion)) と取れたものが同じなのを確かめてから TypeScriptIntegrity* に入れる" />
+    <Error Condition="'sha512-$(_TscHash)' != '$(_TscIntegrity)'" Text="TypeScript $(TypeScriptVersion) ($(_HostPlatform)) の tarball の sha512 が合いません。取れたもの: sha512-$(_TscHash)、Noren.csproj の値: $(_TscIntegrity)。版を上げたなら、npm の dist.integrity (https://registry.npmjs.org/@typescript/typescript-$(_HostPlatform)/$(TypeScriptVersion)) と取れたものが同じなのを確かめてから TypeScriptIntegrity* に入れる" />
     <!-- 実行ファイルと lib.*.d.ts だけを取り出す -->
-    <Exec Command="tar -xzf &quot;typescript-$(_TscPlatform)-$(TypeScriptVersion).tgz&quot; package/lib" WorkingDirectory="$(_TscDir)" />
+    <Exec Command="tar -xzf &quot;typescript-$(_HostPlatform)-$(TypeScriptVersion).tgz&quot; package/lib" WorkingDirectory="$(_TscDir)" />
     <Delete Files="$(_TscTarball)" />
     <WriteLinesToFile File="$(_TscStamp)" Lines="$(_TscIntegrity)" Overwrite="true" />
   </Target>
@@ -139,5 +139,68 @@
       <Content Remove="wwwroot/js/**" />
       <Content Include="wwwroot/js/**/*.js" />
     </ItemGroup>
+  </Target>
+
+  <!--
+    TypeScript (Scripts/) と CSS (wwwroot/app.css) の lint と整形は Biome (設定はリポジトリの直下の biome.jsonc)。
+    Biome の CLI も Rust の 1 つの実行ファイルなので Node は要らない。npm の @biomejs/cli-<OS>-<CPU> の tarball を
+    tsc と同じく 1 回だけ取り、下の integrity と合うのを確かめてから使う。ビルドでは動かさず、次の 2 つで呼ぶ:
+      dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck   … 確かめるだけ (CI。lint と整形の差分があれば落ちる)
+      dotnet msbuild src/Noren/Noren.csproj -t:BiomeFix     … 直せるものを直して書き戻す
+    版は Renovate が上げる。integrity は README の「Biome の版上げ」のとおり書き換える。
+  -->
+  <PropertyGroup>
+    <!-- renovate: datasource=npm depName=@biomejs/biome -->
+    <BiomeVersion>2.6.10</BiomeVersion>
+    <BiomeIntegrityLinuxX64>sha512-GcVJ9SJjWBMQUgwn+VQwEzN5mlKk/XQRlK+Bunu25FohZOtr9wtygIKQSS+9ChWoauUbN/4Y/nFTltng5XghRA==</BiomeIntegrityLinuxX64>
+    <BiomeIntegrityLinuxArm64>sha512-mgdDObU9esnB4LHDTeHW5rNY97L0cnSBhgz3aVn3xN452kOUJ8aDfEDVdYxzrEL43ifkPFG8IYXvrJS93z9VlQ==</BiomeIntegrityLinuxArm64>
+    <BiomeIntegrityWin32X64>sha512-JxmB7xWbMJxYhuEh/3E3GuVyp0aU1Yzw2RZDF6IstobKAlpXvh3FjBx1F6g66sETvqPuBzE6l2CNGWdptIILPA==</BiomeIntegrityWin32X64>
+    <BiomeIntegrityWin32Arm64>sha512-Fmv2JxQbQRmx7qSMFZslzzcQVbQq4wo6wfXmql0w8AP6oa5EFPDDuh131kiGMjdmeXyxpc5l1JGhWT+tEOqgsQ==</BiomeIntegrityWin32Arm64>
+    <BiomeIntegrityDarwinX64>sha512-CbTvsWg1vO4d1Kqtik17RuRdkOkgcqfKvPfdfZa0LzSjexNNr4Jxlqu0T82htFhWwfApNKCmM3BzhJBThY+j5Q==</BiomeIntegrityDarwinX64>
+    <BiomeIntegrityDarwinArm64>sha512-BHQz2DiXPM8V5B+Mj2cp9+Jva1iMXARf3now7eCy78gtKweKWThvoBxGwWnRRaGtChVasZiKbOwKKfsie8tlBA==</BiomeIntegrityDarwinArm64>
+
+    <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(BiomeIntegrityLinuxX64)</_BiomeIntegrity>
+    <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(BiomeIntegrityLinuxArm64)</_BiomeIntegrity>
+    <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'win32-x64'">$(BiomeIntegrityWin32X64)</_BiomeIntegrity>
+    <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'win32-arm64'">$(BiomeIntegrityWin32Arm64)</_BiomeIntegrity>
+    <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'darwin-x64'">$(BiomeIntegrityDarwinX64)</_BiomeIntegrity>
+    <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'darwin-arm64'">$(BiomeIntegrityDarwinArm64)</_BiomeIntegrity>
+    <_BiomeExe Condition="'$(_HostOs)' == 'win32'">biome.exe</_BiomeExe>
+    <_BiomeExe Condition="'$(_HostOs)' != 'win32'">biome</_BiomeExe>
+    <_BiomeDir>$(BaseIntermediateOutputPath)biome/$(BiomeVersion)/$(_HostPlatform)/</_BiomeDir>
+    <_BiomeTarball>$(_BiomeDir)cli-$(_HostPlatform)-$(BiomeVersion).tgz</_BiomeTarball>
+    <_BiomeStamp>$(_BiomeDir)verified</_BiomeStamp>
+    <_BiomePath>$(MSBuildProjectDirectory)/$(_BiomeDir)package/$(_BiomeExe)</_BiomePath>
+    <!-- biome.jsonc のあるリポジトリの直下で動かす -->
+    <_BiomeRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildProjectDirectory)', '..', '..'))</_BiomeRoot>
+  </PropertyGroup>
+
+  <Target Name="FetchBiome">
+    <Error Condition="'$(_BiomeIntegrity)' == ''" Text="この OS と CPU ($(_HostPlatform)) の Biome の integrity がありません。Noren.csproj の BiomeIntegrity* に足す (README の「Biome の版上げ」)" />
+    <ReadLinesFromFile File="$(_BiomeStamp)" Condition="Exists('$(_BiomeStamp)')">
+      <Output TaskParameter="Lines" PropertyName="_BiomeVerified" />
+    </ReadLinesFromFile>
+    <CallTarget Targets="_DownloadBiome" Condition="'$(_BiomeVerified)' != '$(_BiomeIntegrity)' Or !Exists('$(_BiomePath)')" />
+  </Target>
+
+  <Target Name="_DownloadBiome">
+    <RemoveDir Directories="$(_BiomeDir)" />
+    <DownloadFile SourceUrl="https://registry.npmjs.org/@biomejs/cli-$(_HostPlatform)/-/cli-$(_HostPlatform)-$(BiomeVersion).tgz" DestinationFolder="$(_BiomeDir)" DestinationFileName="cli-$(_HostPlatform)-$(BiomeVersion).tgz" Retries="3" />
+    <GetFileHash Files="$(_BiomeTarball)" Algorithm="SHA512" HashEncoding="base64">
+      <Output TaskParameter="Hash" PropertyName="_BiomeHash" />
+    </GetFileHash>
+    <Delete Files="$(_BiomeTarball)" Condition="'sha512-$(_BiomeHash)' != '$(_BiomeIntegrity)'" />
+    <Error Condition="'sha512-$(_BiomeHash)' != '$(_BiomeIntegrity)'" Text="Biome $(BiomeVersion) ($(_HostPlatform)) の tarball の sha512 が合いません。取れたもの: sha512-$(_BiomeHash)、Noren.csproj の値: $(_BiomeIntegrity)。版を上げたなら、npm の dist.integrity (https://registry.npmjs.org/@biomejs/cli-$(_HostPlatform)/$(BiomeVersion)) と取れたものが同じなのを確かめてから BiomeIntegrity* に入れる" />
+    <Exec Command="tar -xzf &quot;cli-$(_HostPlatform)-$(BiomeVersion).tgz&quot; package/$(_BiomeExe)" WorkingDirectory="$(_BiomeDir)" />
+    <Delete Files="$(_BiomeTarball)" />
+    <WriteLinesToFile File="$(_BiomeStamp)" Lines="$(_BiomeIntegrity)" Overwrite="true" />
+  </Target>
+
+  <Target Name="BiomeCheck" DependsOnTargets="FetchBiome">
+    <Exec Command="&quot;$(_BiomePath)&quot; ci --colors=off --error-on-warnings" WorkingDirectory="$(_BiomeRoot)" />
+  </Target>
+
+  <Target Name="BiomeFix" DependsOnTargets="FetchBiome">
+    <Exec Command="&quot;$(_BiomePath)&quot; check --colors=off --write" WorkingDirectory="$(_BiomeRoot)" />
   </Target>
 </Project>

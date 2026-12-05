@@ -1,0 +1,52 @@
+// 画面のスクリプト (src/Noren/Scripts の TypeScript) と CSS (src/Noren/wwwroot/app.css) の lint と整形。
+// C# は dotnet format。動かし方は README の「Lint と整形」(Noren.csproj の BiomeCheck・BiomeFix)
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "files": {
+    "includes": [
+      "src/Noren/Scripts/**",
+      "src/Noren/wwwroot/**/*.css",
+      // ビルドの出力 (tsc の書き出し・bin・obj) と、よそから取ったもの
+      "!src/Noren/wwwroot/js",
+      "!**/bin",
+      "!**/obj",
+      "!**/vendor"
+    ]
+  },
+  // Prettier に近い形 (2 つの空白、80 桁、二重引用符)
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 80
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "double"
+    }
+  },
+  "css": {
+    "formatter": {
+      "enabled": true,
+      "quoteStyle": "double"
+    },
+    "linter": {
+      "enabled": true
+    }
+  },
+  "linter": {
+    "enabled": true,
+    "rules": {
+      "preset": "recommended",
+      "suspicious": {
+        "noExplicitAny": "error"
+      },
+      "style": {
+        // 最後の要素 (li・img・dd など) だけで比べるので、別の部品 (.prose li と .steps li など) どうしでも出る。
+        // app.css は部品ごとにまとめて書いていて、同じ要素に当たる組み合わせは無い (見て確かめた)。
+        // 並べ替えると部品のまとまりが崩れるので切る
+        "noDescendingSpecificity": "off"
+      }
+    }
+  }
+}
