@@ -9,7 +9,9 @@ import { data } from "./dom.js";
 
 /** BarcodeDetector (lib.dom にまだ無い)。使うところだけ */
 interface BarcodeDetectorClass {
-  new (options: { formats: string[] }): {
+  new (options: {
+    formats: string[];
+  }): {
     detect(source: ImageBitmapSource): Promise<{ rawValue: string }[]>;
   };
   getSupportedFormats(): Promise<string[]>;
