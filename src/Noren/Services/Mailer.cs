@@ -73,7 +73,7 @@ public static class SaasMail
     }
 
     /// <summary>店のメールの表示名: 「店の名前 (via サービスの名前)」</summary>
-    public static string ShopName(string shopName, string serviceName) => $"{Clean(shopName)} (via {serviceName})";
+    public static string ShopName(string shopName, string serviceName) => Clean(shopName) is { Length: > 0 } name ? $"{name} (via {serviceName})" : serviceName;
 
     /// <summary>Reply-To にする店の問い合わせ先。Buyers.Normalize を通り、ヘッダを崩す文字が無いときだけ</summary>
     public static string? ReplyTo(string email) =>

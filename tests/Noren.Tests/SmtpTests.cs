@@ -188,6 +188,8 @@ public class SmtpTests
     public async Task saasの差出人の名前とReplyTo()
     {
         await Assert.That(SaasMail.ShopName("見本の店", "Noren")).IsEqualTo("見本の店 (via Noren)");
+        // 名前が消えればサービスの名前だけ
+        await Assert.That(SaasMail.ShopName("<@>", "Noren")).IsEqualTo("Noren");
         // 制御・向きの文字・区切り・@<> を除く
         await Assert.That(SaasMail.Clean($"a{(char)0x202E}b{(char)0x200B}c{(char)0x2028}d{(char)13}{(char)10}e@f<g>")).IsEqualTo("abcdefg");
         // 64 文字まで (サロゲートペアを割らない)

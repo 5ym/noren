@@ -231,7 +231,8 @@
         // 他の商品。一覧に戻らずに次を見られるように、最大 4 つ
         others = Products.List().Where(x => x.Slug != Slug).Take(4).ToList();
         buyers = Services.GetService<Buyers>();
-        buyer = buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id);
+        // 画面に要るのは saas だけ (single は送ったときに引く)
+        if (Saas) buyer = buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id);
         // saas は買う人のアドレスを画面に載せるので、残さない (docs/saas.md の「PR 16」)
         if (Saas) Http.Response.Headers.CacheControl = "no-store";
     }
@@ -259,7 +260,7 @@
     string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
 
     /// <summary>ログインしている買う人の key。注文をその人に結ぶ (docs/saas.md の「PR 7」)</summary>
-    string? BuyerKey() => buyer?.Key;
+    string? BuyerKey() => Saas ? buyer?.Key : buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id)?.Key;
 
     async Task Submit()
     {
