@@ -78,6 +78,12 @@ public static partial class Side
     /// <summary>偽 Stripe が作った Checkout の Session</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Sessions = new();
 
+    /// <summary>偽 Stripe が v2 で作った連結アカウントと、登録を済ませたか (docs/saas.md の「PR 14」)。前もって入れたアカウント (acct_e2e_…) は登録済みとみなす</summary>
+    static readonly ConcurrentDictionary<string, bool> Accounts = new();
+
+    /// <summary>v2 のアカウントを作るときの Idempotency-Key と、作ったアカウント</summary>
+    static readonly ConcurrentDictionary<string, string> AccountKeys = new();
+
     /// <summary>偽 Stripe の Charge (GET /v1/charges/{id} で返す)。キーはパス</summary>
     static readonly ConcurrentDictionary<string, JsonObject> Objects = new();
 
@@ -306,6 +312,23 @@ public static partial class Side
                     await Text(http, new JsonObject { ["object"] = "list", ["data"] = data }.ToJsonString(), type: "application/json");
                     return;
                 }
+            // ---- 偽 Stripe の v2 (プラットフォームの側。docs/saas.md の「PR 14」) ----
+            case "/v2/core/accounts" when HttpMethods.IsPost(req.Method):
+                {
+                    var key = req.Headers["Idempotency-Key"].ToString();
+                    var id = AccountKeys.GetOrAdd(key, _ => $"acct_e2e_new_{Guid.NewGuid():N}"[..28]);
+                    Accounts.TryAdd(id, false);
+                    await Json(http, new { id, @object = "v2.core.account" });
+                    return;
+                }
+            case "/v2/core/account_links" when HttpMethods.IsPost(req.Method):
+                {
+                    var body = JsonNode.Parse(await Body(req))!;
+                    var account = body["account"]!.GetValue<string>();
+                    var back = body["use_case"]!["account_onboarding"]!["return_url"]!.GetValue<string>();
+                    await Json(http, new { @object = "v2.core.account_link", account, url = $"{Url}/stripe/onboard/{account}?return={Uri.EscapeDataString(back)}" });
+                    return;
+                }
             case "/hooks/notify" when HttpMethods.IsPost(req.Method):
                 {
                     var post = JsonNode.Parse(await Body(req));
@@ -344,6 +367,30 @@ public static partial class Side
             });
             return;
         }
+        if (AccountPath().Match(p) is { Success: true } am && HttpMethods.IsGet(req.Method))
+        {
+            // include が無ければ configuration を返さない (本物の v2 と同じ)
+            var active = !Accounts.TryGetValue(am.Groups[1].Value, out var done) || done;
+            object? configuration = req.Query["include[0]"] == "configuration.merchant"
+                ? new { merchant = new { capabilities = new { card_payments = new { status = active ? "active" : "restricted" } } } }
+                : null;
+            await Json(http, new { id = am.Groups[1].Value, @object = "v2.core.account", configuration });
+            return;
+        }
+        if (OnboardPath().Match(p) is { Success: true } om && HttpMethods.IsGet(req.Method))
+        {
+            // 偽の登録の画面。「登録を済ませる」でアカウントを決済できるようにして、戻り先へ
+            var back = req.Query["return"].ToString();
+            if (om.Groups[2].Success)
+            {
+                Accounts[om.Groups[1].Value] = true;
+                http.Response.Redirect(back);
+                return;
+            }
+            var done = $"/stripe/onboard/{om.Groups[1].Value}/done?return={Uri.EscapeDataString(back)}";
+            await Text(http, $"""<!doctype html><html lang="ja"><title>偽の登録の画面</title><h1>偽の登録の画面</h1><a href="{System.Net.WebUtility.HtmlEncode(done)}">登録を済ませる</a></html>""", type: "text/html; charset=utf-8");
+            return;
+        }
         if (p.StartsWith("/stripe/pay/", StringComparison.Ordinal))
         {
             await Text(http, """<!doctype html><html lang="ja"><title>偽の決済画面</title><h1>偽の決済画面</h1></html>""", type: "text/html; charset=utf-8");
@@ -355,6 +402,12 @@ public static partial class Side
     /// <summary>SDK は application/x-www-form-urlencoded の角かっこ記法で送ってくる</summary>
     static async Task CreateSession(HttpContext http)
     {
+        // 登録を済ませていない連結アカウントでは決済を作れない (本物は 400)
+        if (http.Request.Headers["Stripe-Account"].FirstOrDefault() is { } acct && Accounts.TryGetValue(acct, out var ready) && !ready)
+        {
+            await Json(http, new { error = new { type = "invalid_request_error", message = "This account cannot currently make charges." } }, 400);
+            return;
+        }
         var form = await http.Request.ReadFormAsync();
         long amount = 0;
         for (var i = 0; form.ContainsKey($"line_items[{i}][quantity]"); i++)
@@ -400,6 +453,12 @@ public static partial class Side
 
     [GeneratedRegex(@"^/v1/payment_intents/([^/]+)$")]
     private static partial Regex PaymentIntentPath();
+
+    [GeneratedRegex(@"^/v2/core/accounts/(acct_[A-Za-z0-9_]+)$")]
+    private static partial Regex AccountPath();
+
+    [GeneratedRegex(@"^/stripe/onboard/(acct_[A-Za-z0-9_]+)(/done)?$")]
+    private static partial Regex OnboardPath();
 
     [GeneratedRegex(@"^line_items\[\d+\]\[price_data\]\[product_data\]\[name\]$")]
     private static partial Regex LineItemName();

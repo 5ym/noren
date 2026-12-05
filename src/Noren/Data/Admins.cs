@@ -270,6 +270,26 @@ public sealed class Admins(Db control)
     Outcome AsOwner(string? token, string shopId, Func<SqliteConnection, SqliteTransaction, long, Outcome> run) =>
         control.Tx((c, tx) => OwnerIn(c, tx, token, shopId) is { } me ? run(c, tx, me) : Outcome.Forbidden);
 
+    /// <summary>
+    /// プラットフォームが作った連結アカウントを店の今のアカウントにする (docs/saas.md の「PR 14」)。owner を書き込みと同じトランザクションで確かめる。
+    /// 同じ id がもうこの店にあれば何も書かない (同じ鍵で 2 回押した)。別の店の id なら断る
+    /// </summary>
+    public Outcome AddStripeAccount(string? session, string shopId, string accountId) => AsOwner(session, shopId, (c, tx, me) =>
+    {
+        if (c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", new { accountId }, tx) is { } owner)
+            return owner == shopId ? Outcome.Done : Outcome.Forbidden;
+        c.Execute("INSERT INTO stripe_account (id, shopId, createdAt) VALUES (@accountId, @shopId, @now)", new { accountId, shopId, now = Clock.Now() }, tx);
+        Audit(c, tx, shopId, me, "stripe.account", new { account = accountId });
+        return Outcome.Done;
+    });
+
+    /// <summary>Stripe の登録のリンクを渡したことを記録する (owner を確かめてから。owner でなければリンクを渡さない)</summary>
+    public Outcome AuditStripeLink(string? session, string shopId, string accountId) => AsOwner(session, shopId, (c, tx, me) =>
+    {
+        Audit(c, tx, shopId, me, "stripe.link", new { account = accountId });
+        return Outcome.Done;
+    });
+
     /// <summary>招待を作る。リンクのトークンを返す (DB にはハッシュだけ。7 日・1 回きり)</summary>
     public (Outcome Outcome, string? Token) CreateInvite(string? session, string shopId, string? email, string? role)
     {
