@@ -268,32 +268,27 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         return c.Query<TextRow>("SELECT id AS Value FROM stripe_account WHERE shopId = @shopId ORDER BY rowid", new { shopId }).Select(r => r.Value).ToList();
     }
 
-    /// <summary>noren が作った全部の連結アカウント (手数料の請求書を出す相手)</summary>
-    public HashSet<string> AllStripeAccounts()
+    /// <summary>noren が作った全部の連結アカウントと、行を入れた時刻 (ミリ秒)。手数料の請求書を出す相手</summary>
+    public List<(string Id, long CreatedAt)> AllStripeAccounts()
     {
         using var c = control.Open();
-        return c.Query<TextRow>("SELECT id AS Value FROM stripe_account").Select(r => r.Value).ToHashSet(StringComparer.Ordinal);
+        return c.Query<AccountRow>("SELECT id AS Id, createdAt AS CreatedAt FROM stripe_account ORDER BY rowid").Select(r => (r.Id, r.CreatedAt)).ToList();
     }
 
-    /// <summary>一番古い連結アカウントを入れた時刻 (ミリ秒)。無ければ null。手数料の請求書はこの月から扱う</summary>
-    public long? FirstStripeAccountAt()
+    /// <summary>手数料の請求書を出し終えた (アカウント, 月 yyyy-MM)。本番とテストのキーで別</summary>
+    public HashSet<(string Account, string Month)> FeeInvoicesDone(bool live)
     {
         using var c = control.Open();
-        return c.ExecuteScalar<long?>("SELECT min(createdAt) FROM stripe_account");
+        return c.Query<AccountMonthRow>("SELECT account AS Account, month AS Month FROM fee_invoice WHERE live = @live", new { live = live ? 1 : 0 })
+            .Select(r => (r.Account, r.Month)).ToHashSet();
     }
 
-    /// <summary>手数料の請求書を出し終えた月 (yyyy-MM)</summary>
-    public HashSet<string> FeeMonthsDone()
+    /// <summary>(アカウント, 月) を済みにする (重なった 2 つのプロセスが書いても 1 行)</summary>
+    public void MarkFeeInvoiceDone(string account, string month, bool live)
     {
         using var c = control.Open();
-        return c.Query<TextRow>("SELECT month AS Value FROM fee_invoice_month").Select(r => r.Value).ToHashSet(StringComparer.Ordinal);
-    }
-
-    /// <summary>月を済みにする (二度目は何もしない)</summary>
-    public void MarkFeeMonthDone(string month)
-    {
-        using var c = control.Open();
-        c.Execute("INSERT OR IGNORE INTO fee_invoice_month (month, doneAt) VALUES (@month, @now)", new { month, now = Clock.Now() });
+        c.Execute("INSERT OR IGNORE INTO fee_invoice (account, month, live, doneAt) VALUES (@account, @month, @live, @now)",
+            new { account, month, live = live ? 1 : 0, now = Clock.Now() });
     }
 
     public ShopLookup Find(HttpRequest request) =>
@@ -352,4 +347,16 @@ public sealed class ShopException(string message) : Exception(message);
 sealed class TextRow
 {
     public string Value { get; set; } = "";
+}
+
+sealed class AccountRow
+{
+    public string Id { get; set; } = "";
+    public long CreatedAt { get; set; }
+}
+
+sealed class AccountMonthRow
+{
+    public string Account { get; set; } = "";
+    public string Month { get; set; } = "";
 }

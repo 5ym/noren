@@ -5,8 +5,8 @@ using Noren.Data;
 namespace Noren.Services;
 
 /// <summary>
-/// 手数料の適格請求書 (saas。docs/saas.md の「PR 15b」)。連結アカウントごとに月 1 枚、集めた手数料の請求書を Stripe の Invoicing と税率で出し、
-/// 返した手数料は元の月の請求書への credit note にする。請求書と credit note は Stripe だけが持ち、noren が持つのは済んだ月 (fee_invoice_month) だけ。
+/// 手数料の適格請求書 (saas。docs/saas.md の「PR 15b」)。連結アカウントごとに月 1 枚、集めた手数料の請求書を Stripe の Invoicing と決まった税率で出し、
+/// 返した手数料は元の月の請求書への credit note にする。請求書と credit note は Stripe だけが持ち、noren が持つのは済んだ (アカウント, 月) (fee_invoice) だけ。
 /// 何度回しても Stripe の状態を見て足りないものだけを作る
 /// </summary>
 public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxId, string TaxRate) config, ILogger<FeeInvoices> log)
@@ -18,7 +18,7 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
 
     readonly SemaphoreSlim gate = new(1, 1);
 
-    /// <summary>このアカウント・月で続けられない (ログに出して、その月を済みにしない)</summary>
+    /// <summary>このアカウント・月で続けられない (ログに出して、その (アカウント, 月) を済みにしない)</summary>
     sealed class Stop(string message) : Exception(message);
 
     /// <summary>日本時間の月の初め</summary>
@@ -27,20 +27,19 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
     static string Name(DateTimeOffset start) => start.ToString("yyyy-MM", CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// 扱う月 (古い順)。一番古い連結アカウントの月から、扱える最後の月まで。月 M は M の次の月の 2 日 0 時 (日本時間) から扱える
+    /// アカウントの扱う月 (古い順)。行を入れた月の前の月 (時計のずれの守り) から、扱える最後の月まで。月 M は M の次の月の 2 日 0 時 (日本時間) から扱える
     /// </summary>
-    public static List<DateTimeOffset> Months(long? firstAccountAt, DateTimeOffset now)
+    public static List<DateTimeOffset> Months(long accountCreatedAt, DateTimeOffset now)
     {
         var months = new List<DateTimeOffset>();
-        if (firstAccountAt is not { } first) return months;
-        var f = DateTimeOffset.FromUnixTimeMilliseconds(first).ToOffset(Jst);
+        var f = DateTimeOffset.FromUnixTimeMilliseconds(accountCreatedAt).ToOffset(Jst);
         var lastDay = now.ToOffset(Jst).AddDays(-1);
         var last = MonthStart(lastDay.Year, lastDay.Month).AddMonths(-1);
-        for (var m = MonthStart(f.Year, f.Month); m <= last; m = m.AddMonths(1)) months.Add(m);
+        for (var m = MonthStart(f.Year, f.Month).AddMonths(-1); m <= last; m = m.AddMonths(1)) months.Add(m);
         return months;
     }
 
-    /// <summary>1 回まわす。済んだ月の数を返す (テスト)。同時には 1 つだけ</summary>
+    /// <summary>1 回まわす。済んだ (アカウント, 月) の数を返す (テスト)。同時には 1 つだけ</summary>
     public async Task<int> Run(DateTimeOffset now, CancellationToken ct = default)
     {
         await gate.WaitAsync(ct);
@@ -53,6 +52,9 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
             gate.Release();
         }
     }
+
+    static bool Failed(Exception e, CancellationToken ct) =>
+        e is Stop or StripeException or HttpRequestException || e is TaskCanceledException && !ct.IsCancellationRequested;
 
     async Task<int> RunLocked(DateTimeOffset now, CancellationToken ct)
     {
@@ -67,83 +69,53 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
                 || rate["percentage"]?.GetValue<decimal>() != 10m || rate.Str("country") != "JP" || rate.Str("tax_type") != "jct")
                 throw new Stop("STRIPE_INVOICE_TAX_RATE が日本の消費税 10% の税込みの税率 (有効) ではありません");
         }
-        catch (Exception e) when (e is Stop or StripeException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+        catch (Exception e) when (Failed(e, ct))
         {
             log.LogError("[fee-invoice] 設定を確かめられないので請求書を出しません: {Message}", e.Message);
             return 0;
         }
-        var done = shops.FeeMonthsDone();
-        var known = shops.AllStripeAccounts();
+        var live = StripeApi.LiveKey;
+        // 済んだ印は回のはじめに読む (重なったプロセスが後で書いた印は次の回で効く)
+        var done = shops.FeeInvoicesDone(live);
+        var accounts = shops.AllStripeAccounts();
+        var known = accounts.Select(a => a.Id).ToHashSet(StringComparer.Ordinal);
+        var months = new Dictionary<string, Collected>(StringComparer.Ordinal);
         var invoices = new Dictionary<string, List<JsonObject>>(StringComparer.Ordinal);
-        var failed = new HashSet<string>(StringComparer.Ordinal);
-        var earlierDone = true;
         var marked = 0;
-        foreach (var start in Months(shops.FirstStripeAccountAt(), now))
+        foreach (var (account, createdAt) in accounts)
         {
-            var month = Name(start);
-            // 本番とテストのキーで別の月 (キーを替えても、別の側の月を済みにしない)
-            var row = StripeApi.LiveKey ? month : "test:" + month;
-            if (done.Contains(row)) continue;
-            Dictionary<string, long> fees;
-            Dictionary<(string Account, string Month), long> refunds;
-            try
+            foreach (var start in Months(createdAt, now))
             {
-                (fees, refunds) = await Collected(start, known, ct);
-            }
-            catch (Exception e) when (e is StripeException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-            {
-                // 月の手数料を読めなければ、その月から後は次の回
-                log.LogError("[fee-invoice] {Month} の手数料を Stripe から読めませんでした: {Message}", month, e.Message);
-                return marked;
-            }
-            var ok = true;
-            foreach (var account in fees.Keys.Concat(refunds.Keys.Select(k => k.Account)).Distinct().Order(StringComparer.Ordinal))
-            {
-                // 前の月でエラーになったアカウントは、後の月を扱わない (その月は済みにしない)
-                if (failed.Contains(account))
-                {
-                    ok = false;
-                    continue;
-                }
-                var stage = "請求書";
+                var month = Name(start);
+                if (done.Contains((account, month))) continue;
                 try
                 {
-                    if (fees.GetValueOrDefault(account) > 0) await Invoice(account, month, start, fees[account], invoices, ct);
-                    stage = "credit note";
-                    foreach (var ((a, k), amount) in refunds.OrderBy(r => r.Key.Month, StringComparer.Ordinal))
-                    {
-                        if (a == account) await Credit(account, k, month, amount, invoices, ct);
-                    }
+                    if (!months.TryGetValue(month, out var collected)) months[month] = collected = await Collect(start, known, ct);
+                    await Account(account, month, start, collected, invoices, ct);
                 }
-                catch (Exception e) when (e is Stop or StripeException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
+                catch (Exception e) when (Failed(e, ct))
                 {
-                    log.LogError("[fee-invoice] {Account} の {Month} の{Stage}を出せませんでした: {Message}", account, month, stage, e.Message);
-                    failed.Add(account);
-                    ok = false;
+                    // このアカウントの後の月は次の回 (ほかのアカウントは続ける)
+                    log.LogError("[fee-invoice] {Account} の {Month} を出せませんでした: {Message}", account, month, e.Message);
+                    break;
                 }
-            }
-            // 前の月が全部済んでいて、この月の全部のアカウントが済んだときだけ (止まっていた月は、直せば次の回で出る)
-            if (ok && earlierDone)
-            {
-                shops.MarkFeeMonthDone(row);
+                shops.MarkFeeInvoiceDone(account, month, live);
                 marked++;
             }
-            else earlierDone = false;
         }
         return marked;
     }
 
-    /// <summary>
-    /// 月の手数料 (アカウントごとの元の額の和) と、月に返した手数料 (アカウントと手数料の月ごとの和)。noren の連結アカウントでないものは飛ばす
-    /// </summary>
-    async Task<(Dictionary<string, long>, Dictionary<(string, string), long>)> Collected(DateTimeOffset start, HashSet<string> known, CancellationToken ct)
+    /// <summary>月の手数料 (アカウントごとの元の額の和) と、月に返した手数料 (アカウントと手数料の月ごとの和)。noren の連結アカウントでない・円でないものは飛ばす</summary>
+    sealed record Collected(Dictionary<string, long> Fees, Dictionary<(string Account, string Month), long> Refunds);
+
+    async Task<Collected> Collect(DateTimeOffset start, HashSet<string> known, CancellationToken ct)
     {
         var range = $"created[gte]={start.ToUnixTimeSeconds()}&created[lt]={start.AddMonths(1).ToUnixTimeSeconds()}";
         var fees = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var fee in await stripe.ListAll("v1/application_fees", range, ct))
         {
-            if (fee.Str("account") is not { } account || !known.Contains(account)) continue;
-            if (fee.Str("currency") != "jpy") throw new StripeException($"Stripe: 円でない手数料があります ({fee.Str("id")})", 200);
+            if (fee.Str("account") is not { } account || !known.Contains(account) || fee.Str("currency") != "jpy") continue;
             fees[account] = fees.GetValueOrDefault(account) + (fee.Long("amount") ?? 0);
         }
         var refunds = new Dictionary<(string, string), long>();
@@ -151,13 +123,27 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
         {
             // source は手数料の返金 (fee_refund)、その fee が手数料
             var fee = bt["source"]?["fee"] as JsonObject ?? throw new StripeException($"Stripe: 返金の手数料を読めません ({bt.Str("id")})", 200);
-            if (fee.Str("account") is not { } account || !known.Contains(account)) continue;
-            if (bt.Str("currency") != "jpy") throw new StripeException($"Stripe: 円でない返金があります ({bt.Str("id")})", 200);
+            if (fee.Str("account") is not { } account || !known.Contains(account) || fee.Str("currency") != "jpy") continue;
             var created = DateTimeOffset.FromUnixTimeSeconds(fee.Long("created") ?? 0).ToOffset(Jst);
             var key = (account, Name(MonthStart(created.Year, created.Month)));
             refunds[key] = refunds.GetValueOrDefault(key) + Math.Abs(bt.Long("amount") ?? 0);
         }
-        return (fees, refunds);
+        return new(fees, refunds);
+    }
+
+    /// <summary>(アカウント, 月) の請求書・残高・credit note。例外なら済みにしない</summary>
+    async Task Account(string account, string month, DateTimeOffset start, Collected collected, Dictionary<string, List<JsonObject>> cache, CancellationToken ct)
+    {
+        var fee = collected.Fees.GetValueOrDefault(account);
+        var refunds = collected.Refunds.Where(r => r.Key.Account == account && r.Value > 0).OrderBy(r => r.Key.Month, StringComparer.Ordinal).ToList();
+        if (fee <= 0 && refunds.Count == 0) return;
+        await stripe.AddCustomerConfiguration(account, ct);
+        if (fee > 0)
+        {
+            await Invoice(account, month, start, fee, cache, ct);
+            await ResetBalance(account, ct);
+        }
+        foreach (var ((_, feeMonth), amount) in refunds) await Credit(account, feeMonth, month, amount, cache, ct);
     }
 
     /// <summary>アカウントの請求書 (回ごとに 1 回読み、この回で作った・進めたものは手元で替える)</summary>
@@ -176,15 +162,22 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
         list.Add(invoice);
     }
 
+    /// <summary>
+    /// 月の請求書 (draft・open・paid。void・uncollectible は無いものとみなす)。2 枚以上なら paid の中で、無ければ全部の中で一番古いもの
+    /// (重なった 2 つのプロセスが同じものを選ぶ)
+    /// </summary>
+    static JsonObject? Pick(List<JsonObject> list, string month)
+    {
+        var found = list.Where(i => MetaOf(i, FeeMonthKey) == month && i.Str("status") is "draft" or "open" or "paid").ToList();
+        var paid = found.Where(i => i.Str("status") == "paid").ToList();
+        return (paid.Count > 0 ? paid : found).OrderBy(i => i.Long("created") ?? 0).ThenBy(i => i.Str("id"), StringComparer.Ordinal).FirstOrDefault();
+    }
+
     /// <summary>アカウントの月の請求書を、Stripe の今の状態から続けて支払い済み (paid_out_of_band) まで進める</summary>
     async Task Invoice(string account, string month, DateTimeOffset start, long amount, Dictionary<string, List<JsonObject>> cache, CancellationToken ct)
     {
-        await stripe.AddCustomerConfiguration(account, ct);
         var list = await InvoicesOf(account, cache, ct);
-        var mine = list.Where(i => MetaOf(i, FeeMonthKey) == month).ToList();
-        var found = mine.Where(i => i.Str("status") != "void").ToList();
-        if (found.Count > 1) throw new Stop("同じ月の請求書が 2 枚以上あります (Stripe で直してください)");
-        var invoice = found.SingleOrDefault();
+        var invoice = Pick(list, month);
         if (invoice is null)
         {
             invoice = await stripe.Post("v1/invoices", [
@@ -193,56 +186,67 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
                 new("collection_method", "charge_automatically"),
                 new("auto_advance", "false"),
                 new("account_tax_ids[0]", config.TaxId),
-                new("pending_invoice_items_behavior", "exclude"),
+                new("discounts", ""),
                 new($"metadata[{FeeMonthKey}]", month),
                 new("footer", "この手数料は決済のときにお支払い済みです。"),
-            ], $"noren-fee-invoice-v1-{account}-{month}-{mine.Count}", ct);
+            ], $"noren-fee-invoice-v1-{account}-{month}", ct);
             Replace(list, invoice);
         }
-        var id = invoice.Str("id") ?? throw new StripeException("Stripe: 請求書の id がありません", 200);
+        var id = Uri.EscapeDataString(invoice.Str("id") ?? throw new StripeException("Stripe: 請求書の id がありません", 200));
+        if (invoice.Str("status") == "draft" && (invoice["lines"]?["data"] as JsonArray)?.Count is null or 0)
+        {
+            invoice = await stripe.Post($"v1/invoices/{id}/add_lines", [
+                new("lines[0][price_data][currency]", "jpy"),
+                new("lines[0][price_data][product_data][name]", $"プラットフォーム手数料 ({month})"),
+                new("lines[0][price_data][unit_amount]", amount.ToString(CultureInfo.InvariantCulture)),
+                new("lines[0][quantity]", "1"),
+                new("lines[0][tax_rates][0]", config.TaxRate),
+                new("lines[0][period][start]", start.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
+                new("lines[0][period][end]", (start.AddMonths(1).ToUnixTimeSeconds() - 1).ToString(CultureInfo.InvariantCulture)),
+            ], $"noren-fee-lines-v1-{invoice.Str("id")}", ct);
+            Replace(list, invoice);
+        }
         if (invoice.Str("status") == "draft")
         {
-            if ((invoice["lines"]?["data"] as JsonArray)?.Count is null or 0)
-            {
-                invoice = await stripe.Post($"v1/invoices/{Uri.EscapeDataString(id)}/add_lines", [
-                    new("lines[0][price_data][currency]", "jpy"),
-                    new("lines[0][price_data][product_data][name]", $"プラットフォーム手数料 ({month})"),
-                    new("lines[0][price_data][unit_amount]", amount.ToString(CultureInfo.InvariantCulture)),
-                    new("lines[0][quantity]", "1"),
-                    new("lines[0][tax_rates][0]", config.TaxRate),
-                    new("lines[0][period][start]", start.ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture)),
-                    new("lines[0][period][end]", (start.AddMonths(1).ToUnixTimeSeconds() - 1).ToString(CultureInfo.InvariantCulture)),
-                ], $"noren-fee-lines-v1-{id}", ct);
-                Replace(list, invoice);
-            }
-            // 税込みの税率なので総額が手数料の和 (違う下書きは運用者が直す)
-            if (invoice.Long("total") != amount)
-                throw new Stop($"下書きの請求書 {id} の総額 ({invoice.Long("total")}) が手数料の和 ({amount}) と違います (Stripe で下書きを消してください)");
-        }
-        // 下書きは確定と支払い済み (paid_out_of_band) を 1 回で (確定だけをすると、¥50 未満の請求書を Stripe が顧客の残高から払ったことにする)
-        if (invoice.Str("status") is "draft" or "open")
-        {
-            invoice = await stripe.Post($"v1/invoices/{Uri.EscapeDataString(id)}/pay", [new("paid_out_of_band", "true")], ct: ct);
+            invoice = await stripe.Post($"v1/invoices/{id}/finalize", [new("auto_advance", "false")], ct: ct);
             Replace(list, invoice);
         }
+        // 手数料は決済のときに取ってあるので、Stripe の外で払ったことにする (お金は動かない)
+        if (invoice.Str("status") == "open")
+        {
+            invoice = await stripe.Post($"v1/invoices/{id}/pay", [new("paid_out_of_band", "true")], ct: ct);
+            Replace(list, invoice);
+        }
+        // 支払いは status だけで見る (今の API の版の請求書には paid_out_of_band が無い。内訳は残高を 0 に戻して揃える)
         if (invoice.Str("status") != "paid")
-            throw new Stop($"請求書 {id} が {invoice.Str("status")} です (Stripe で直してください)");
-        // Stripe の外で払ったことになっていて、顧客の残高に触れていないこと (違えば運用者が確かめて月の行を足す)
-        if (invoice["paid_out_of_band"]?.GetValue<bool>() != true || invoice.Long("starting_balance") != invoice.Long("ending_balance"))
-            throw new Stop($"請求書 {id} が Stripe の外での支払いになっていないか、顧客の残高が動いています (Stripe で確かめてください)");
+            throw new Stop($"請求書 {invoice.Str("id")} が {invoice.Str("status")} のままです");
     }
 
-    /// <summary>月 K の手数料のうち月 M に返した分の credit note を、K の請求書に 1 枚 (まだ無ければ)</summary>
+    /// <summary>
+    /// 顧客の残高を 0 に戻す (¥50 未満の請求書は確定のときに Stripe が残高の借りで払ったことにし、その額が次の請求書に載るため)。
+    /// 鍵は読んだ取引の数 (並び順に依らない。重なった 2 つのプロセスは同じ鍵になる)
+    /// </summary>
+    async Task ResetBalance(string account, CancellationToken ct)
+    {
+        var path = $"v1/customers/{Uri.EscapeDataString(account)}/balance_transactions";
+        var all = await stripe.ListAll(path, "", ct);
+        var balance = all.Sum(t => t.Long("amount") ?? 0);
+        if (balance == 0) return;
+        await stripe.Post(path, [
+            new("amount", (-balance).ToString(CultureInfo.InvariantCulture)),
+            new("currency", "jpy"),
+            new("description", "手数料の請求書の残高を戻す (noren)"),
+        ], $"noren-fee-balance-v1-{account}-{all.Count}", ct);
+    }
+
+    /// <summary>月 K の手数料のうち月 M に返した分の credit note を、K の支払い済みの請求書に 1 枚 (まだ無ければ)</summary>
     async Task Credit(string account, string feeMonth, string month, long amount, Dictionary<string, List<JsonObject>> cache, CancellationToken ct)
     {
-        if (amount <= 0) return;
         var list = await InvoicesOf(account, cache, ct);
-        var invoice = list.SingleOrDefault(i => MetaOf(i, FeeMonthKey) == feeMonth && i.Str("status") == "paid")
-            ?? throw new Stop($"{feeMonth} の支払い済みの請求書がありません");
+        var invoice = Pick(list, feeMonth) is { } i && i.Str("status") == "paid" ? i : throw new Stop($"{feeMonth} の支払い済みの請求書がありません");
         var id = invoice.Str("id")!;
         var notes = await stripe.ListAll("v1/credit_notes", $"invoice={Uri.EscapeDataString(id)}", ct);
-        var mine = notes.Where(n => MetaOf(n, RefundMonthKey) == month).ToList();
-        if (mine.Any(n => n.Str("status") != "void")) return;
+        if (notes.Any(n => MetaOf(n, RefundMonthKey) == month && n.Str("status") != "void")) return;
         var amountText = amount.ToString(CultureInfo.InvariantCulture);
         await stripe.Post("v1/credit_notes", [
             new("invoice", id),
@@ -250,33 +254,49 @@ public sealed class FeeInvoices(Shops shops, StripePlatform stripe, (string TaxI
             new("out_of_band_amount", amountText),
             new("email_type", "none"),
             new($"metadata[{RefundMonthKey}]", month),
-        ], $"noren-fee-credit-v1-{id}-{month}-{mine.Count}", ct);
+        ], $"noren-fee-credit-v1-{id}-{month}", ct);
     }
 
     /// <summary>店に見せる請求書と credit note の 1 行</summary>
     public sealed record Statement(string Kind, string Label, long Amount, long Created, string? Pdf);
 
     /// <summary>
-    /// 店の全部の連結アカウント (替えた前のものも) の、支払い済みの請求書と credit note (取り消したものは出さない)。新しい順。
-    /// 画面を開いたときだけ Stripe から読む
+    /// 店の全部の連結アカウント (替えた前のものも) の、支払い済みの請求書と credit note (取り消したものは出さない。直近 24 件ずつ)。新しい順。
+    /// 画面を開いたときだけ Stripe から読む。取れなかったアカウントの数も返す (そのアカウントだけを飛ばす。キーを替えて引けない古いアカウントで一覧が止まらないため)
     /// </summary>
-    public async Task<List<Statement>> Statements(string shopId, CancellationToken ct = default)
+    public async Task<(List<Statement> Rows, int Failed)> Statements(string shopId, CancellationToken ct = default)
     {
         var rows = new List<Statement>();
+        var failed = 0;
         foreach (var account in shops.StripeAccountsOf(shopId))
         {
-            var a = Uri.EscapeDataString(account);
-            var invoices = await stripe.Get($"v1/invoices?customer_account={a}&status=paid&limit=24", ct);
-            foreach (var i in (invoices["data"] as JsonArray ?? []).OfType<JsonObject>())
-                rows.Add(new("請求書", MetaOf(i, FeeMonthKey) ?? i.Str("number") ?? "", i.Long("total") ?? 0, i.Long("created") ?? 0, i.Str("invoice_pdf")));
-            var notes = await stripe.Get($"v1/credit_notes?customer_account={a}&limit=24", ct);
-            foreach (var n in (notes["data"] as JsonArray ?? []).OfType<JsonObject>())
+            try
             {
-                if (n.Str("status") == "void") continue;
-                rows.Add(new("返還", MetaOf(n, RefundMonthKey) ?? n.Str("number") ?? "", n.Long("total") ?? 0, n.Long("created") ?? 0, n.Str("pdf")));
+                rows.AddRange(await StatementsOf(account, ct));
+            }
+            catch (Exception e) when (Failed(e, ct))
+            {
+                log.LogWarning("[fee-invoice] {Account} の請求書を Stripe から取れませんでした: {Message}", account, e.Message);
+                failed++;
             }
         }
-        return [.. rows.OrderByDescending(r => r.Created)];
+        return ([.. rows.OrderByDescending(r => r.Created)], failed);
+    }
+
+    async Task<List<Statement>> StatementsOf(string account, CancellationToken ct)
+    {
+        var rows = new List<Statement>();
+        var a = Uri.EscapeDataString(account);
+        var invoices = await stripe.Get($"v1/invoices?customer_account={a}&status=paid&limit=24", ct);
+        foreach (var i in (invoices["data"] as JsonArray ?? []).OfType<JsonObject>())
+            rows.Add(new("請求書", MetaOf(i, FeeMonthKey) ?? i.Str("number") ?? "", i.Long("total") ?? 0, i.Long("created") ?? 0, i.Str("invoice_pdf")));
+        var notes = await stripe.Get($"v1/credit_notes?customer_account={a}&limit=24", ct);
+        foreach (var n in (notes["data"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (n.Str("status") == "void") continue;
+            rows.Add(new("返還", MetaOf(n, RefundMonthKey) ?? n.Str("number") ?? "", n.Long("total") ?? 0, n.Long("created") ?? 0, n.Str("pdf")));
+        }
+        return rows;
     }
 }
 

@@ -434,8 +434,8 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - **残高を 0 に戻す**: ¥50 (円の最小の請求額) 未満の請求書は、確定のときに Stripe が顧客の残高の借りで払ったことにし、その額が A の次の請求書に載る。なので請求書のあと毎回 `GET /v1/customers/A/balance_transactions` (アカウントの id をそのまま使える。全部のページ) の `amount` の和 (残高) を読み、0 でなければ `POST /v1/customers/A/balance_transactions` (`amount` = 和の符号を替えたもの・`currency=jpy`) で戻す。鍵 `noren-fee-balance-v1-<A>-<読んだ取引の数>` (並び順に依らない)。請求書の総額と税は変わらない (支払いの内訳だけ)。A の顧客の残高を使うものは noren のほかに無い
 - **credit note** ((A, K) の請求書 I に、M に返した R_K): `GET /v1/credit_notes?invoice=<I>` (全部のページ) に `status` が `void` でなく `metadata[noren_refund_month]` が M のものが無いときだけ、`POST /v1/credit_notes` (`invoice`・`amount` = `out_of_band_amount` = R_K (税込みの総額。Stripe が税に割る)・`email_type=none`・`metadata[noren_refund_month]=M`)。鍵 `noren-fee-credit-v1-<I>-<M>`。作ると決まる
 - **失敗**: エラーはログ (アカウント・月・段階・Stripe の言葉) で、その (A, M) は済みにしない。次の回で Stripe の状態から続きをする (探す・行が無い・`paid` でない・credit note が無いものだけをする。鍵つきの失敗は Stripe が 24 時間同じ答えを返すことがあり、遅れるだけ)。ログには Stripe のエラーの `code` も出す。ずっと失敗するアカウント (閉じたなど) は毎日ログを出し続け、ほかのアカウントは止めない
-- **店に見せる** (`/admin/payments`。開いたときだけ): 店の `stripe_account` の全部の行 (替えた前のアカウントも) ごとに `GET /v1/invoices?customer_account=<A>&status=paid&limit=24` と `GET /v1/credit_notes?customer_account=<A>&limit=24` (`void` は出さない) を読み、月と金額と PDF (`invoice_pdf`・`pdf`) のリンクを出す (「PDF を保存してください」)。取れなければ「Stripe から請求書を取れませんでした」。noren はメールを送らない
-- 運用者がすること (deploy.md): 税率と税 ID を作って設定に入れる・請求書の設定 (会社名・住所・顧客へのメールを切る)・制限付きキーの権限。サンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードのアカウントに customer の構成を足せること・¥50 未満の請求書のあとに顧客の残高が 0 に戻ること・credit note の総額が R_K になり PDF に税率ごとの税が出ること・手数料の返金 (PR 15 の道とダッシュボードの道) がみな `application_fee_refund` の残高の取引になることを確かめる (作るのを止めない)
+- **店に見せる** (`/admin/payments`。開いたときだけ): 店の `stripe_account` の全部の行 (替えた前のアカウントも) ごとに `GET /v1/invoices?customer_account=<A>&status=paid&limit=24` と `GET /v1/credit_notes?customer_account=<A>&limit=24` (`void` は出さない。直近 24 件ずつ。アカウントごとに取れなければそのアカウントだけ「取れませんでした」) を読み、月と金額と PDF (`invoice_pdf`・`pdf`) のリンクを出す (「PDF を保存してください」)。取れなければ「Stripe から請求書を取れませんでした」。noren はメールを送らない
+- 運用者がすること (deploy.md): 税率と税 ID を作って設定に入れる・請求書の設定 (会社名・住所・顧客へのメールを切る)・制限付きキーの権限。サンドボックス (テストモードでは Accounts v2 の customer の構成を試せない) で、フルのダッシュボードのアカウントに customer の構成を足せること・¥50 未満の請求書のあとに顧客の残高が 0 に戻り、その請求書にも credit note を出せること・credit note の総額が R_K になり PDF に税率ごとの税が出ること・手数料の返金 (PR 15 の道とダッシュボードの道) がみな `application_fee_refund` の残高の取引になることを確かめる (作るのを止めない)
 
 要確認 (税理士。作るのを止めない):
 
@@ -502,7 +502,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 方向: 店ごとの SQLite (`SHOPS_DIR/<shopId>/`) と、店をまたぐものだけの共通の SQLite (`CONTROL_DB_PATH`)。セルフホストの DB がそのまま店 1 つ分。足りなくなったら PostgreSQL (Npgsql) へ。
 
-- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`fee_invoice_month`・`usage`・`audit`。形の変更は第 1 段の決まり
+- control の表: `shop`・`shop_slug`・`shop_domain`・`admin_user`・`member`・`invite`・`buyer`・`buyer_identity`・`buyer_consent`・`provision_log` (3 年残す)・`login_challenge` (まちがいの数もここで数える)・`login_ticket`・`session`・`stripe_account`・`fee_invoice`・`usage`・`audit`。形の変更は第 1 段の決まり
 - **一度使った slug は別の店に渡さない** (印刷した QR と古いリンクが他人の店へ行くため)。`shop_domain` は UNIQUE で、正式なものは店に 1 つ
 - `stripe_account` の id は UNIQUE で行を消さない (古いアカウントのイベントからも店を引くため)。入れるのはプラットフォームが作った id だけ。control の `session` は id をトークンのハッシュで持ち、**ハッシュ・今の店・種類 (管理か買う人か) の 3 つで引く**。役は控えに写さず毎回 `member` から引く
 - `single` は買う人のログインを開いたときだけ `DB_PATH` の横に `control.db` を作る。DataProtection の鍵 (店の SMTP のパスワードを包む) は Secret の証明書で包む。証明書も別にバックアップし、替えるときは古いものを `UnprotectKeysWithAnyCertificate` に残す
