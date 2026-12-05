@@ -203,9 +203,9 @@ public class OidcLoginTests
             var b = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
             b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Logging.ClearProviders();
-            b.Services.AddSingleton(f.Db);
-            b.Services.AddSingleton(f.Products);
-            b.Services.AddSingleton<Sessions>();
+            // アプリと同じく、店のデータは今の店 (SingleShop) からリクエストごとに作る
+            b.Host.UseDefaultServiceProvider(o => { o.ValidateScopes = true; o.ValidateOnBuild = true; });
+            b.Services.AddNorenShop(new SingleShop(f.Db, Path.Combine(f.Dir, "products")));
             b.Services.AddNorenOidc(new OidcConfig { Issuer = idp.Issuer, ClientId = ClientId, ClientSecret = ClientSecret });
             var app = b.Build();
             app.UseAuthentication();
