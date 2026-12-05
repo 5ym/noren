@@ -83,6 +83,11 @@ public static class AppHost
             ["SHOP_MAIL_TO"] = "shop@example.test",
             ["NOTIFY_WEBHOOK_URL"] = $"{Side.Url}/hooks/notify",
             ["BUYER_LOGIN"] = "email",
+            // 買う人の OIDC も同じ偽 IdP に向ける。管理者のロールが載ったトークンでも買う人にしかならないことを確かめる
+            ["BUYER_OIDC_ISSUER"] = Side.Issuer,
+            ["BUYER_OIDC_CLIENT_ID"] = Side.ClientId,
+            ["BUYER_OIDC_CLIENT_SECRET"] = Side.ClientSecret,
+            ["BUYER_OIDC_NAME"] = "テスト IdP",
         };
         foreach (var (k, v) in env) start.Environment[k] = v;
         Console.WriteLine($"[e2e] 偽 IdP/SMTP を上げた。.NET のアプリを {Url} で起動する");

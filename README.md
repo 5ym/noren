@@ -117,6 +117,7 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `NOTIFY_WEBHOOK_URL`                                      | Mattermost / Slack の incoming webhook                                                                                                     |
 | `BUYER_LOGIN` | `email` で買う人のログイン (`/me`。メールのコードかリンクで、そのアドレスの注文を見られる) を開く |
 | `CONTROL_DB_PATH` | 買う人のログインの DB (既定は `DB_PATH` の横の `control.db`) |
+| `BUYER_OIDC_ISSUER` / `BUYER_OIDC_CLIENT_ID` / `BUYER_OIDC_CLIENT_SECRET` / `BUYER_OIDC_NAME` | 買う人の OIDC (`BUYER_LOGIN=email` のときだけ)。戻り先は `<origin>/me/oidc/callback`。IdP のアドレスでは注文とつながず、ログインのあと 10 分のうちにメールのコードでつなぐ |
 | `CLIENT_IP_HEADER` | 前段が必ず付け直す、客の IP のヘッダ (`CF-Connecting-IP` など)。入れたときだけログインのメールに IP ごとの上限をかける |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                |
 | `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く)                                                               |

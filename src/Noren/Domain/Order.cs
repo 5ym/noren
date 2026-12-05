@@ -111,6 +111,8 @@ public sealed record Order
     public string? HandedBy { get; init; }
     /// <summary>Stripe の PaymentIntent。返金のイベントは Session ID を持たないので、これで注文を引く</summary>
     public string? PaymentIntentId { get; init; }
+    /// <summary>注文のときにログインしていた買う人 (control の buyer.key)</summary>
+    public string? BuyerKey { get; init; }
     public IReadOnlyList<OrderItem> Items { get; init; } = [];
 
     /// <summary>会場で渡すもの (物販・チケット) が入っているか</summary>

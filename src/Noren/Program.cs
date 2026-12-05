@@ -26,7 +26,9 @@ var seedShop = shop.Current();
 new Products(seedShop.Db, seedShop.ProductsDir).SeedIfEmpty();
 builder.Services.AddNorenShop(shop);
 builder.Services.AddNorenOidc(OidcConfig.FromEnvironment());
-builder.Services.AddBuyerLogin(BuyerLoginConfig.FromEnvironment());
+var buyerLogin = BuyerLoginConfig.FromEnvironment();
+builder.Services.AddBuyerLogin(buyerLogin);
+builder.Services.AddBuyerOidc(BuyerOidcConfig.FromEnvironment(buyerLogin));
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
 builder.Host.UseDefaultServiceProvider(o =>
 {
@@ -71,6 +73,8 @@ if (!app.Services.GetRequiredService<OidcConfig>().Enabled)
     app.Logger.LogWarning("OIDC_ISSUER / OIDC_CLIENT_ID / OIDC_CLIENT_SECRET が揃っていません。管理画面とスタッフ画面は開けません");
 if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
     app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店全体の上限だけ)");
+if (app.Services.GetRequiredService<BuyerOidcConfig>() is { Configured: true, Enabled: false })
+    app.Logger.LogWarning("BUYER_OIDC_* は BUYER_LOGIN=email のときだけ使います (アドレスをつなぐのにメールの確認が要るため)。買う人の OIDC は閉じています");
 
 app.UseForwardedHeaders();
 // OIDC の戻り (/login/callback) をハンドラが受ける
@@ -88,6 +92,7 @@ else
     app.Logger.LogWarning("zxing-wasm が {Dir} にありません。BarcodeDetector の無い端末では QR を読めません", zxing);
 app.MapPublic();
 app.MapAuth();
+app.MapBuyerOidc();
 app.MapRazorComponents<App>();
 
 app.Run();

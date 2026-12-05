@@ -9,7 +9,7 @@ public sealed class Orders(Db db)
     const string Cols =
         "id AS Id, token AS Token, code AS Code, channel AS Channel, method AS Method, status AS Status, sessionId AS SessionId, " +
         "email AS Email, name AS Name, amount AS Amount, createdAt AS CreatedAt, paidAt AS PaidAt, expiresAt AS ExpiresAt, " +
-        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId";
+        "mailedAt AS MailedAt, handedAt AS HandedAt, handedBy AS HandedBy, paymentIntentId AS PaymentIntentId, buyerKey AS BuyerKey";
 
     const string ItemCols =
         "id AS Id, purchaseId AS PurchaseId, productSlug AS ProductSlug, productName AS ProductName, kind AS Kind, " +
@@ -28,6 +28,8 @@ public sealed class Orders(Db db)
         public string? Name { get; init; }
         /// <summary>作った時点で支払い済み・受け渡し済みにする (会場の現金売り)</summary>
         public string? HandedBy { get; init; }
+        /// <summary>注文のときにログインしていた買う人 (control の buyer.key。docs/saas.md の「PR 7」)</summary>
+        public string? BuyerKey { get; init; }
     }
 
     static List<Order> WithItems(SqliteConnection c, IEnumerable<Order> orders)
@@ -94,8 +96,8 @@ public sealed class Orders(Db db)
         {
             var newId = c.ExecuteScalar<long>(
                 """
-                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy)
-                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy)
+                INSERT INTO purchase (token, code, channel, method, status, email, name, amount, createdAt, paidAt, handedAt, handedBy, buyerKey)
+                VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @BuyerKey)
                 RETURNING id
                 """,
                 new
@@ -112,6 +114,7 @@ public sealed class Orders(Db db)
                     paidAt = input.Status == Status.Paid ? now : (long?)null,
                     handedAt = input.HandedBy is null ? (long?)null : now,
                     input.HandedBy,
+                    input.BuyerKey,
                 }, tx);
             foreach (var i in input.Items)
             {
@@ -227,16 +230,16 @@ public sealed class Orders(Db db)
         new { limit });
 
     /// <summary>
-    /// 買う人の注文の一覧 (docs/saas.md の「PR 6」)。確かめたアドレス (ASCII の小文字) と同じアドレスで、作ってから 1 年以内のもの
-    /// (アドレスの持ち主が替わるため)。決済前は出さない。新しい順
+    /// 買う人の注文の一覧 (docs/saas.md の「PR 6」「PR 7」)。確かめたアドレス (ASCII の小文字) と同じアドレスで作ってから 1 年以内のもの
+    /// (アドレスの持ち主が替わるため) と、ログインして作ったもの (buyerKey が keys のどれか)。決済前は出さない。新しい順
     /// </summary>
-    public IReadOnlyList<Order> ForBuyer(string email, int limit = 300) => Many(
+    public IReadOnlyList<Order> ForBuyer(string? email, IReadOnlyList<string> keys, int limit = 300) => Many(
         $"""
         SELECT {Cols} FROM purchase
-        WHERE lower(email) = @email AND status != 'open' AND createdAt > @since
+        WHERE status != 'open' AND ((@email IS NOT NULL AND lower(email) = @email AND createdAt > @since) OR buyerKey IN @keys)
         ORDER BY createdAt DESC LIMIT @limit
         """,
-        new { email, since = Clock.Now() - (long)TimeSpan.FromDays(365).TotalMilliseconds, limit });
+        new { email, keys, since = Clock.Now() - (long)TimeSpan.FromDays(365).TotalMilliseconds, limit });
 
     /// <summary>ネットの注文で入金待ちの数 (管理画面の見出しに出す)。</summary>
     public long CountPending()

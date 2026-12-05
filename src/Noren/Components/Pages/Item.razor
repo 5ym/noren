@@ -3,6 +3,8 @@
 @inject Products Products
 @inject Checkout Checkout
 @inject NavigationManager Nav
+@inject IServiceProvider Services
+@inject ShopContext Shop
 
 @if (product is null)
 {
@@ -223,6 +225,9 @@
 
     string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
 
+    /// <summary>ログインしている買う人の key。注文をその人に結ぶ (docs/saas.md の「PR 7」)</summary>
+    string? BuyerKey() => Services.GetService<Buyers>()?.Find(Http.Request.Cookies[Buyers.Cookie], Shop.Id)?.Key;
+
     async Task Submit()
     {
         if (product is null) return;
@@ -243,12 +248,12 @@
             var origin = Site.Origin(Http.Request);
             if (act == "reserve")
             {
-                var order = await Checkout.Reserve(product, items, Selection.Contact(Form), origin);
+                var order = await Checkout.Reserve(product, items, Selection.Contact(Form), origin, BuyerKey());
                 target = $"/orders/{order.Token}?new=1";
             }
             else
             {
-                target = await Checkout.Start(product, items, origin);
+                target = await Checkout.Start(product, items, origin, BuyerKey());
             }
         }
         catch (SelectionException e)

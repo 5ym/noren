@@ -36,6 +36,11 @@ public static class Migrations
             );
             DELETE FROM session;
             """),
+        // 版 4: 注文のときにログインしていた買う人 (docs/saas.md の「PR 7」)
+        new("""
+            ALTER TABLE purchase ADD COLUMN buyerKey TEXT;
+            CREATE INDEX purchase_buyer ON purchase(buyerKey);
+            """),
     ];
 
     /// <summary>店をまたぐものの DB (control.db) の変更。docs/saas.md の「PR 6」。i 番目が版 i + 1。</summary>
@@ -68,6 +73,37 @@ public static class Migrations
               createdAt INTEGER NOT NULL,
               expiresAt INTEGER NOT NULL
             );
+            """),
+        // 版 2: 買う人の OIDC (docs/saas.md の「PR 7」)。buyer を作り直してアドレスを無しにでき、店の DB に書く key とまとめ先を足す。
+        // buyer を指す session を先に消すので、外部キーが効いたままでも buyer を消して入れ替えられる (控えはログインし直しになるだけ)
+        new("""
+            DROP TABLE session;
+            CREATE TABLE buyer_new (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              key TEXT NOT NULL UNIQUE DEFAULT (lower(hex(randomblob(16)))),
+              email TEXT UNIQUE,
+              mergedInto INTEGER REFERENCES buyer(id),
+              createdAt INTEGER NOT NULL
+            );
+            INSERT INTO buyer_new (id, email, createdAt) SELECT id, email, createdAt FROM buyer;
+            DROP TABLE buyer;
+            ALTER TABLE buyer_new RENAME TO buyer;
+            CREATE TABLE session (
+              tokenHash TEXT PRIMARY KEY,
+              kind TEXT NOT NULL,
+              shopId TEXT NOT NULL,
+              buyerId INTEGER REFERENCES buyer(id) ON DELETE CASCADE,
+              createdAt INTEGER NOT NULL,
+              expiresAt INTEGER NOT NULL
+            );
+            CREATE TABLE buyer_identity (
+              issuer TEXT NOT NULL,
+              subject TEXT NOT NULL,
+              buyerId INTEGER NOT NULL REFERENCES buyer(id),
+              createdAt INTEGER NOT NULL,
+              PRIMARY KEY (issuer, subject)
+            );
+            ALTER TABLE login_challenge ADD COLUMN linkBuyerId INTEGER;
             """),
     ];
 

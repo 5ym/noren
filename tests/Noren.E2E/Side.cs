@@ -38,6 +38,9 @@ public static partial class Side
     /// <summary>アプリの OIDC の戻り口 (Services/Oidc.cs の CallbackPath)</summary>
     static readonly string Callback = $"{AppHost.Url}/login/callback";
 
+    /// <summary>買う人の OIDC の戻り口 (Services/BuyerOidc.cs の CallbackPath)</summary>
+    static readonly string BuyerCallback = $"{AppHost.Url}/me/oidc/callback";
+
     static readonly RSA Key = RSA.Create(2048);
     const string Kid = "e2e";
 
@@ -177,7 +180,8 @@ public static partial class Side
             case "/idp/authorize":
                 {
                     // 戻す先はアプリの戻り口だけ。違う redirect_uri は本物の IdP と同じく断る (送られてきた値へは飛ばさない)
-                    if (q["redirect_uri"] != Callback)
+                    var back = q["redirect_uri"] == Callback ? Callback : q["redirect_uri"] == BuyerCallback ? BuyerCallback : null;
+                    if (back is null)
                     {
                         await Json(http, new { error = "invalid_request", error_description = "bad redirect_uri" }, 400);
                         return;
@@ -192,7 +196,7 @@ public static partial class Side
                     // 画面は出さない。すぐ code を持って戻す
                     var code = Guid.NewGuid().ToString("N");
                     Codes[code] = (q["nonce"].ToString(), NextRole, q["code_challenge"].ToString());
-                    http.Response.Redirect($"{Callback}?code={code}&state={state.Value}");
+                    http.Response.Redirect($"{back}?code={code}&state={state.Value}");
                     return;
                 }
             case "/idp/token" when HttpMethods.IsPost(req.Method):

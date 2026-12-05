@@ -61,7 +61,7 @@ public class MigrationsTests
         }
         _ = new Db(t.File);
         using var after = t.Open();
-        await Assert.That(Migrations.Version(after)).IsEqualTo(3);
+        await Assert.That(Migrations.Version(after)).IsEqualTo(Migrations.Shop.Count);
         await Assert.That(after.ExecuteScalar<long>("SELECT COUNT(*) FROM session")).IsEqualTo(0);
         await Assert.That(Tables(after)).Contains("login");
     }
