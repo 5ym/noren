@@ -34,7 +34,7 @@ public sealed class Admins(Db control)
         _ => "スタッフ",
     };
 
-    static bool FixedEquals(string a, string b) =>
+    internal static bool FixedEquals(string a, string b) =>
         CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(a), Encoding.UTF8.GetBytes(b));
 
     /// <summary>IdP で確かめた人を作るか引き、表示名を今のものに書き替える。id を返す</summary>
@@ -208,6 +208,20 @@ public sealed class Admins(Db control)
         return (BinaryPrimitives.ReadUInt32BigEndian(hash) % 1_000_000).ToString("D6", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// 最初の owner の招待を作る (呼ぶ側のトランザクションの中で。プラットフォームの管理者が店を作るとき。docs/saas.md の「PR 12b」)。
+    /// 役は owner で宛先は空 (店の owner が作る招待は Normalize を通るアドレスしか持たないので、空はこの招待だけ)。リンクのトークンを返す
+    /// </summary>
+    internal static string FirstOwnerInviteIn(SqliteConnection c, SqliteTransaction tx, string shopId, long createdBy)
+    {
+        var token = Rand.Token();
+        var now = Clock.Now();
+        c.Execute(
+            "INSERT INTO invite (tokenHash, shopId, email, role, createdBy, createdAt, expiresAt) VALUES (@h, @shopId, '', 'owner', @createdBy, @now, @expiresAt)",
+            new { h = Sessions.Hash(token), shopId, createdBy, now, expiresAt = now + (long)InviteTtl.TotalMilliseconds }, tx);
+        return token;
+    }
+
     /// <summary>今の店のメンバーと招待 (期限切れも、取り消せるよう返す)</summary>
     public (List<MemberRow> Members, List<InviteRow> Invites) Roster(string shopId)
     {
@@ -248,7 +262,7 @@ public sealed class Admins(Db control)
             """, new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds }, tx);
     }
 
-    static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long userId, string action, object detail) =>
+    internal static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long userId, string action, object detail) =>
         c.Execute("INSERT INTO audit (shopId, userId, action, detail, createdAt) VALUES (@shopId, @userId, @action, @detail, @now)",
             new { shopId, userId, action, detail = JsonSerializer.Serialize(detail), now = Clock.Now() }, tx);
 
@@ -349,7 +363,16 @@ public sealed class Admins(Db control)
                     new { hash, shopId, now }, tx).SingleOrDefault() is { } invite)
             {
                 var sameAddress = ticket.Email is not null && ticket.Email == invite.Email;
-                if (IsMember())
+                if (invite.Email.Length == 0)
+                {
+                    // 最初の owner の招待 (宛先が空。docs/saas.md の「PR 12b」)。店にまだ誰もいないときだけ、受けた人をすぐ owner にする
+                    if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId", new { shopId }, tx) > 0)
+                        return new Entry(null, null, true);
+                    Join(c, tx, shopId, user, "owner");
+                    c.Execute("DELETE FROM invite WHERE tokenHash = @hash", new { hash }, tx);
+                    Audit(c, tx, shopId, user, "invite.join", new { email = "", role = "owner" });
+                }
+                else if (IsMember())
                 {
                     // 既にいる人は役を替えない。宛先の人なら招待を使い切る (宛先でない人が踏んでも招待は残る)
                     if (sameAddress) c.Execute("DELETE FROM invite WHERE tokenHash = @hash", new { hash }, tx);

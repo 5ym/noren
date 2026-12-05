@@ -23,8 +23,17 @@
     }
     else
     {
-        <p>@Settings.Shop().Name に「@Admins.RoleLabel(invite.Role)」として招待されています (宛先: @invite.Email)。</p>
-        <p class="small muted">ログインすると招待を受けます。Google で宛先のアドレスのアカウントなら、すぐ入れます。ほかは owner の承認を待ちます。</p>
+        @if (invite.Email.Length == 0)
+        {
+            @* 最初の owner の招待 (docs/saas.md の「PR 12b」) *@
+            <p>@Settings.Shop().Name (@Nav.BaseUri) の owner として招待されています。ログインすると owner になります。</p>
+            <p class="small muted">owner を失った店は戻せません。入ったら、メンバーの画面で owner をもう 1 人以上招いてください。</p>
+        }
+        else
+        {
+            <p>@Settings.Shop().Name に「@Admins.RoleLabel(invite.Role)」として招待されています (宛先: @invite.Email)。</p>
+            <p class="small muted">ログインすると招待を受けます。Google で宛先のアドレスのアカウントなら、すぐ入れます。ほかは owner の承認を待ちます。</p>
+        }
         @foreach (var provider in Membership.Providers)
         {
             <form method="post" action="/invite/start">

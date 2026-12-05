@@ -163,12 +163,22 @@ public static partial class AdminLogin
                     var payload = JsonNode.Parse(Base64UrlEncoder.Decode(ctx.SecurityToken.RawPayload));
                     var subject = Subject(idp.Provider, payload);
                     var items = ctx.Properties?.Items;
+                    var sp = ctx.HttpContext.RequestServices;
+                    // プラットフォームの管理者のログイン (docs/saas.md の「PR 12b」)。店を持たない券を app. へ送る。PLATFORM_ADMINS は app. が券を使うときに見る
+                    if (subject is not null && items is not null && items.TryGetValue("platform", out var platform) && platform == "1"
+                        && items.TryGetValue("bind", out var platformBind) && platformBind is not null)
+                    {
+                        var platformUser = sp.GetRequiredService<Admins>().SignedIn(idp.Provider, subject, Str(payload, "name") ?? "");
+                        var platformTicket = ((Shops)sp.GetRequiredService<IShopResolver>()).Platform.IssueTicket(platformBind, platformUser);
+                        ctx.HttpContext.Response.Redirect($"{saas.AppOrigin}/login/complete?t={platformTicket}");
+                        ctx.HandleResponse();
+                        return Task.CompletedTask;
+                    }
                     if (subject is null || items is null || !items.TryGetValue("shop", out var shopId) || !items.TryGetValue("bind", out var bind) || shopId is null || bind is null)
                     {
                         ctx.Fail("人の鍵か state の店がありません");
                         return Task.CompletedTask;
                     }
-                    var sp = ctx.HttpContext.RequestServices;
                     // 券を送る先は state の店の、control の slug から組んだ正式な origin だけ (to や Host からは組まない)
                     if (sp.GetRequiredService<IShopResolver>() is not Shops shops || shops.OriginOf(shopId) is not { } origin)
                     {
@@ -190,7 +200,7 @@ public static partial class AdminLogin
                 {
                     ctx.HttpContext.RequestServices.GetRequiredService<ILogger<Admins>>().LogWarning("店の管理者のログインを断りました: {Reason}", ctx.Failure?.Message ?? "不明な理由");
                     ctx.HandleResponse();
-                    await Text(ctx.HttpContext, 403, "ログインできませんでした。店のログインの画面からやり直してください");
+                    await Text(ctx.HttpContext, 403, "ログインできませんでした。ログインの画面からやり直してください");
                 };
             });
         }
@@ -298,6 +308,20 @@ public static partial class AdminLogin
                 var shopId = q["shop"].ToString();
                 var bind = q["bind"].ToString();
                 var invite = q["invite"].FirstOrDefault();
+                // プラットフォームの管理者のログイン (docs/saas.md の「PR 12b」)。店を見ない
+                if (q["platform"] == "1")
+                {
+                    if (Provider(membership, q["provider"].FirstOrDefault()) is not { } p || !BindShape().IsMatch(bind))
+                    {
+                        await Text(http, 400, "ログインを始められません。管理の画面からやり直してください");
+                        return;
+                    }
+                    var platform = new AuthenticationProperties();
+                    platform.Items["platform"] = "1";
+                    platform.Items["bind"] = bind;
+                    await http.ChallengeAsync(p, platform);
+                    return;
+                }
                 if (Provider(membership, q["provider"].FirstOrDefault()) is not { } provider || !BindShape().IsMatch(bind)
                     || ((Shops)http.RequestServices.GetRequiredService<IShopResolver>()).OriginOf(shopId) is null
                     || (!string.IsNullOrEmpty(invite) && http.RequestServices.GetRequiredService<Admins>().LiveInvite(invite, shopId) is null))

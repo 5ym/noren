@@ -7,7 +7,7 @@ using static Microsoft.Playwright.Assertions;
 
 namespace Noren.E2E;
 
-/// <summary>saas のアプリに前もって入れる店 (登録の画面はまだ無い。docs/saas.md の「PR 8」)</summary>
+/// <summary>saas のアプリに前もって入れる店 (docs/saas.md の「PR 8」。app. から作る店は PlatformCreatesShop)</summary>
 public static class SaasSeed
 {
     public static void Run(SaasConfig config)
@@ -310,5 +310,48 @@ public class SaasTests : E2ETest
                 if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", fill); else fill();
                 """,
         }));
+    }
+
+    [Test]
+    [DisplayName("saas: app. のプラットフォームの管理者が店を作り、別のブラウザの人が最初の owner の招待のリンクで owner になる")]
+    public async Task PlatformCreatesShop()
+    {
+        var app = AppHost.SaasShop("app");
+        // プラットフォームの管理者 (PLATFORM_ADMINS の google:e2e-admin)
+        Side.NextRole = "admin";
+        await Page.GotoAsync(app + "/");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(app + "/");
+        foreach (var c in await Page.Context.CookiesAsync([app]))
+            await Assert.That(c.Name).StartsWith("__Host-");
+        // 再実行でも重ならない slug
+        var slug = "d" + Guid.NewGuid().ToString("N")[..8];
+        await Page.GetByLabel("slug").FillAsync(slug);
+        await Page.GetByRole(AriaRole.Button, new() { Name = "店を作って最初の owner を招く" }).ClickAsync();
+        var link = await Page.GetByLabel("招待のリンク").InputValueAsync();
+        var shop = AppHost.SaasShop(slug);
+        await Assert.That(link).StartsWith(shop + "/invite?t=");
+
+        // 別のブラウザの別の人 (偽の Google の e2e-founder) が受けると、すぐ owner
+        await using var other = await NewContext();
+        var founder = await other.NewPageAsync();
+        Side.NextRole = "founder";
+        try
+        {
+            await founder.GotoAsync(link);
+            await Expect(founder.GetByText("の owner として招待されています")).ToBeVisibleAsync();
+            await founder.GetByRole(AriaRole.Button, new() { Name = "Google でログインして受ける" }).ClickAsync();
+            await Expect(founder).ToHaveURLAsync(shop + "/admin");
+            await founder.GotoAsync(shop + "/admin/members");
+            await Expect(founder.GetByLabel("招待する人のメールアドレス")).ToBeVisibleAsync();
+        }
+        finally
+        {
+            Side.NextRole = "admin";
+        }
+
+        // 使ったリンクはもう使えない
+        await Page.GotoAsync(link);
+        await Expect(Page.GetByText("この招待は使えません")).ToBeVisibleAsync();
     }
 }

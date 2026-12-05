@@ -293,7 +293,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 ## PR 12a: 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録
 
-`saas` の店の owner が、メンバーを招待・承認・役替え・外しをする。プラットフォームの管理者・店の登録・owner の戻し方は PR 12b。`single` は変わらない (メンバーは今の `OIDC_*` のロール、控えは今の 7 日)。
+`saas` の店の owner が、メンバーを招待・承認・役替え・外しをする。プラットフォームの管理者と店の登録は PR 12b。`single` は変わらない (メンバーは今の `OIDC_*` のロール、控えは今の 7 日)。
 
 - **control の版 6** (足すだけ): `invite` (`tokenHash` 主キー (行の鍵はこれだけ。消した招待の鍵が新しい招待に使い回されない)・`shopId`・`email`・`role`・`createdBy`・`acceptedBy`・`acceptedAt`・`createdAt`・`expiresAt`)、`audit` (`id` 主キー AUTOINCREMENT・`shopId`・`userId`・`action`・`detail`・`createdAt`)、`login_ticket` に `inviteHash`・`email`
 - **管理者の控えは 12 時間** (`saas` だけ。作った時から数え、使っても延ばさない)。`Admins.Find` は `createdAt` から 12 時間を過ぎた控えを通さない (上げる前に 7 日で作った控えも、作って 12 時間で切れる)。ログインし直し (IdP で確かめ直す) は求めない
@@ -324,6 +324,24 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 単体: 管理者の控えは作って 12 時間で通らない (上げる前の 7 日の控えも)。画面の POST は owner でない・別の店の行で通らず、何も書かない。書き込みのたびに `audit` に 1 行 (断ったものは書かない)。owner を 0 人にする役替えと外しは断る。招待: Google の確かめた同じアドレスはすぐメンバー、違うアドレスと Microsoft は承認待ちで `/login/complete` が 403、承認でログインできる、取り消すと受けられない、承認待ちをほかの人は受けられないが確かめた同じアドレスの人は受けてメンバーになる、承認待ちの 403 と owner の画面の照合の番号が同じ、期限切れ・別の店の `/invite/start` は受けられない、既にいる owner が staff の招待を受けても owner のまま、メンバーを外す・owner を降ろすとその店のまだ済んでいない招待が全部消える。`single` の今のテストが通る
 - e2e: `a.localhost` の owner (偽の Google) が `/admin/members` → staff の招待 → 別のブラウザで招待のリンク → 偽の Google の別の人 → 承認待ち (照合の番号が owner の画面と同じ) → owner が承認 → その人が `/staff` を開ける → 外すと入れない
+
+## PR 12b: プラットフォームの管理者・店の登録 (招待だけ)
+
+プラットフォームの管理者が `app.<SAAS_BASE_DOMAIN>` の 1 つの画面で新しい店を作り、その最初の owner を招く (登録は招待だけ)。owner の戻し方は作らない (下の「owner を失ったら」)。`single` は変わらない。control の版は 6 のまま (表も列も足さない)。
+
+- **設定**: `PLATFORM_ADMINS` (`saas` だけ)。`,` 区切りの `<provider>:<subject>` (`admin_user` の鍵と同じ。Google は `google:<sub>`、Microsoft は `microsoft:<tid>:<oid>`)。画面から足す道は作らない。形が違う (provider が `google`・`microsoft` でない・subject が空) と起動しない。空なら誰も入れない (`app.` は開くが、ログインはみな 403)。`app.` の 403 は、その人の `<provider>:<subject>` を「これを `PLATFORM_ADMINS` に入れると入れます」と出す (最初の管理者が自分の値を知る道。券と bind が通った本人にだけ出す)
+- **`app.` の枝**: `auth.` と同じく店の入口 (`UseShop`) より前の別の枝で、店のデータも店のクッキーも読まない。口は `GET /`・`POST /login/start`・`GET /login/complete`・`POST /logout`・`POST /shop` で、ほかは 404。POST は `Origin` が `app.` の origin のとき (無ければ `Sec-Fetch-Site: same-origin`) だけ通す (PR 9 と同じ確かめ方)。`/login/complete` は PR 9 の OIDC の戻りと同じ扱い (`Sec-Fetch-Dest` があって `document` でないとき 403)。クッキーは `__Host-` で `Secure`
+- **ログイン**: 店と同じ窓口 (PR 10a) を使う。`POST /login/start` は `__Host-noren_handoff` を付けて auth の `/start?platform=1&bind=…&provider=…` へ。auth は `platform=1` なら `shop` を見ず、券の種類を `platform` (`shopId` は空) にして `app.` の `/login/complete` へ送る。`app.` は券を 1 本の `DELETE … RETURNING` で消してから確かめ (期限・種類 `platform`・bind のハッシュ)、人の `<provider>:<subject>` が `PLATFORM_ADMINS` にあるときだけ control の `session` (種類 `platform`・`shopId` は空) を作る。無ければ 403 で控えを作らない。控えは管理者と同じ 12 時間で延ばさず、引くたびに `PLATFORM_ADMINS` にいるかを見る (外せば次の要求から通らない)。店の控えと券は `app.` で、`platform` の控えと券は店で通らない (種類で引く)
+- **画面** (`GET /` の 1 つ): 「新しい店」の欄 (slug) だけ。`POST /shop` は 1 つのトランザクションで、店を作り (PR 8 の slug の決まり。使った slug・予約語・形の違うものは断る)、その店に **最初の owner の招待** を作り、`audit` に書く (`platform.shop`)。ただし slug が今の正式な slug の店で、その店にメンバーが 0 人なら、店を作らずにその店の招待を全部消して最初の owner の招待を作り直す (`audit` は `platform.invite`。リンクを失くした・ボタンを 2 度押した・期限が切れたときも同じ slug でやり直せる。別の店に slug を渡すのではないので PR 8 の決まりのまま。古いリンクは使えなくなる。出し直したときは、別の人の店のリンクを黙って消したと気づけるよう、画面に「owner のいない既にある店です。前のリンクは使えなくなりました」と出す)。リンク `<店の origin>/invite?t=` をその応答で一度だけ出す。メールは送らない (運用者が頼んだ本人に直に渡す)
+- **最初の owner の招待** は PR 12a の `invite` の行で、役は `owner`、宛先は空の文字列 (店の owner が作る招待は `Buyers.Normalize` を通るアドレスしか持たないので、空は最初の owner の招待だけ)。期限は 7 日・1 回きり。受け方は PR 12a のまま (確認の画面 → IdP → `/login/complete`) で、次だけ違う: 店にまだメンバーが 1 人もいないときだけ、受けた人をすぐ owner にして招待を消す (承認は無い。リンクを持つ人が owner になる。運用者が頼んだ本人に直に渡すので、これで足りるとする (持ち主の決定)。メンバーのいない店は、データがあっても受けた人が owner になる (この画面で作る店は空。PR 12b より前にコードで作った店は検証の環境だけにある))。メンバーがいれば、この招待は使えない (403「この招待は使えません」)。店の `/invite` の画面は「この店の owner として招待されています。ログインすると owner になります」と出す。PR 12a のアプリへ戻しても、この招待は承認待ちになるだけで、承認できる owner がいないので誰も入れない
+- **リンクを失くしたか期限が切れたら**、同じ slug でもう一度「新しい店」を押す (上のとおり、owner のいない店ならリンクを出し直す)
+- **owner を失ったら**: owner の戻し方は作らない。店は owner を 2 人以上にしておく (メンバーの画面で招待して役を owner にする)。owner が全員ログインできなくなった店は戻せず、新しい店を作る。新しい店は別の slug になり (使った slug は渡さない)、古い店の公開は PR 17 (店を止める) まで止められない。deploy.md と、最初の owner の招待の確認の画面に書く
+- **記録**: `POST /shop` は同じトランザクションで `audit` に 1 行 (`shopId` はその店、`userId` はプラットフォームの管理者、`action` は作ったとき `platform.shop`、出し直したとき `platform.invite`、`detail` は slug)。最初の owner が受けたときは PR 12a の `invite.join`。消す道は作らない
+
+テスト:
+
+- 単体: `PLATFORM_ADMINS` の形 (違えば起動しない・空なら誰も入れず、403 に自分の鍵が出る)。`PLATFORM_ADMINS` にいない人は 403 で控えを作らない。外すと次の要求から通らない。12 時間で切れる。`platform` の券・控えは店で、店の券・控えは `app.` で通らない。別の店の origin からの `app.` の POST は 403。`app.` の知らない口は 404。`POST /shop` は使った slug (古い slug も・メンバーのいる店の slug も)・予約語・形の違う slug を断り何も書かず、メンバーのいない店の slug なら店を作らずに招待を出し直し古いリンクは使えない、控えの無い・切れた人は 403。最初の owner の招待: Microsoft でも受けた人がすぐ owner になり、招待は消える。2 度目は使えない。メンバーのいる店では使えない。7 日で切れる。店の owner が作る招待は今のまま (宛先の無い招待は作れない)。`audit` に `platform.shop`・`platform.invite`・`invite.join`。`single` の今のテストが通る
+- e2e: `app.localhost` でプラットフォームの管理者 (偽の Google) が店 `d` を作る → 別のブラウザで招待のリンク → 偽の Google の別の人 → その人が `d` の `/admin/members` を開ける (owner)
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -387,7 +405,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 人の鍵は `(provider, subject)` (provider は設定の名前。「PR 10a」)。Microsoft は `<tid>:<oid>` (`sub` がアプリの登録ごとに違う)。発行元の確認は `AadIssuerValidator` (自前にしない)。招待のリンク (7 日) は確認の画面だけで、POST とログインで受ける。IdP がそのアドレスを今も持つと言える (4 の表) ときだけすぐメンバー、違えば owner の承認待ち
 - **管理者とスタッフには auth の控えを持たない。** 毎回 IdP を通し `prompt=select_account` (会場の共用の端末のため)。`app.` の控えは店を持たず、店の Host で使えない。管理者の控えは 12 時間で、使っても延ばさない (ログインし直しは求めない。Stripe・メンバー・店の削除の操作は `audit` に残す。「PR 12a」)。役を外したら控えをすぐ消す
-- owner が IdP を失ったら、プラットフォームの管理者が売り手の情報と Stripe のアカウントの持ち主であることの両方で確かめて戻す。プラットフォームの管理者は環境変数 `PLATFORM_ADMINS` だけ (画面から足せない)。全部の操作を `audit` に残し、消す道を作らない
+- owner の戻し方は作らない。店は owner を 2 人以上にし、全員がログインできなくなった店は新しい店を作る (「PR 12b」)。プラットフォームの管理者は環境変数 `PLATFORM_ADMINS` だけ (画面から足せない)。全部の操作を `audit` に残し、消す道を作らない
 
 ## 4. 買う人のログイン
 
@@ -472,7 +490,7 @@ v2 にして残る穴 (作る前に確かめる):
 9. `saas` のクッキーと CSRF (`__Host-`・`Origin`・枠の禁止・GET の口・鍵の置き場)
 10. 店の管理者: `auth.` と引換券・Google・`member`・`IMembership` (上の「PR 10a」)。Microsoft (`AadIssuerValidator`・`<tid>:<oid>`) は 10b
 11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b (上の「PR 11b」)、Apple は後
-12. 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (招待だけ)・owner の戻し方は 12b
+12. 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (招待だけ) は 12b
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
 14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す
 15. 手数料の返金と適格請求書は Stripe でできる所まで (足りない所だけ noren に)

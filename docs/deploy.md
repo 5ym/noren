@@ -65,7 +65,16 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 
 人は Google の `sub`、Microsoft の `<tid>:<oid>` (テナントとその中の人。`sub` はアプリの登録ごとに違うので使わない) で決まり、アドレスは読まない。
 同じ人が Google と Microsoft で入ると別の人になる。役は店ごとの `member` から毎回引くので、外せばすぐ入れない (控えも消える)。
-メンバーを足す画面はまだ無い (招待は後の PR)。
+メンバーは店の owner が `/admin/members` で招待する ([docs/saas.md](saas.md) の「PR 12a」)。
+
+### `saas` のプラットフォームの管理者と店の登録
+
+店は、プラットフォームの管理者が `app.<SAAS_BASE_DOMAIN>` で作る (登録は招待だけ。[docs/saas.md](saas.md) の「PR 12b」)。
+
+- `PLATFORM_ADMINS` に、`,` 区切りで `google:<sub>` か `microsoft:<tid>:<oid>` を入れる (形が違うと起動しない)。画面から足す道は無い。自分の値は、`app.<SAAS_BASE_DOMAIN>` で一度ログインすると 403 の画面に出るので、それを入れて起動し直す
+- DNS で `app.<SAAS_BASE_DOMAIN>` も同じアプリへ向ける
+- 「新しい店」に slug を入れると、店と最初の owner の招待のリンク (7 日・1 回きり) を一度だけ出す。開いてログインした人がすぐ owner になるので、頼んだ本人に直に渡す。リンクを失くした・使わずに切れたときは、同じ slug でもう一度「新しい店」を押すと出し直す (owner のいない店だけ。古いリンクは使えなくなる)
+- **owner を失った店は戻せない。** 店には owner を 2 人以上置くよう伝える (メンバーの画面で招待し、役を owner にする)。owner が全員ログインできなくなった店は、新しい店を作る。新しい店は別の slug になり、古い店の公開は PR 17 (店を止める) まで止められない
 
 ### `saas` の買う人のログイン (Cloudflare Turnstile)
 

@@ -26,10 +26,13 @@ public class AdminLoginTests
         public string A { get; }
         public string B { get; }
 
-        public Platform()
+        public Platform(string? platformAdmins = null)
         {
             Directory.CreateDirectory(Dir);
-            Config = new SaasConfig(Base, Path.Combine(Dir, "control.db"), Path.Combine(Dir, "shops"));
+            Config = new SaasConfig(Base, Path.Combine(Dir, "control.db"), Path.Combine(Dir, "shops"))
+            {
+                PlatformAdmins = Noren.Data.Platform.ParseAdmins(platformAdmins),
+            };
             Shops = Shops.Open(Config, NullLogger<Shops>.Instance);
             A = Shops.Create("a");
             B = Shops.Create("b");
@@ -146,9 +149,9 @@ public class AdminLoginTests
         /// <summary>Host ごとのクッキー (Secure を http でも送る。テストの外の約束はしない)</summary>
         public Dictionary<string, Dictionary<string, string>> Jar { get; } = [];
 
-        public static async Task<App> Start(bool google = true, bool microsoft = true)
+        public static async Task<App> Start(bool google = true, bool microsoft = true, string? platformAdmins = null)
         {
-            var p = new Platform();
+            var p = new Platform(platformAdmins);
             var idp = await OidcLoginTests.FakeIdp.Start();
             var ms = await OidcLoginTests.FakeIdp.Start(microsoft: true);
             var b = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
@@ -164,6 +167,7 @@ public class AdminLoginTests
             var web = b.Build();
             web.UseFrameDeny();
             web.UseAuthHost(p.Config);
+            web.UsePlatformHost(p.Config);
             web.UseShop();
             web.UseCrossOriginGuard();
             web.UseAuthentication();

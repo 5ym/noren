@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using Microsoft.Data.Sqlite;
 
 namespace Noren.Data;
 
@@ -30,6 +31,15 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
     /// <summary>ログインの窓口の origin。IdP の戻り先はここから組む</summary>
     public string AuthOrigin => $"{Scheme}://{AuthHost}";
 
+    /// <summary>プラットフォームの管理者の画面の Host (port 込み。docs/saas.md の「PR 12b」)</summary>
+    public string AppHost => "app." + BaseDomain;
+
+    /// <summary>プラットフォームの管理者の画面の origin</summary>
+    public string AppOrigin => $"{Scheme}://{AppHost}";
+
+    /// <summary>プラットフォームの管理者 (PLATFORM_ADMINS の &lt;provider&gt;:&lt;subject&gt;)。空なら誰も入れない (app. は開くが、ログインはみな 403)</summary>
+    public IReadOnlySet<string> PlatformAdmins { get; init; } = new HashSet<string>();
+
     public static SaasConfig? FromEnvironment() => From(Env.Get);
 
     public static SaasConfig? From(Func<string, string?> env)
@@ -50,7 +60,10 @@ public sealed partial record SaasConfig(string BaseDomain, string ControlPath, s
         if (set.Count > 0)
             throw new InvalidOperationException($"NOREN_MODE=saas では、店ごとに分けていない設定を使えません: {string.Join(", ", set)}");
         var dataDir = Path.GetDirectoryName(Path.GetFullPath(env("DB_PATH") ?? "data/noren.db"))!;
-        return new(domain, env("CONTROL_DB_PATH") ?? Path.Combine(dataDir, "control.db"), env("SHOPS_DIR") ?? Path.Combine(dataDir, "shops"));
+        return new(domain, env("CONTROL_DB_PATH") ?? Path.Combine(dataDir, "control.db"), env("SHOPS_DIR") ?? Path.Combine(dataDir, "shops"))
+        {
+            PlatformAdmins = Platform.ParseAdmins(env("PLATFORM_ADMINS")),
+        };
     }
 }
 
@@ -85,6 +98,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>買う人 (同じ control の DB。docs/saas.md の「PR 11a」)</summary>
     public Buyers Buyers { get; } = new(control);
 
+    /// <summary>プラットフォームの管理者 (同じ control の DB。docs/saas.md の「PR 12b」)</summary>
+    public Platform Platform { get; } = new(control, config.PlatformAdmins);
+
     /// <summary>店の DB はプロセスで 1 つを使い回す (版の移行は初めて開いたときに 1 回)</summary>
     readonly ConcurrentDictionary<string, Lazy<Db>> dbs = new(StringComparer.Ordinal);
 
@@ -92,18 +108,18 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     public string Origin(string slug) => $"{config.Scheme}://{slug}.{config.BaseDomain}";
 
     /// <summary>店を作り、id を返す。slug の形が違う・もう使われていれば ShopException</summary>
-    public string Create(string slug)
+    public string Create(string slug) => control.Tx((c, tx) => CreateIn(c, tx, slug));
+
+    /// <summary>店を作る (呼ぶ側のトランザクションの中で。プラットフォームの管理者の「新しい店」が招待と記録を同じトランザクションで書く)</summary>
+    internal static string CreateIn(SqliteConnection c, SqliteTransaction tx, string slug)
     {
         if (!ValidSlug(slug)) throw new ShopException($"その slug は使えません: {slug}");
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var now = Clock.Now();
-        control.Tx((c, tx) =>
-        {
-            if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @slug", new { slug }, tx) > 0)
-                throw new ShopException($"その slug はもう使われています: {slug}");
-            c.Execute("INSERT INTO shop (id, slug, createdAt) VALUES (@id, @slug, @now)", new { id, slug, now }, tx);
-            c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
-        });
+        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @slug", new { slug }, tx) > 0)
+            throw new ShopException($"その slug はもう使われています: {slug}");
+        c.Execute("INSERT INTO shop (id, slug, createdAt) VALUES (@id, @slug, @now)", new { id, slug, now }, tx);
+        c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
         return id;
     }
 
