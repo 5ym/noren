@@ -76,7 +76,7 @@ else if (done is not null)
     void Refund()
     {
         var refunded = Form("op") == "refund";
-        if (!importOwner || Form("confirm") != "on")
+        if (!importOwner || Form("op") is not ("refund" or "unrefund") || Form("confirm") != "on")
         {
             Http.Response.StatusCode = 400;
             error = "確かめのチェックを入れてください";
