@@ -82,8 +82,8 @@ public class OnboardingTests
         var (_, two) = Member(p, p.A, "owner", "owner-2");
 
         // 同じ画面 (replaces=none) の 2 人: Stripe は同じ鍵に同じアカウントを返す。2 人目が行を書く前に 1 人目が書いた形
-        await Assert.That(p.Admins.AddStripeAccount(one, p.A, "acct_same")).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(p.Admins.AddStripeAccount(two, p.A, "acct_same")).IsEqualTo(Admins.Outcome.Done);
+        await Assert.That(p.Admins.AddStripeAccount(one, p.A, "acct_same", null)).IsEqualTo(Admins.Outcome.Done);
+        await Assert.That(p.Admins.AddStripeAccount(two, p.A, "acct_same", null)).IsEqualTo(Admins.Outcome.Done);
         await Assert.That(p.Scalar($"SELECT COUNT(*) FROM stripe_account WHERE shopId = '{p.A}'")).IsEqualTo(1);
         await Assert.That(p.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'stripe.account'")).IsEqualTo(1);
 
@@ -103,7 +103,7 @@ public class OnboardingTests
         using var p = new AdminLoginTests.Platform();
         var (connect, stripe) = New(p);
         var (_, owner) = Member(p, p.A, "owner", "owner-1");
-        p.Admins.AddStripeAccount(owner, p.A, "acct_old");
+        p.Admins.AddStripeAccount(owner, p.A, "acct_old", null);
         stripe.On(null, "/v2/core/accounts", new { id = "acct_next" });
 
         var (outcome, _) = await connect.Create(owner, p.A, "acct_old", Origin);
@@ -112,6 +112,18 @@ public class OnboardingTests
         await Assert.That(stripe.Requests[0].Idempotency).IsEqualTo($"noren-account-v1-{p.A}-acct_old");
         await Assert.That(p.Shops.StripeAccountOf(p.A)).IsEqualTo("acct_next");
         await Assert.That(p.Shops.ShopOfStripeAccount("acct_old")).IsEqualTo(p.A);
+    }
+
+    [Test]
+    public async Task 呼んでいる間に別の人が替えたら_古い画面のアカウントは今のアカウントにしない()
+    {
+        using var p = new AdminLoginTests.Platform();
+        var (_, owner) = Member(p, p.A, "owner", "owner-1");
+        p.Admins.AddStripeAccount(owner, p.A, "acct_old", null);
+        // none の画面から作ったアカウントが、別の人が acct_old を入れたあとに返った
+        await Assert.That(p.Admins.AddStripeAccount(owner, p.A, "acct_late", null)).IsEqualTo(Admins.Outcome.Invalid);
+        await Assert.That(p.Shops.StripeAccountOf(p.A)).IsEqualTo("acct_old");
+        await Assert.That(p.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'stripe.account'")).IsEqualTo(1);
     }
 
     [Test]
@@ -132,7 +144,7 @@ public class OnboardingTests
         }
         await Assert.That(stripe.Requests).IsEmpty();
         // Stripe を呼んだあとに降ろされた人 (行を書くトランザクションで owner を確かめ直す)
-        await Assert.That(p.Admins.AddStripeAccount(admin, p.A, "acct_x")).IsEqualTo(Admins.Outcome.Forbidden);
+        await Assert.That(p.Admins.AddStripeAccount(admin, p.A, "acct_x", null)).IsEqualTo(Admins.Outcome.Forbidden);
         await Assert.That(p.Admins.AuditStripeLink(admin, p.A, "acct_x")).IsEqualTo(Admins.Outcome.Forbidden);
         await Assert.That(p.Scalar("SELECT COUNT(*) FROM stripe_account")).IsEqualTo(0);
         await Assert.That(p.Scalar("SELECT COUNT(*) FROM audit")).IsEqualTo(0);
@@ -144,8 +156,8 @@ public class OnboardingTests
         using var p = new AdminLoginTests.Platform();
         var (_, a) = Member(p, p.A, "owner", "owner-a");
         var (_, b) = Member(p, p.B, "owner", "owner-b");
-        await Assert.That(p.Admins.AddStripeAccount(b, p.B, "acct_b")).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(p.Admins.AddStripeAccount(a, p.A, "acct_b")).IsEqualTo(Admins.Outcome.Forbidden);
+        await Assert.That(p.Admins.AddStripeAccount(b, p.B, "acct_b", null)).IsEqualTo(Admins.Outcome.Done);
+        await Assert.That(p.Admins.AddStripeAccount(a, p.A, "acct_b", null)).IsEqualTo(Admins.Outcome.Forbidden);
         await Assert.That(p.Shops.StripeAccountOf(p.A)).IsNull();
         await Assert.That(p.Shops.ShopOfStripeAccount("acct_b")).IsEqualTo(p.B);
     }
@@ -159,8 +171,8 @@ public class OnboardingTests
         await Assert.That((await connect.Link(owner, p.A, Origin)).Outcome).IsEqualTo(Admins.Outcome.Invalid);
         await Assert.That(stripe.Requests).IsEmpty();
 
-        p.Admins.AddStripeAccount(owner, p.A, "acct_old");
-        p.Admins.AddStripeAccount(owner, p.A, "acct_now");
+        p.Admins.AddStripeAccount(owner, p.A, "acct_old", null);
+        p.Admins.AddStripeAccount(owner, p.A, "acct_now", "acct_old");
         var (outcome, url) = await connect.Link(owner, p.A, Origin);
         await Assert.That(outcome).IsEqualTo(Admins.Outcome.Done);
         await Assert.That(url).IsEqualTo("https://connect.stripe.test/setup/x");

@@ -379,12 +379,13 @@ public static partial class Side
         }
         if (OnboardPath().Match(p) is { Success: true } om && HttpMethods.IsGet(req.Method))
         {
-            // 偽の登録の画面。「登録を済ませる」でアカウントを決済できるようにして、戻り先へ
+            // 偽の登録の画面。「登録を済ませる」でアカウントを決済できるようにし、戻り先へのリンクを出す
             var back = req.Query["return"].ToString();
             if (om.Groups[2].Success)
             {
+                // 戻りはリンクで (偽物でも、受けた URL へそのまま転送しない)
                 Accounts[om.Groups[1].Value] = true;
-                http.Response.Redirect(back);
+                await Text(http, $"""<!doctype html><html lang="ja"><title>偽の登録の画面</title><h1>登録が済みました</h1><a href="{System.Net.WebUtility.HtmlEncode(back)}">店に戻る</a></html>""", type: "text/html; charset=utf-8");
                 return;
             }
             var done = $"/stripe/onboard/{om.Groups[1].Value}/done?return={Uri.EscapeDataString(back)}";

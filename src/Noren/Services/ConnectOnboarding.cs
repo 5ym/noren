@@ -23,7 +23,7 @@ public sealed class ConnectOnboarding(Shops shops, StripePlatform platform, ILog
         }
         catch (Exception e) when (e is StripeException or HttpRequestException or TaskCanceledException)
         {
-            log.LogWarning(e, "連結アカウントの状態を Stripe から取れませんでした: {Account}", account);
+            log.LogWarning(e, "連結アカウントの状態を Stripe から取れませんでした");
             return null;
         }
     }
@@ -40,7 +40,7 @@ public sealed class ConnectOnboarding(Shops shops, StripePlatform platform, ILog
         if (!IsOwner(session, shopId)) return (Admins.Outcome.Forbidden, null);
         if (replaces is null || replaces != (Current(shopId) ?? None)) return (Admins.Outcome.Invalid, null);
         var account = await platform.CreateAccount(shopId, $"noren-account-v1-{shopId}-{replaces}");
-        var outcome = shops.Admins.AddStripeAccount(session, shopId, account);
+        var outcome = shops.Admins.AddStripeAccount(session, shopId, account, replaces == None ? null : replaces);
         return outcome == Admins.Outcome.Done ? await Link(session, shopId, origin) : (outcome, null);
     }
 

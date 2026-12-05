@@ -429,6 +429,7 @@ public class SaasTests : E2ETest
         await Page.GotoAsync(shop + "/admin/payments");
         await Page.GetByRole(AriaRole.Button, new() { Name = "Stripe で登録を続ける" }).ClickAsync();
         await Page.GetByRole(AriaRole.Link, new() { Name = "登録を済ませる" }).ClickAsync();
+        await Page.GetByRole(AriaRole.Link, new() { Name = "店に戻る" }).ClickAsync();
         await Expect(Page).ToHaveURLAsync(shop + "/admin/payments");
         await Expect(Page.GetByText("決済を受け付けています")).ToBeVisibleAsync();
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Stripe で登録を続ける" })).ToHaveCountAsync(0);
