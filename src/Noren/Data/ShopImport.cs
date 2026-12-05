@@ -109,6 +109,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
             var deleted = c.Execute("DELETE FROM invite WHERE shopId = @id", new { id }, tx);
             Admins.Audit(c, tx, id, null, "shop.import.invites", new { deleted });
         });
+        output.WriteLine("店の招待を消しました (済んだら app. で owner の招待のリンクを出し直してください)");
 
         var work = Path.Combine(shops.Config.ShopsDir, id, "import-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)));
         if (Directory.Exists(work)) throw new ImportException("一時のフォルダがもうあります。流し直してください");
@@ -137,7 +138,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
             {
                 Directory.Delete(work, recursive: true);
             }
-            catch (IOException e)
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
                 output.WriteLine($"一時のフォルダ {work} を消せませんでした (手で消してください): {e.Message}");
             }
