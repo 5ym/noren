@@ -1,0 +1,175 @@
+@page "/admin/payments"
+@inject NavigationManager Nav
+
+@*
+    saas の店の決済 (Stripe の連結アカウント。docs/saas.md の「PR 14」)。owner だけ。single と Stripe のキーの無いときは 404。
+    「決済できるか」は noren に写さず、開いたときだけ Stripe に聞く。登録と本人確認・口座は Stripe の画面でする
+*@
+
+@if (connect is null)
+{
+    return;
+}
+
+<WorkHead Area="admin" Title="決済" Current="/admin/payments" />
+
+@if (forbidden)
+{
+    <Notice Tone="err">この画面は店のオーナーだけが使えます</Notice>
+    return;
+}
+
+@if (error is not null)
+{
+    <Notice Tone="err">@error</Notice>
+}
+
+<section class="stack">
+    <h2>Stripe</h2>
+    @if (account is null)
+    {
+        <p>オンラインの決済には Stripe のアカウントが要ります。作ると Stripe の画面に進み、本人確認と入金先の口座を入れます。</p>
+        <form method="post" @formname="create" @onsubmit="Create">
+            <AntiforgeryToken />
+            <input type="hidden" name="replaces" value="@ConnectOnboarding.None" />
+            <button type="submit" class="btn primary">Stripe のアカウントを作る</button>
+        </form>
+    }
+    else
+    {
+        if (asked)
+        {
+            if (accepts is null)
+            {
+                <Notice Tone="err">Stripe から状態を取れませんでした</Notice>
+            }
+            else if (accepts.Value)
+            {
+                <Notice Tone="ok">決済を受け付けています</Notice>
+            }
+            else
+            {
+                <Notice Tone="warn">まだ決済を受け付けていません。Stripe で登録を続けてください</Notice>
+            }
+        }
+        <div class="cluster">
+            @if (accepts != true)
+            {
+                <form method="post" @formname="link" @onsubmit="Link">
+                    <AntiforgeryToken />
+                    <button type="submit" class="btn primary">Stripe で登録を続ける</button>
+                </form>
+            }
+            <a class="btn" href="@Dashboard" target="_blank" rel="noopener noreferrer">Stripe のダッシュボード</a>
+        </div>
+        <p class="small muted">返金・入金・領収書は Stripe のダッシュボードで扱います。</p>
+
+        <details>
+            <summary>新しいアカウントに替える</summary>
+            <form method="post" @formname="create" @onsubmit="Create" class="stack">
+                <AntiforgeryToken />
+                <input type="hidden" name="replaces" value="@account" />
+                <p class="small">今のアカウントは使わなくなり、新しいアカウントの登録が済むまで購入できません。前の注文の返金は今のアカウントのダッシュボードで扱います。</p>
+                <label class="cluster"><input type="checkbox" name="confirm" value="on" required /> 新しいアカウントに替える</label>
+                <button type="submit" class="btn danger">新しいアカウントを作る</button>
+            </form>
+        </details>
+    }
+</section>
+
+@code {
+    [CascadingParameter] HttpContext Http { get; set; } = default!;
+
+    ConnectOnboarding? connect;
+    string shopId = "";
+    string? account;
+    bool? accepts;
+    // 状態を Stripe に聞いたか (画面を開いたときだけ。POST では聞かない)
+    bool asked;
+
+    // 店が自分の Stripe にログインして開く。テストのキーならテストの側 (PR 13 の注文のリンクと同じ)
+    static string Dashboard => $"https://dashboard.stripe.com/{(Env.Get("STRIPE_SECRET_KEY")?.Contains("_test_", StringComparison.Ordinal) == true ? "test/" : "")}dashboard";
+    bool forbidden;
+    string? error;
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    string? Token => Http.ReadCookie(Sessions.Cookie);
+
+    protected override async Task OnInitializedAsync()
+    {
+        connect = Guard.Saas(Http) && StripeApi.Configured ? Http.RequestServices.GetService<ConnectOnboarding>() : null;
+        if (connect is null)
+        {
+            Nav.NotFound();
+            return;
+        }
+        shopId = ShopContext.Of(Http)!.Id;
+        if (Http.User()?.Owner != true)
+        {
+            forbidden = true;
+            Http.Response.StatusCode = 403;
+            return;
+        }
+        account = connect.Current(shopId);
+        // POST は送り先へ進むので、聞くのは画面を出すときだけ
+        if (account is not null && HttpMethods.IsGet(Http.Request.Method))
+        {
+            accepts = await connect.AcceptsPayments(account);
+            asked = true;
+        }
+    }
+
+    async Task Create()
+    {
+        if (forbidden || connect is null) return;
+        if (Form("replaces") != ConnectOnboarding.None && Form("confirm") != "on")
+        {
+            Fail(400, "確認の欄に印を付けてください");
+            return;
+        }
+        await Go(() => connect.Create(Token, shopId, Form("replaces"), ShopContext.Of(Http)!.Origin!));
+    }
+
+    async Task Link()
+    {
+        if (forbidden || connect is null) return;
+        await Go(() => connect.Link(Token, shopId, ShopContext.Of(Http)!.Origin!));
+    }
+
+    async Task Go(Func<Task<(Admins.Outcome Outcome, string? Url)>> run)
+    {
+        (Admins.Outcome Outcome, string? Url) result;
+        try
+        {
+            result = await run();
+        }
+        catch (Exception e) when (e is StripeException or HttpRequestException or TaskCanceledException)
+        {
+            Http.RequestServices.GetRequiredService<ILogger<ConnectOnboarding>>().LogError(e, "Stripe の連結アカウントの操作に失敗しました");
+            Fail(502, "Stripe とのやり取りに失敗しました。しばらくしてからお試しください");
+            account = connect!.Current(shopId);
+            return;
+        }
+        switch (result)
+        {
+            case (Admins.Outcome.Done, { } url):
+                // Stripe の登録の画面へ。戻り (/admin/payments) では何も決めない
+                Nav.NavigateTo(url);
+                return;
+            case (Admins.Outcome.Invalid, _):
+                Fail(409, "画面を開き直してください");
+                break;
+            default:
+                Fail(403, "できませんでした。画面を開き直してください");
+                break;
+        }
+        account = connect!.Current(shopId);
+    }
+
+    void Fail(int status, string message)
+    {
+        Http.Response.StatusCode = status;
+        error = message;
+    }
+}

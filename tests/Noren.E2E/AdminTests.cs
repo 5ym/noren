@@ -196,6 +196,10 @@ public class AdminTests : E2ETest
     public async Task ShopSettings()
     {
         await Helpers.Login(Page);
+        // single に決済の画面 (saas の連結アカウント) は無く、タブも無い (docs/saas.md の「PR 14」)
+        await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "決済", Exact = true })).ToHaveCountAsync(0);
+        await Assert.That((await Page.GotoAsync("/admin/payments"))!.Status).IsEqualTo(404);
+        await Page.GotoAsync("/admin");
         await Page.GetByRole(AriaRole.Link, new() { Name = "お店の設定" }).ClickAsync();
         await Page.GetByLabel(new Regex("^店の名前")).FillAsync("E2E の店");
         await Page.GetByLabel(new Regex("^問い合わせ先")).FillAsync("info@example.test");

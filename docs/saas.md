@@ -348,10 +348,10 @@ DB が漏れても、生きているログインの控えを使えないよう�
 `saas` の店で、プラットフォームの Stripe のキーと店の連結アカウントで Checkout を出す (direct charges)。連結アカウントを作る道は PR 14 で、この PR ではコードとテストだけが行を入れる (PR 8 の店と同じ)。手数料の返金は PR 15。`single` は変わらない (今のキーとスナップショットのイベント)。
 
 - **設定**: `saas` でも `STRIPE_SECRET_KEY` (プラットフォームのキー) と `STRIPE_WEBHOOK_SECRET` (下の送り先の署名の秘密) を受ける (`Unsplit` から外す)。`saas` で `STRIPE_SECRET_KEY` があるときは `PLATFORM_FEE_PERCENT` (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める) が要り、無い・形が違うと起動しない。読んだら整数の万分率 (`bp`) にして持つ (浮動小数で切り捨てない)
-- **control の版 7**: `stripe_account` (`id` 主キー (`acct_…`)・`shopId`・`createdAt`、`(shopId, createdAt)` の索引)。行は消さない。店の今のアカウントは、その店の行で `createdAt` が一番新しいもの (同じなら `rowid`)。古いアカウントの行は、そのアカウントのイベントから店を引くためだけに残る
+- **control の版 7**: `stripe_account` (`id` 主キー (`acct_…`)・`shopId`・`createdAt`、`(shopId, createdAt)` の索引)。行は消さない。店の今のアカウントは、その店の行で `rowid` が一番大きいもの (行は消さないので `rowid` は増えるだけ。時計が戻っても入れた順。「PR 14」で `createdAt` から替えた)。古いアカウントの行は、そのアカウントのイベントから店を引くためだけに残る
 - **店の版 6**: `purchase.feeAmount` (INTEGER、NULL 可)。`saas` の Checkout の注文にだけ書く (`single`・0 円・当日払いは NULL)
 - **呼び出しの型**: 連結アカウントへの呼び出しは、アカウントの id を必ず持つ値 (`StripeApi.For(account)`) からだけ組み、`Stripe-Account` を付ける。`saas` では id の無い呼び出しは例外 (プラットフォームのアカウントで決済を作らない・読まない)。`single` は今のまま付けない。Webhook の中の Stripe の呼び出し (Session・charge・refund・PaymentIntent・`sessions?payment_intent=`・返金を書いたあとの charge の確かめ) は全部 `For(context)`。プラットフォームの側の呼び出しは、この PR には無い (使う PR 14 で足す)
-- **Checkout** (`saas`): 店の今のアカウントで Session を作り、手数料 `fee = 金額 × bp / 10000` (整数の切り捨て) を注文の `feeAmount` に書いてから作る (Session ID を書く順は今のまま)。`fee > 0` なら `payment_intent_data[application_fee_amount]` に付け、0 なら付けない。`metadata[origin]` は付けない (店の origin は control から組む)。今のアカウントが無い店とキーの無いときは、購入のボタンを出さない (今の `StripeApi.Configured` が偽のときと同じ)。Stripe が断った (アカウントがまだ決済できない。PR 14 まではこれで止まる) ときは、今の「決済画面を作れませんでした」と同じ (注文を消す)
+- **Checkout** (`saas`): 店の今のアカウントで Session を作り、手数料 `fee = 金額 × bp / 10000` (整数の切り捨て) を注文の `feeAmount` に書いてから作る (Session ID を書く順は今のまま)。`fee > 0` なら `payment_intent_data[application_fee_amount]` に付け、0 なら付けない。`metadata[origin]` は付けない (店の origin は control から組む)。今のアカウントが無い店とキーの無いときは、購入のボタンを出さない (今の `StripeApi.Configured` が偽のときと同じ)。Stripe が断ったときは注文を消す (400 なら「この店は今、決済を受け付けていません」。「PR 14」)
 - **`/thanks`** (`saas`): Stripe に聞かない。今の店の DB で Session ID の注文を引き、無ければ 404、支払い済みなら注文ページのリンク、ほかは「お支払いの確認が取れ次第」(URL から誰でも Stripe を呼ばせない。別の店の Session は引けない。Stripe に聞かないので宛先のアドレスは出さない)
 - **Webhook の送り先**: `api.<SAAS_BASE_DOMAIN>` の `POST /stripe/webhook` の 1 つ。`auth.`・`app.` と同じく店の入口より前の別の枝で、ほかの口は 404。本文の上限 (1 MB・413) は今の口と同じ。Stripe の送り先 (event destination) は `event_payload: thin`・`events_from: ["@accounts"]` で、イベントは `v1.checkout.session.completed`・`…async_payment_succeeded`・`…async_payment_failed`・`…expired`・`v1.charge.refunded`・`v1.refund.updated` (deploy.md に書く。制限付きキーには Checkout Sessions・PaymentIntents・Charges・Refunds の読み取りと Checkout Sessions の書き込み)。店の Host の `/api/stripe/webhook` は `saas` では何もせず 404 (送り先を店の Host に登録しまちがえたら Stripe の画面で失敗と分かる)
 - **イベントの扱い** (本文で信じるのは署名の通った `type`・`livemode`・`context`・`related_object.id` だけ):
@@ -370,6 +370,24 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 単体: `saas` の Checkout が `Stripe-Account`・`application_fee_amount` を送り `feeAmount` を書く (切り捨て。0 なら送らない)、`metadata[origin]` を送らない、アカウントの無い店はボタンが無く Checkout も作らない、`saas` で `For` を通らない呼び出しは例外、`PLATFORM_FEE_PERCENT` の形 (無い・範囲外・小数 3 桁で起動しない。`12.34` が 1234 bp)、今のアカウントは新しい行、`/thanks` は Stripe を呼ばず別の店の Session は 404。Webhook: 別の店の `context` では注文を引けない (同じ Session ID の注文を 2 つの店に作っても、`context` の店だけが進む)、知らない `context`・`livemode` 違い・知らない `type` は 200 で何もしない、本文に何を書いても取り直した Session で決まる、取り直せなければ 500、`application_fee_amount` が違えば納品しない (手数料 0 で無いのは通る)、PaymentIntent を取れなければ 500 で再送で納品する、`paymentIntentId` が書かれる、古いアカウントの `context` でも店を引ける、`refund.updated` は refund から charge を引いて全額で止まる、返金の取り消しで評価し直せる、店の Host の Webhook は 404 で何もしない、納品のリンクは `metadata[origin]` でなく店の origin、署名違いは 400。`single` の今のテストが通る
 - e2e: 偽の Stripe に `Stripe-Account` と thin のイベントを足す。`a.localhost` の商品を買う → 偽の Stripe の決済 → `api.localhost` に thin のイベント → 注文のページが支払い済み。b の店の注文は変わらない
+
+## PR 14: 連結アカウントを作る (`saas`)
+
+`saas` の店の owner が、管理画面から Stripe の連結アカウント (Accounts v2) を作り、本人確認と口座を Stripe の画面 (Account Links) で済ませる。**「決済できるか」は noren に写さない** (印も、ページごとの Stripe の呼び出しも持たない)。`single` は変わらない。
+
+- **画面** `/admin/payments` (「決済」のタブ。`saas` の owner だけ。owner でなければ 403、`single` は 404。メンバーの画面と同じ形): 開いたときだけ `StripePlatform` で `GET /v2/core/accounts/<id>?include[0]=configuration.merchant` を聞いて (`include` が無いと v2 は `configuration` を返さない)、`configuration.merchant.capabilities.card_payments.status` が `active` なら「決済を受け付けています」、ほかは「まだ決済を受け付けていません」と出す。聞けなければ「Stripe から状態を取れませんでした」と出し、ボタンはそのまま使える。ボタンは「Stripe で登録を続ける」(`active` でないときだけ。アカウントが無ければ「Stripe のアカウントを作る」) と、Stripe のダッシュボードへのリンク (テストのキーなら `test/`。PR 13 と同じ)。`saas` でもキーが無ければ 404 でタブも出さない。ほかの欄 (要る書類など) は出さない (Stripe の画面が出す)
+- **作る・替える** (POST。1 つの操作): フォームは画面を出したときの今のアカウント `replaces` (`acct_…` か `none`) を送る。まず owner を確かめ (違えば Stripe を呼ばず 403)、`replaces` が今もその店の今のアカウントでなければ何もせず「画面を開き直してください」。合えば `POST /v2/core/accounts` を `Idempotency-Key: noren-account-v1-<shopId>-<replaces>` で呼ぶ (`v1` は本文の版。本文を替えたら上げる。Stripe.net の版は本文でないので上げない)。本文は店の id だけに依る決まった値 (`dashboard: full`・`identity.country: jp`・`card_payments` を求める・`defaults.currency: jpy`・`defaults.responsibilities` の `fees_collector` と `losses_collector` は `stripe`・`metadata.shop`)。店の名前やアドレスを入れない (同じ鍵で本文が変わると Stripe が 30 日断る)。返った id を、owner をもう一度確かめるのと同じトランザクションで足し (この店に既にあれば何もしない、別の店の id なら断る、今のアカウントがもう `replaces` でなければ何もしない)、`audit` に `stripe.account` を書いてから、下の「登録を続ける」へ進む。同じ画面から 2 人が押しても、送り直しても、鍵が同じなので同じアカウントが返り、行は増えない。書く前に落ちても、押し直すと同じアカウントが返る (30 日押されなければ Stripe に使わないアカウントが残るが、害は無い)
+- アカウントがあるときは、同じ操作を「新しいアカウントに替える」として出す (確認の欄に印を付けたときだけ。断られたアカウントで店が止まらないため。画面に「新しいアカウントの登録が済むまで購入できません」と書く)。PR 13 のとおり新しい行が今のアカウントになる。古いアカウントの決済のイベントは、残した行から店を引く
+- **登録を続ける** (POST): owner を確かめ (違えば Stripe を呼ばず 403)、今のアカウントで `POST /v2/core/account_links` (`account_onboarding`・`configurations: ["merchant"]`。`return_url` と `refresh_url` はどちらも `<店の origin>/admin/payments`) を呼び、owner をもう一度確かめて `audit` に `stripe.link` を書いてから、返った `url` へ送る。**戻りは何も決めない** (画面を開き直すだけ)。作る・登録を続けるで Stripe が断った・つながらないときは、画面に「Stripe とのやり取りに失敗しました」と出し、ログに Stripe の言葉
+- **呼び出しの型**: プラットフォームの側は別の型 `StripePlatform` (`/v2/core/*` だけ。`Stripe-Account` を付けない。JSON の本文で `Stripe-Version` に Stripe.net の版を付ける。Stripe.net を上げると替わる)。連結アカウントの側は今の `StripeApi.For` のまま
+- **購入**: 購入のボタンは今のとおり、今のアカウントがあれば出す。`saas` で Checkout の Session を作るのを Stripe が 400 で断ったら、注文を消して「この店は今、決済を受け付けていません」と出す (ログに Stripe の言葉)。ほかの状態 (キーの 401・403、429、5xx) とつながらないときは今のまま
+- **イベント**: 足さない。アカウントの状態は上の画面と Checkout がそのときに Stripe から読む
+- 運用者がすること (deploy.md): Connect で Accounts v2 を使えるようにし、制限付きキーなら v2 の Accounts の読み書きと Account Links の書き込みを足す (名前は Stripe の画面で確かめる)
+
+テスト:
+
+- 単体: 作るが鍵 `noren-account-v1-<shopId>-none` と決まった本文で呼び、行と `audit` を書く。送り直し・同じ画面の 2 人で同じアカウントが返っても行は 1 つ。`replaces` が今のアカウントでなければ Stripe を呼ばない。替えると鍵が今のアカウントになり、新しい行が今のアカウント。Stripe を呼んだあとに降ろされた人は行を書かない。owner でない・控えが切れた人は Stripe を呼ばず 403。登録を続けるは今のアカウントの `account_links` を呼び 303、`audit` を書く。状態の表示 (`active`・ほか・取れない)。`saas` の Checkout が 400 なら注文を消してその言葉、500 は今のまま。`StripePlatform` は `Stripe-Account` を付けない。`single` は 404
+- e2e: 偽の Stripe に v2 のアカウントと Account Links を足す (作ったアカウントは登録を済ませるまで Checkout を 400 で断る。`include` が無ければ `configuration` を返さない)。owner が作る → 「まだ」→ 購入はその言葉 → 偽の登録の画面で済ませて戻る → 「受け付けています」→ 購入が偽の決済画面へ進む
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -464,17 +482,17 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 **Stripe でできることは Stripe に任せます。** 返金・不審請求・入金・領収書は、店が自分の Stripe のダッシュボードで扱い、noren に返金と不審請求の画面は作りません。Stripe の状態を noren の表に写すのは、取って来るかリンクで済まない所だけです (全額の返金で注文を止めるのは第 1 段のとおり)。
 
-- アカウントは `POST /v2/core/accounts` で作り、本人確認と口座は Account Links v2 の画面で店がする。**戻りは何も決めない。** 決済できるかは `card_payments` が `active` かで、アカウントのイベントを受けて読み直す。リンクを作るのは owner だけで、`audit` に残す。既にある Stripe のアカウントはつながない (取り込む店も新しいアカウント)
+- アカウントは `POST /v2/core/accounts` で作り、本人確認と口座は Account Links v2 の画面で店がする。**戻りは何も決めない。** 決済できるかは noren に写さず、管理画面を開いたときと Checkout を作るときに Stripe から読む (「PR 14」)。リンクを作るのは owner だけで、`audit` に残す。既にある Stripe のアカウントはつながない (取り込む店も新しいアカウント)
 - `StripeApi` を型で 2 つに分ける: 連結アカウントの側は `Stripe-Account` (v2 は `Stripe-Context`) が必須で無ければ例外、プラットフォームの側 (`application_fees`・`/v2/core/*`) は付けない
 - 手数料は注文を作るときに `feeAmount` に書く。0 円と当日払いからは取らない
 - Webhook は `api.` の 1 つの送り先。本文は信じない (第 1 段の決まり)。`context` で店を引き Stripe から読み直す。知らない `context` は 200 で捨て、読めなければ 500
 - **納品する前にそろえる** (「PR 13」): (1) Session ID、(2) `amount_total`、(3) `application_fee_amount` が `feeAmount`。§5 の下書きにあった (4) (`application` がプラットフォーム) は (1) が含むので外した。失効と未入金は (1) だけ
-- `livemode` がキーと違うイベントは捨てる。`saas` では `metadata[origin]` と `NOTIFY_WEBHOOK_URL` を読まない。店の Host の `/api/stripe/webhook` は何もせず 200。手数料は全額の返金なら返す (`POST /v1/application_fees/<id>/refunds`、1 回だけ。店がダッシュボードで返すので `refund_application_fee` は付かない)
+- `livemode` がキーと違うイベントは捨てる。`saas` では `metadata[origin]` と `NOTIFY_WEBHOOK_URL` を読まない。店の Host の `/api/stripe/webhook` は何もせず 404 (「PR 13」)。手数料は全額の返金なら返す (`POST /v1/application_fees/<id>/refunds`、1 回だけ。店がダッシュボードで返すので `refund_application_fee` は付かない)
 - 月ごとの適格請求書 (登録番号・税率ごとの税・返した手数料): **まず Stripe の application fee と Invoicing・Tax で出せるかを確かめる。** noren の台帳 (`fee_ledger`) は Stripe でできない所だけ、その PR の設計レビューで決める。noren で計算するなら税の端数は 1 枚につき税率ごとに 1 回、写しは 7 年残す
 
 v2 にして残る穴 (作る前に確かめる):
 
-- 取り込んだ店の古いアカウントの返金は届かない (画面を足さずに済む道を PR 19 の設計で探す)。店がつながりを切ったときに来るイベント (PR 14 の前)。`Stripe-Account` で作った決済の `application` (PR 13 の前)。コンビニ払いが direct charges で使えるか。Stripe.net は署名と thin events の読み取りだけ、v2 の API は HttpClient。`Stripe-Version` は設定に 1 つ
+- 取り込んだ店の古いアカウントの返金は届かない (画面を足さずに済む道を PR 19 の設計で探す)。店がアカウントを閉じた・止められたときのイベントは受けない (Checkout を Stripe が断り「この店は今、決済を受け付けていません」と出る。「PR 14」)。`Stripe-Account` で作った決済の `application` (PR 13 の前)。コンビニ払いが direct charges で使えるか。Stripe.net は署名と thin events の読み取りだけ、v2 の API は HttpClient。v2 の `Stripe-Version` は Stripe.net の版 (1 か所)
 
 日本の決まり (登録を開ける前に専門家に確かめる): 特商法の表記の必須の欄が埋まるまでお金を取る商品を公開しない (伏せる書き方も可)。Checkout の前に 12 条の 6 の最終確認を出す。取引デジタルプラットフォーム消費者保護法に当たるなら売り手の情報と開示・苦情の窓口。資金移動業に当たらないこと。Square POS の戻り先を店ごとに登録する必要があるか。
 
@@ -520,7 +538,7 @@ v2 にして残る穴 (作る前に確かめる):
 11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b (上の「PR 11b」)、Apple は後
 12. 招待・メンバーの画面・管理者の控えを 12 時間に・操作の記録 (上の「PR 12a」)。プラットフォームの管理者・店の登録 (招待だけ) は 12b
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
-14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す
+14. 連結アカウントを作る・替える (v2 と Account Links)。決済できるかは写さず、そのときに Stripe から読む (上の「PR 14」)
 15. 手数料の返金と適格請求書は Stripe でできる所まで (足りない所だけ noren に)
 16. メール: 差出人・送る箱・上限・店の SMTP (SSRF)・届かなかったアドレスは SES でできない所だけ
 17. 上限と使った量・アップロードの上限・特商法と最終確認・売り手の確認・店を止める・報告

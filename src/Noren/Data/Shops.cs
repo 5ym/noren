@@ -173,7 +173,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
 
     /// <summary>
     /// 店の連結アカウントを足す (docs/saas.md の「PR 13」)。行は消さず、店の今のアカウントは一番新しい行。
-    /// 入れるのはプラットフォームが作った id だけ (作る道は PR 14。今はコードとテストだけ)
+    /// 入れるのはプラットフォームが作った id だけ (店の owner が作る道は Admins.AddStripeAccount。これはテストと e2e の種)
     /// </summary>
     public void AddStripeAccount(string shopId, string accountId)
     {
@@ -184,12 +184,12 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>プラットフォームの手数料の万分率 (キーが無ければ 0。決済が無いので使わない)</summary>
     public long FeeBp => config.FeeBp ?? 0;
 
-    /// <summary>店の今の連結アカウント (一番新しい行)。無ければ null</summary>
+    /// <summary>店の今の連結アカウント (最後に入れた行。行は消さないので rowid は増えるだけ)。無ければ null</summary>
     public string? StripeAccountOf(string shopId)
     {
         using var c = control.Open();
         return c.ExecuteScalar<string?>(
-            "SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY createdAt DESC, rowid DESC LIMIT 1", new { shopId });
+            "SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY rowid DESC LIMIT 1", new { shopId });
     }
 
     /// <summary>連結アカウントの店 (古いアカウントも)。知らないアカウントは null</summary>

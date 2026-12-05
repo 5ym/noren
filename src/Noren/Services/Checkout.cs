@@ -114,6 +114,14 @@ public sealed class Checkout(Orders orders, ShopStripe pay, Deliverer deliverer,
             orders.AttachSession(order.Id, session.Str("id")!);
             return url;
         }
+        catch (StripeException e) when (pay.Saas && e.Status == 400)
+        {
+            // saas で連結アカウントがまだ (またはもう) 決済できない。noren は「決済できるか」を写さず、ここで Stripe の答えを見る (docs/saas.md の「PR 14」)
+            orders.DeleteOpen(order.Id);
+            // 400 はほかの原因 (送った値のまちがい) でもありうるので、エラーとして残す (Stripe の言葉は例外に入っている)
+            log.LogError(e, "連結アカウントで決済画面を作れませんでした (Stripe が 400 で断った)");
+            throw new SelectionException("この店は今、決済を受け付けていません");
+        }
         catch
         {
             // 決済画面を作れなかった注文は残しても意味が無い

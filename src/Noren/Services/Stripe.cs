@@ -57,7 +57,7 @@ public sealed class StripeApi(IHttpClientFactory http, bool connected = false, s
         return client;
     }
 
-    static async Task<JsonObject> Read(HttpResponseMessage res, CancellationToken ct)
+    internal static async Task<JsonObject> Read(HttpResponseMessage res, CancellationToken ct)
     {
         var body = await res.Content.ReadAsStringAsync(ct);
         JsonObject? json;

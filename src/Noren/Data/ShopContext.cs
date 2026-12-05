@@ -87,6 +87,11 @@ public static class ShopServices
         services.AddSingleton<Notifier>();
         // saas は呼び出しに店の連結アカウントが要る (docs/saas.md の「PR 13」)
         services.AddSingleton(sp => new StripeApi(sp.GetRequiredService<IHttpClientFactory>(), connected: sp.GetRequiredService<IShopResolver>() is Shops));
+        // saas の連結アカウントを作る道 (docs/saas.md の「PR 14」)。single は null (画面は 404)
+        services.AddSingleton(sp => new StripePlatform(sp.GetRequiredService<IHttpClientFactory>()));
+        services.AddSingleton(sp => sp.GetRequiredService<IShopResolver>() is Shops shops
+            ? new ConnectOnboarding(shops, sp.GetRequiredService<StripePlatform>(), sp.GetRequiredService<ILogger<ConnectOnboarding>>())
+            : null!);
         services.AddScoped(sp =>
         {
             var root = sp.GetRequiredService<StripeApi>();

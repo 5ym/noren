@@ -14,7 +14,7 @@
     @* スタッフのトップは大きなタイルで選ぶので、タブは出さない *@
     @if (Current != "/staff")
     {
-        @foreach (var (href, label, icon) in Area == "admin" ? (Http?.User()?.Owner == true ? [.. AdminTabs, MembersTab] : AdminTabs) : StaffTabs)
+        @foreach (var (href, label, icon) in Area == "admin" ? (Http?.User()?.Owner == true ? [.. AdminTabs, .. OwnerTabs] : AdminTabs) : StaffTabs)
         {
             <a href="@href" aria-current="@(Current == href ? "page" : null)"><Icon Name="@icon" Size="1.125rem" />@label</a>
         }
@@ -48,8 +48,9 @@
         ("/admin/settings", "お店の設定", "settings"),
     ];
 
-    // saas の店のオーナーだけ (docs/saas.md の「PR 12a」)
-    static readonly (string, string, string) MembersTab = ("/admin/members", "メンバー", "users");
+    // saas の店のオーナーだけ (docs/saas.md の「PR 12a」「PR 14」)。決済は Stripe のキーがあるときだけ
+    static (string, string, string)[] OwnerTabs =>
+        StripeApi.Configured ? [("/admin/payments", "決済", "credit-card"), ("/admin/members", "メンバー", "users")] : [("/admin/members", "メンバー", "users")];
 
     /// <summary>staff か admin</summary>
     [Parameter, EditorRequired] public string Area { get; set; } = "staff";

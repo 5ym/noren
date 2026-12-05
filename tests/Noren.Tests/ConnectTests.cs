@@ -21,12 +21,12 @@ public class ConnectTests
     const string Secret = "whsec_test_secret";
 
     /// <summary>連結アカウント (Stripe-Account) とパスごとに決まった JSON を返す偽の Stripe。送られた要求を全部残す</summary>
-    sealed class Fake : HttpMessageHandler, IHttpClientFactory
+    internal sealed class Fake : HttpMessageHandler, IHttpClientFactory
     {
         readonly Dictionary<(string?, string), (HttpStatusCode, string)> answers = [];
         readonly Lock gate = new();
 
-        public sealed record Sent(string Method, string? Account, string Path, string? Body);
+        public sealed record Sent(string Method, string? Account, string Path, string? Body, string? Idempotency = null, string? Version = null);
 
         public List<Sent> Requests { get; } = [];
 
@@ -46,7 +46,9 @@ public class ConnectTests
             (HttpStatusCode Status, string Body) answer;
             lock (gate)
             {
-                Requests.Add(new(request.Method.Method, account, path, body));
+                Requests.Add(new(request.Method.Method, account, path, body,
+                    request.Headers.TryGetValues("Idempotency-Key", out var k) ? k.Single() : null,
+                    request.Headers.TryGetValues("Stripe-Version", out var sv) ? sv.Single() : null));
                 answer = answers.TryGetValue((account, path), out var a) ? a : (HttpStatusCode.NotFound, """{"error":{"message":"No such object"}}""");
             }
             return new HttpResponseMessage(answer.Status) { Content = new StringContent(answer.Body, Encoding.UTF8, "application/json") };

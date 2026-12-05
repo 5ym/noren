@@ -16,7 +16,7 @@ public static class SaasSeed
         foreach (var (slug, name, product) in new[] { ("a", "店 A", "A だけの商品"), ("b", "店 B", "B だけの商品") })
         {
             var id = shops.Create(slug);
-            // 店の連結アカウント (作る道は PR 14。docs/saas.md の「PR 13」)
+            // 店の連結アカウント (docs/saas.md の「PR 13」。偽の Stripe では登録済み)
             shops.AddStripeAccount(id, $"acct_e2e_{slug}");
             var shop = shops.ForBackground(id, "e2e");
             var products = new Products(shop.Db, shop.ProductsDir);
@@ -28,6 +28,12 @@ public static class SaasSeed
             products.Create($"free-{slug}", $"{slug.ToUpperInvariant()} の無料の品", "0", null);
             products.SaveFile($"free-{slug}", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
         }
+        // 連結アカウントの無い店 (オーナーが決済の画面から作る。docs/saas.md の「PR 14」)
+        var pay = shops.Create("pay");
+        var payProducts = new Products(shops.ForBackground(pay, "e2e").Db, shops.ForBackground(pay, "e2e").ProductsDir);
+        payProducts.Create("only-pay", "決済の店の品", "500", null);
+        payProducts.SaveFile("only-pay", "data.zip", new MemoryStream("zip"u8.ToArray()), default).GetAwaiter().GetResult();
+        shops.Admins.AddMember(pay, shops.Admins.SignedIn("google", "e2e-admin", ""), "owner");
         // 名前を替えた店。古い slug は新しい slug へ 301
         shops.Rename(shops.Create("c-old"), "c");
         // 店 a だけのメンバー (偽の IdP の管理者のロールのログインの sub)。招待の画面はまだ無い
@@ -392,5 +398,44 @@ public class SaasTests : E2ETest
         await Expect(Page).ToHaveURLAsync(new Regex($"^{Regex.Escape(shop)}/orders/"));
         // 別の店の /thanks では、その Session の注文は無い
         await Assert.That((await Page.GotoAsync($"{AppHost.SaasShop("b")}/thanks?session_id={id}"))!.Status).IsEqualTo(404);
+    }
+
+    [Test]
+    [DisplayName("saas: オーナーが決済の画面で Stripe のアカウントを作り、登録が済むまでは購入できず、済むと購入が決済画面へ進む")]
+    public async Task ConnectOnboarding()
+    {
+        var shop = AppHost.SaasShop("pay");
+        // アカウントの無い店は購入のボタンが押せない
+        await Page.GotoAsync($"{shop}/items/only-pay");
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "購入する" })).ToBeDisabledAsync();
+
+        Side.NextRole = "admin";
+        await Page.GotoAsync(shop + "/admin");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(shop + "/admin");
+        await Page.GetByRole(AriaRole.Link, new() { Name = "決済", Exact = true }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(shop + "/admin/payments");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Stripe のアカウントを作る" }).ClickAsync();
+        await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "偽の登録の画面" })).ToBeVisibleAsync();
+
+        // 登録を済ませずに戻る: まだ。購入は Stripe が断り、その言葉が出る
+        await Page.GotoAsync(shop + "/admin/payments");
+        await Expect(Page.GetByText("まだ決済を受け付けていません")).ToBeVisibleAsync();
+        await Page.GotoAsync($"{shop}/items/only-pay");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "購入する" }).ClickAsync();
+        await Expect(Page.GetByText("この店は今、決済を受け付けていません")).ToBeVisibleAsync();
+
+        // 登録を続けて済ませると、戻り先の画面が Stripe から読んで「受け付けています」
+        await Page.GotoAsync(shop + "/admin/payments");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "Stripe で登録を続ける" }).ClickAsync();
+        await Page.GetByRole(AriaRole.Link, new() { Name = "登録を済ませる" }).ClickAsync();
+        await Page.GetByRole(AriaRole.Link, new() { Name = "店に戻る" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(shop + "/admin/payments");
+        await Expect(Page.GetByText("決済を受け付けています")).ToBeVisibleAsync();
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "Stripe で登録を続ける" })).ToHaveCountAsync(0);
+
+        await Page.GotoAsync($"{shop}/items/only-pay");
+        var session = await Helpers.StartCheckout(Page);
+        await Assert.That(session["account"]!.GetValue<string>()).StartsWith("acct_e2e_new_");
     }
 }

@@ -1,0 +1,89 @@
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Nodes;
+using Noren.Data;
+
+namespace Noren.Services;
+
+/// <summary>
+/// プラットフォームの側の Stripe の呼び出し (saas。docs/saas.md の「PR 14」)。連結アカウントを作る・Account Link を作る・アカウントの状態を読むだけ。
+/// v2 の API (/v2/core/*) で、本文は JSON、Stripe-Version は Stripe.net の版。Stripe-Account は付けない
+/// (店の決済の呼び出しは <see cref="StripeApi.For"/> の側。この型からは決済を作らない・読まない)
+/// </summary>
+public sealed class StripePlatform(IHttpClientFactory http)
+{
+    HttpClient Client()
+    {
+        var key = Env.Get("STRIPE_SECRET_KEY") ?? throw new InvalidOperationException("STRIPE_SECRET_KEY が設定されていません");
+        var client = http.CreateClient();
+        client.BaseAddress = new Uri((Env.Get("STRIPE_API_URL") ?? "https://api.stripe.com").TrimEnd('/') + "/");
+        client.Timeout = TimeSpan.FromSeconds(15);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
+        client.DefaultRequestHeaders.Add("Stripe-Version", Stripe.StripeConfiguration.ApiVersion);
+        return client;
+    }
+
+    static Task<JsonObject> Read(HttpResponseMessage res, CancellationToken ct) => StripeApi.Read(res, ct);
+
+    /// <summary>
+    /// 店の連結アカウントを作る。本文は店の id だけに依る決まった値 (同じ鍵で本文が変わると Stripe が断るので、店の名前やアドレスを入れない)。
+    /// フルのダッシュボード、手数料と損失は Stripe が店から取る (direct charges。docs/saas.md の 5)。作ったアカウントの id を返す
+    /// </summary>
+    public async Task<string> CreateAccount(string shopId, string idempotencyKey, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var req = new HttpRequestMessage(HttpMethod.Post, "v2/core/accounts")
+        {
+            Content = JsonContent.Create(new JsonObject
+            {
+                ["dashboard"] = "full",
+                ["identity"] = new JsonObject { ["country"] = "jp" },
+                ["configuration"] = new JsonObject
+                {
+                    ["merchant"] = new JsonObject { ["capabilities"] = new JsonObject { ["card_payments"] = new JsonObject { ["requested"] = true } } },
+                },
+                ["defaults"] = new JsonObject
+                {
+                    ["currency"] = "jpy",
+                    ["responsibilities"] = new JsonObject { ["fees_collector"] = "stripe", ["losses_collector"] = "stripe" },
+                },
+                ["metadata"] = new JsonObject { ["shop"] = shopId },
+            }),
+        };
+        req.Headers.Add("Idempotency-Key", idempotencyKey);
+        using var res = await client.SendAsync(req, ct);
+        var account = await Read(res, ct);
+        return account.Str("id") is { Length: > 0 } id ? id : throw new StripeException("Stripe: アカウントの id がありません", (int)res.StatusCode);
+    }
+
+    /// <summary>本人確認と口座を店が Stripe の画面で済ませるリンク (1 回きり・短い)。戻り先は returnUrl (期限切れも同じ所)</summary>
+    public async Task<string> CreateOnboardingLink(string accountId, string returnUrl, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.PostAsync("v2/core/account_links", JsonContent.Create(new JsonObject
+        {
+            ["account"] = accountId,
+            ["use_case"] = new JsonObject
+            {
+                ["type"] = "account_onboarding",
+                ["account_onboarding"] = new JsonObject
+                {
+                    ["configurations"] = new JsonArray("merchant"),
+                    ["return_url"] = returnUrl,
+                    ["refresh_url"] = returnUrl,
+                },
+            },
+        }), ct);
+        var link = await Read(res, ct);
+        return link.Str("url") is { Length: > 0 } url ? url : throw new StripeException("Stripe: リンクの URL がありません", (int)res.StatusCode);
+    }
+
+    /// <summary>アカウントがカードの決済を受け付けているか (card_payments が active)。noren には写さず、画面を開いたときだけ読む</summary>
+    public async Task<bool> AcceptsPayments(string accountId, CancellationToken ct = default)
+    {
+        using var client = Client();
+        using var res = await client.GetAsync($"v2/core/accounts/{Uri.EscapeDataString(accountId)}?include[0]=configuration.merchant", ct);
+        var account = await Read(res, ct);
+        return account["configuration"]?["merchant"]?["capabilities"]?["card_payments"].Str("status") == "active";
+    }
+}
