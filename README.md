@@ -219,7 +219,7 @@ C# は今までどおり `dotnet format`。
 
 版(`BiomeVersion`)は Renovate が上げる。TypeScript と同じく 6 つの `BiomeIntegrity*` を Renovate では書き換えられないので、
 版上げの PR は CI で落ちる。そのときは npm の `https://registry.npmjs.org/@biomejs/cli-<OS>-<CPU>/<版>` の `dist.integrity` に書き換える。
-`biome.jsonc` の `$schema` の版も合わせ、`-t:BiomeCheck` で新しい規則に引っかかったものを直す(`biome migrate` が要ることもある)。
+`biome.jsonc` の `$schema` の版は Renovate が同じ PR で上げる。`-t:BiomeCheck` で新しい規則に引っかかったものを直す(`biome migrate` が要ることもある)。
 
 ```shell
 for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do

@@ -3,12 +3,22 @@
   "extends": ["github>5ym/repo-config"],
   "customManagers": [
     {
-      "description": "src/Noren/Noren.csproj の ZxingWasmVersion (QR の読み取りに配る zxing-wasm) ・TypeScriptVersion (画面のスクリプトを書き出す tsc)・BiomeVersion (TypeScript と CSS の lint と整形)。ビルドが npm の tarball を取って integrity と照らす",
+      "description": "src/Noren/Noren.csproj の ZxingWasmVersion (QR の読み取りに配る zxing-wasm)・TypeScriptVersion (画面のスクリプトを書き出す tsc)・BiomeVersion (TypeScript と CSS の lint と整形)。ビルドが npm の tarball を取って integrity と照らす",
       "customType": "regex",
       "managerFilePatterns": ["/^src/Noren/Noren\\.csproj$/"],
       "matchStrings": [
         "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+) -->\\s*<(?:ZxingWasm|TypeScript|Biome)Version>(?<currentValue>[^<]+)</(?:ZxingWasm|TypeScript|Biome)Version>"
       ]
+    },
+    {
+      "description": "biome.jsonc の $schema の版。BiomeVersion と同じ PR で上げる (packageRules の biome の組)",
+      "customType": "regex",
+      "managerFilePatterns": ["/^biome\\.jsonc$/"],
+      "matchStrings": [
+        "\"\\$schema\": \"https://biomejs\\.dev/schemas/(?<currentValue>[^/]+)/schema\\.json\""
+      ],
+      "datasourceTemplate": "npm",
+      "depNameTemplate": "@biomejs/biome"
     }
   ],
   "packageRules": [
