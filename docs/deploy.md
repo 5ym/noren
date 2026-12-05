@@ -20,12 +20,6 @@
 | `checkout.session.async_payment_failed`・`checkout.session.expired` | 入金待ちの注文が「入金待ち」のまま残る                   |
 | `charge.refunded`・`refund.updated`                                 | 全額を返しても注文が「支払い済み」のままダウンロードできる |
 
-返金を扱う前の版から上げるとき:
-
-- 返金の 2 つは、アプリを上げてから足す(制限付きキーなら先に Charges の読み取りを足す)。前の版は知らないイベントを 200 で捨て、Stripe は再送しない
-- 足したら、上げる前の 30 日に返した分の `charge.refunded` を `stripe events resend <evt_…> --webhook-endpoint <we_…>` で送り直す
-- 前の版に戻すときは 2 つを外す。上げ直したら、戻していた間の `charge.refunded` をダッシュボードの「イベント」から送り直す(何度送ってもよい)
-
 前段に Cloudflare などの WAF を置くなら、Stripe からの Webhook の POST をチャレンジしないこと
 (弾かれると、決済は通ったのにメールが出ない)。
 
