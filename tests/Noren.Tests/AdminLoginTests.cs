@@ -17,7 +17,7 @@ public class AdminLoginTests
 {
     const string Base = "shop.test";
 
-    sealed class Platform : IDisposable
+    internal sealed class Platform : IDisposable
     {
         public string Dir { get; } = Path.Combine(Path.GetTempPath(), "noren-tests", Guid.NewGuid().ToString("N"));
         public SaasConfig Config { get; }
@@ -135,19 +135,22 @@ public class AdminLoginTests
     // ---- 通しで (偽の Google・auth. の枝・店) ----
 
     /// <summary>アプリと同じ入口と門と窓口。要求は 127.0.0.1 へ送り、URL の Host を Host ヘッダに載せる</summary>
-    sealed class App : IAsyncDisposable
+    internal sealed class App : IAsyncDisposable
     {
         public required Platform P { get; init; }
         public required OidcLoginTests.FakeIdp Idp { get; init; }
+        /// <summary>偽の Microsoft (Entra ID の common の形)</summary>
+        public required OidcLoginTests.FakeIdp Ms { get; init; }
         public required WebApplication Web { get; init; }
         public required HttpClient Client { get; init; }
         /// <summary>Host ごとのクッキー (Secure を http でも送る。テストの外の約束はしない)</summary>
         public Dictionary<string, Dictionary<string, string>> Jar { get; } = [];
 
-        public static async Task<App> Start()
+        public static async Task<App> Start(bool google = true, bool microsoft = true)
         {
             var p = new Platform();
             var idp = await OidcLoginTests.FakeIdp.Start();
+            var ms = await OidcLoginTests.FakeIdp.Start(microsoft: true);
             var b = WebApplication.CreateSlimBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
             b.WebHost.UseUrls("http://127.0.0.1:0");
             b.Logging.ClearProviders();
@@ -155,7 +158,9 @@ public class AdminLoginTests
             b.Services.AddNorenShop(p.Shops);
             var single = new OidcConfig();
             b.Services.AddNorenOidc(single);
-            b.Services.AddAdminLogin(p.Config, single, new GoogleConfig(idp.Issuer, OidcLoginTests.ClientId, OidcLoginTests.ClientSecret));
+            b.Services.AddAdminLogin(p.Config, single,
+                google ? new AdminIdp(AdminLogin.Google, idp.Issuer, OidcLoginTests.ClientId, OidcLoginTests.ClientSecret) : null,
+                microsoft ? new AdminIdp(AdminLogin.Microsoft, ms.Issuer, OidcLoginTests.ClientId, OidcLoginTests.ClientSecret) : null);
             var web = b.Build();
             web.UseFrameDeny();
             web.UseAuthHost(p.Config);
@@ -167,7 +172,7 @@ public class AdminLoginTests
             web.MapGet("/admin/{**rest}", () => "admin page");
             web.MapGet("/staff/{**rest}", () => "staff page");
             await web.StartAsync();
-            return new App { P = p, Idp = idp, Web = web, Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) };
+            return new App { P = p, Idp = idp, Ms = ms, Web = web, Client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) };
         }
 
         public async Task<HttpResponseMessage> Send(HttpMethod method, string url, Action<HttpRequestMessage>? edit = null)
@@ -203,25 +208,32 @@ public class AdminLoginTests
         public Task<HttpResponseMessage> Get(string url, Action<HttpRequestMessage>? edit = null) => Send(HttpMethod.Get, url, edit);
 
         /// <summary>店のボタンから、券を持って店へ戻る直前 (/login/complete の URL) まで</summary>
-        public async Task<string> ToTicket(string shop = "a", string to = "/admin/x")
+        public async Task<string> ToTicket(string shop = "a", string to = "/admin/x", string? provider = null)
+        {
+            using var callback = await ToCallback(shop, to, provider);
+            await Assert.That((int)callback.StatusCode).IsEqualTo(302);
+            return callback.Headers.Location!.ToString();
+        }
+
+        /// <summary>店のボタンから IdP を回り、auth の戻り (/oidc/&lt;provider&gt;) の応答まで</summary>
+        public async Task<HttpResponseMessage> ToCallback(string shop = "a", string to = "/admin/x", string? provider = null)
         {
             using var start = await Send(HttpMethod.Post, $"https://{shop}.{Base}/login/start", r =>
             {
                 r.Headers.Add("Origin", $"https://{shop}.{Base}");
-                r.Content = new FormUrlEncodedContent([new("to", to)]);
+                r.Content = new FormUrlEncodedContent(provider is null ? [new("to", to)] : [new("to", to), new("provider", provider)]);
             });
             await Assert.That((int)start.StatusCode).IsEqualTo(303);
             var auth = start.Headers.Location!.ToString();
             await Assert.That(auth).StartsWith($"https://auth.{Base}/start?");
             using var challenge = await Get(auth);
-            await Assert.That(challenge.Headers.Location!.ToString()).StartsWith($"{Idp.Issuer}/authorize?");
+            var idp = provider == AdminLogin.Microsoft ? Ms : Idp;
+            await Assert.That(challenge.Headers.Location!.ToString()).StartsWith($"{idp.Issuer}/authorize?");
             await Assert.That(challenge.Headers.Location!.ToString()).Contains("prompt=select_account");
             using var authorize = await Get(challenge.Headers.Location!.ToString());
             var back = authorize.Headers.Location!.ToString();
-            await Assert.That(back).StartsWith($"https://auth.{Base}/oidc/google?");
-            using var callback = await Get(back);
-            await Assert.That((int)callback.StatusCode).IsEqualTo(302);
-            return callback.Headers.Location!.ToString();
+            await Assert.That(back).StartsWith($"https://auth.{Base}/oidc/{provider ?? AdminLogin.Google}?");
+            return await Get(back);
         }
 
         public Task<HttpResponseMessage> Complete(string url) => Get(url, r => r.Headers.Add("Sec-Fetch-Dest", "document"));
@@ -231,6 +243,7 @@ public class AdminLoginTests
             Client.Dispose();
             await Web.DisposeAsync();
             await Idp.DisposeAsync();
+            await Ms.DisposeAsync();
             P.Dispose();
         }
     }
@@ -406,23 +419,149 @@ public class AdminLoginTests
     }
 }
 
-public class GoogleConfigTests
+/// <summary>店の管理者の Microsoft (docs/saas.md の「PR 10b」)。Entra ID の common の形の偽の IdP で</summary>
+public class MicrosoftLoginTests
+{
+    const string Base = "shop.test";
+    const string OtherTid = "33333333-3333-3333-3333-333333333333";
+
+    [Test]
+    public async Task Microsoftで入れて_人の鍵はtidとoid_毎回アカウントを選ばせる()
+    {
+        await using var app = await AdminLoginTests.App.Start();
+        var key = $"{OidcLoginTests.FakeIdp.Tid}:{OidcLoginTests.FakeIdp.Oid}";
+        app.P.Admins.AddMember(app.P.A, app.P.Admins.SignedIn(AdminLogin.Microsoft, key, ""), "owner");
+        using var done = await app.Complete(await app.ToTicket(provider: AdminLogin.Microsoft));
+        await Assert.That((int)done.StatusCode).IsEqualTo(302);
+        await Assert.That(done.Headers.Location!.ToString()).IsEqualTo("/admin/x");
+        await Assert.That(app.Ms.Prompt).IsEqualTo("select_account");
+        await Assert.That(app.Ms.RedirectUri).IsEqualTo($"https://auth.{Base}/oidc/microsoft");
+        await Assert.That(app.P.Scalar($"SELECT COUNT(*) FROM admin_user WHERE provider = 'microsoft' AND subject = '{key}' AND name = 'テスト 太郎'")).IsEqualTo(1);
+        // Google の同じ sub の人とは別 (アドレスでもつながない)
+        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user WHERE subject = 'user-1'")).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task 同じoidでも別のテナントは別の人()
+    {
+        await using var app = await AdminLoginTests.App.Start();
+        app.P.Admins.AddMember(app.P.A, app.P.Admins.SignedIn(AdminLogin.Microsoft, $"{OidcLoginTests.FakeIdp.Tid}:{OidcLoginTests.FakeIdp.Oid}", ""), "owner");
+        app.Ms.Claims = c =>
+        {
+            c["tid"] = OtherTid;
+            c["iss"] = app.Ms.TenantIssuer(OtherTid);
+        };
+        using var other = await app.Complete(await app.ToTicket(provider: AdminLogin.Microsoft));
+        await Assert.That(other.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Forbidden);
+        await Assert.That(await other.Content.ReadAsStringAsync()).Contains("メンバーではありません");
+        await Assert.That(app.P.Scalar($"SELECT COUNT(*) FROM admin_user WHERE subject = '{OtherTid}:{OidcLoginTests.FakeIdp.Oid}'")).IsEqualTo(1);
+    }
+
+    static void Edit(string name, OidcLoginTests.FakeIdp idp, Dictionary<string, object> c)
+    {
+        switch (name)
+        {
+            case "iss のテナントと tid が違う":
+                c["iss"] = idp.TenantIssuer(OtherTid);
+                break;
+            case "tid が無い":
+                c.Remove("tid");
+                break;
+            case "oid が無い":
+                c.Remove("oid");
+                break;
+            case "oid が空":
+                c["oid"] = "";
+                break;
+            case "v1 の発行元":
+                c["iss"] = $"https://sts.windows.net/{OidcLoginTests.FakeIdp.Tid}/";
+                c["ver"] = "1.0";
+                break;
+            case "common のままの発行元":
+                c["iss"] = idp.Issuer;
+                break;
+            default:
+                throw new ArgumentException(name);
+        }
+    }
+
+    [Test]
+    [Arguments("iss のテナントと tid が違う")]
+    [Arguments("tid が無い")]
+    [Arguments("oid が無い")]
+    [Arguments("oid が空")]
+    [Arguments("v1 の発行元")]
+    [Arguments("common のままの発行元")]
+    public async Task 断るトークン(string name)
+    {
+        await using var app = await AdminLoginTests.App.Start();
+        app.Ms.Claims = c => Edit(name, app.Ms, c);
+        using var res = await app.ToCallback(provider: AdminLogin.Microsoft);
+        await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Forbidden).Because(name);
+        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM login_ticket")).IsEqualTo(0);
+        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user")).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task jwksの鍵が別のテナントのものなら断る()
+    {
+        await using var app = await AdminLoginTests.App.Start();
+        app.Ms.KeyIssuer = app.Ms.TenantIssuer(OtherTid);
+        using var res = await app.ToCallback(provider: AdminLogin.Microsoft);
+        await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Forbidden);
+        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user")).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task providerは設定のあるものだけで_無ければGoogle()
+    {
+        // Microsoft だけ: provider の無いボタン (Google) と知らない値は 400 で、Microsoft では入れる
+        await using var ms = await AdminLoginTests.App.Start(google: false);
+        foreach (var provider in new[] { null, "google", "apple", "" })
+        {
+            using var res = await ms.Send(HttpMethod.Post, $"https://a.{Base}/login/start", r =>
+            {
+                r.Headers.Add("Origin", $"https://a.{Base}");
+                r.Content = new FormUrlEncodedContent(provider is null ? [new("to", "/admin")] : [new("to", "/admin"), new("provider", provider)]);
+            });
+            await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.BadRequest).Because(provider ?? "(無し)");
+            await Assert.That(ms.Jar.ContainsKey($"a.{Base}")).IsFalse();
+        }
+        var bind = Sessions.Hash("x");
+        foreach (var provider in new[] { "", "&provider=google", "&provider=apple" })
+        {
+            using var res = await ms.Get($"https://auth.{Base}/start?shop={ms.P.A}&bind={bind}{provider}");
+            await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.BadRequest).Because(provider);
+        }
+        await Assert.That((int)(await ms.ToCallback(provider: AdminLogin.Microsoft)).StatusCode).IsEqualTo(302);
+
+        // Google だけ: microsoft は 400、provider が無ければ Google
+        await using var google = await AdminLoginTests.App.Start(microsoft: false);
+        using var refused = await google.Get($"https://auth.{Base}/start?shop={google.P.A}&bind={bind}&provider=microsoft");
+        await Assert.That(refused.StatusCode).IsEqualTo(System.Net.HttpStatusCode.BadRequest);
+        await Assert.That((int)(await google.ToCallback()).StatusCode).IsEqualTo(302);
+        // 店の Host の /oidc/microsoft は 404
+        using var callback = await google.Get($"https://a.{Base}/oidc/microsoft?code=x&state=y");
+        await Assert.That(callback.StatusCode).IsEqualTo(System.Net.HttpStatusCode.NotFound);
+    }
+}
+
+public class AdminIdpTests
 {
     [Test]
-    public async Task 偽の発行元はlocalhostのときだけ受ける()
+    [Arguments("GOOGLE")]
+    [Arguments("MICROSOFT")]
+    public async Task 偽の発行元はlocalhostのときだけ受ける(string prefix)
     {
-        static Func<string, string?> Env(string? issuer) => n => n switch
-        {
-            "GOOGLE_CLIENT_ID" => "id",
-            "GOOGLE_CLIENT_SECRET" => "secret",
-            "GOOGLE_ISSUER" => issuer,
-            _ => null,
-        };
+        Func<string, string?> Env(string? issuer) => n => n == $"{prefix}_CLIENT_ID" ? "id" : n == $"{prefix}_CLIENT_SECRET" ? "secret" : n == $"{prefix}_ISSUER" ? issuer : null;
+        Func<Func<string, string?>, SaasConfig, AdminIdp?> from = prefix == "GOOGLE" ? AdminIdp.Google : AdminIdp.Microsoft;
+        var real = prefix == "GOOGLE" ? AdminIdp.GoogleIssuer : AdminIdp.MicrosoftIssuer;
         var prod = new SaasConfig("shop.example", "c.db", "shops");
         var local = new SaasConfig("localhost:4176", "c.db", "shops");
-        await Assert.That(GoogleConfig.From(Env(null), prod)!.Issuer).IsEqualTo(GoogleConfig.DefaultIssuer);
-        await Assert.That(GoogleConfig.From(Env("http://127.0.0.1:1/idp"), local)!.Issuer).IsEqualTo("http://127.0.0.1:1/idp");
-        await Assert.That(() => GoogleConfig.From(Env("http://127.0.0.1:1/idp"), prod)).Throws<InvalidOperationException>();
-        await Assert.That(GoogleConfig.From(_ => null, prod)).IsNull();
+        await Assert.That(from(Env(null), prod)!.Issuer).IsEqualTo(real);
+        await Assert.That(from(Env(null), prod)!.Provider).IsEqualTo(prefix.ToLowerInvariant());
+        await Assert.That(from(Env("http://127.0.0.1:1/idp"), local)!.Issuer).IsEqualTo("http://127.0.0.1:1/idp");
+        await Assert.That(() => from(Env("http://127.0.0.1:1/idp"), prod)).Throws<InvalidOperationException>();
+        await Assert.That(from(_ => null, prod)).IsNull();
     }
 }

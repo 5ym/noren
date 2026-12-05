@@ -209,6 +209,21 @@ DB が漏れても、生きているログインの控えを使えないよう�
 - 単体: 券は 1 回きり (2 度目は通らない)・60 秒で切れる・別の店・別の `bind`・クッキーの無い要求では通らず、どれも券は消える。控えは別の店と別の種類で通らず、`member` を外すとすぐ通らない。`staff` は `/admin` で 403。`auth.` の Host は `/start` と戻りのほかは 404 で、店の Host の `/oidc/google` は 404。`/start` は知らない店・形の違う `bind` で 400。券は `to` に別の origin を入れても state の店の正式な origin へ送られ、`to` は店の中のパスだけ (`/%09/x`・`/%0a/x`・`/\x` は `/`)。外して足し直したメンバーの古い控えは通らない。偽の Google で通しで (Host ヘッダを付けて)。`single` の今のテストが通る
 - e2e: `a.localhost` の `/admin` → ボタン → 偽の Google → `/admin` が開く。同じブラウザで `b.localhost` の `/admin` はログインの画面のまま (a のメンバーだけ)。使った券の URL をもう一度開くと 403
 
+## PR 10b: 店の管理者の Microsoft (`common`)
+
+`saas` の管理者のログインに Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の Microsoft アカウント) を足す。窓口・引換券・`member`・控えは PR 10a のまま。`single` は変わらない。
+
+- **設定**: `MICROSOFT_CLIENT_ID`・`MICROSOFT_CLIENT_SECRET` (`saas` だけが読む)。`MICROSOFT_ISSUER` は偽の IdP のためだけで、`GOOGLE_ISSUER` と同じく `SAAS_BASE_DOMAIN` が `localhost` のときしか受けない。既定は `https://login.microsoftonline.com/common/v2.0`。Google か Microsoft のどちらかがあれば管理画面とスタッフ画面を開け、両方無ければ今のように 404 と警告。戻り先は `https://auth.<SAAS_BASE_DOMAIN>/oidc/microsoft`。Google と同じく毎回 `prompt=select_account` (会場の共用の端末で、前の人の Microsoft のセッションで入らないため)
+- **発行元**: `common` の discovery の `issuer` は `https://login.microsoftonline.com/{tenantid}/v2.0` で、`iss` はトークンごとにテナントが違う。ハンドラの `IssuerValidator` を `AadIssuerValidator` (Microsoft.IdentityModel.Validators) にする: トークンの `tid` を discovery の `issuer` に埋めたものが `iss` と同じときだけ通す (v1 の `sts.windows.net` の発行元は通さない)。jwks の鍵に `issuer` があれば、それもトークンのテナントと合うときだけ通す (`EnableAadSigningKeyIssuerValidation`)。discovery はハンドラと同じ 1 つの `ConfigurationManager` から読む (`AadIssuerValidator` には、そのマネージャを返す provider を渡す。v1 用の別のマネージャを作らせない。http は loopback のときだけ)
+- **人の鍵**: `(microsoft, "<tid>:<oid>")`。`sub` はアプリの登録ごとに違うので使わない。`tid` か `oid` が無い・空なら断る。アドレスは読まない (同じ人が Google と Microsoft で入ると別の `admin_user`)。名前は `name`
+- **画面**: `/login` は設定のある IdP のボタンを並べる。ボタンは POST `/login/start` に `provider` (`google`・`microsoft`) を付け、店はそれを auth の `/start?provider=` へ渡す。`provider` が無ければ `google` (上げる前に開いた画面のボタン)。設定の無い・知らない値は 400。ほかは PR 10a のまま
+- **deploy.md**: Entra の登録 (アカウントの種類は「任意の組織のディレクトリ内のアカウントと個人の Microsoft アカウント」・Web の戻り先・クライアントシークレットの期限 (最長 2 年) と替え方・`openid profile` で `tid`・`oid`・`name` が ID トークンに載る)
+
+テスト:
+
+- 単体: 偽の Microsoft (discovery の `issuer` が `{tenantid}` の形、トークンに `tid` と `oid`) で通しで入れ、鍵は `<tid>:<oid>`。同じ `oid` で別の `tid` は別の人。`iss` のテナントと `tid` が違う・`tid` か `oid` が無い・jwks の鍵の `issuer` が別のテナント・v1 の発行元のトークンは断る。`MICROSOFT_ISSUER` は `localhost` のときだけ。`provider` の知らない値・設定の無い IdP は 400 で、無ければ Google。Microsoft の authorize に `prompt=select_account`。Microsoft だけの設定でもボタンが出て開く
+- e2e: `a.localhost` の `/admin` → Microsoft のボタン → 偽の Microsoft → `/admin` が開く
+
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
 ここから下は SaaS の全体の下書きです。第 1 段のあとの PR は、作る前にその範囲の設計をこの文書で詰め、レビューを通してから作ります。

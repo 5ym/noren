@@ -35,8 +35,8 @@ else
 }
 var oidc = OidcConfig.FromEnvironment();
 builder.Services.AddNorenOidc(oidc);
-// 門番が読む今の人。saas は auth. の窓口と Google (docs/saas.md の「PR 10a」)
-builder.Services.AddAdminLogin(saas, oidc, saas is null ? null : GoogleConfig.From(Env.Get, saas));
+// 門番が読む今の人。saas は auth. の窓口と Google・Microsoft (docs/saas.md の「PR 10a」「PR 10b」)
+builder.Services.AddAdminLogin(saas, oidc, saas is null ? [] : [AdminIdp.Google(Env.Get, saas), AdminIdp.Microsoft(Env.Get, saas)]);
 var buyerLogin = BuyerLoginConfig.FromEnvironment();
 builder.Services.AddBuyerLogin(buyerLogin);
 builder.Services.AddBuyerOidc(BuyerOidcConfig.FromEnvironment(buyerLogin));
@@ -79,7 +79,7 @@ if (saas is not null)
     app.Services.GetRequiredService<IShopResolver>();
     app.Logger.LogWarning("NOREN_MODE=saas は検証用です。/me・オンライン決済・メールの送信は、それぞれを店ごとにする PR まで閉じています");
     if (!app.Services.GetRequiredService<IMembership>().Enabled)
-        app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET が揃っていません。店の管理画面とスタッフ画面は開けません");
+        app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
 }
 else
 {

@@ -44,6 +44,16 @@ public static partial class Side
     /// <summary>saas の管理者の Google の戻り口 (auth. の窓口。Services/AdminLogin.cs)</summary>
     static readonly string SaasCallback = $"http://auth.{AppHost.SaasBase}/oidc/google";
 
+    /// <summary>saas の管理者の Microsoft の戻り口</summary>
+    static readonly string MsCallback = $"http://auth.{AppHost.SaasBase}/oidc/microsoft";
+
+    /// <summary>偽の Microsoft (Entra ID の common の形)。設定に入れるのは MsAuthority、discovery の issuer は {tenantid} の形</summary>
+    const string MsRoot = "/ms/common/v2.0";
+    public static readonly string MsAuthority = Url + MsRoot;
+    static readonly string MsTenantTemplate = $"{Url}/ms/{{tenantid}}/v2.0";
+    public const string MsTid = "11111111-1111-1111-1111-111111111111";
+    public const string MsOid = "22222222-2222-2222-2222-222222222222";
+
     static readonly RSA Key = RSA.Create(2048);
     const string Kid = "e2e";
 
@@ -161,6 +171,10 @@ public static partial class Side
     {
         var req = http.Request;
         var p = req.Path.Value ?? "";
+        // 偽の Microsoft (Entra ID の common の形) は偽 IdP と同じ口で、発行元・鍵の issuer・tid と oid だけが違う
+        var ms = p.StartsWith(MsRoot + "/", StringComparison.Ordinal);
+        if (ms) p = "/idp" + p[MsRoot.Length..];
+        var issuer = ms ? MsAuthority : Issuer;
         var q = req.Query;
         switch (p)
         {
@@ -168,22 +182,27 @@ public static partial class Side
             case "/idp/.well-known/openid-configuration":
                 await Json(http, new
                 {
-                    issuer = Issuer,
-                    authorization_endpoint = $"{Issuer}/authorize",
-                    token_endpoint = $"{Issuer}/token",
-                    jwks_uri = $"{Issuer}/keys",
+                    issuer = ms ? MsTenantTemplate : Issuer,
+                    authorization_endpoint = $"{issuer}/authorize",
+                    token_endpoint = $"{issuer}/token",
+                    jwks_uri = $"{issuer}/keys",
                 });
                 return;
             case "/idp/keys":
                 {
                     var k = Key.ExportParameters(false);
+                    if (ms)
+                    {
+                        await Json(http, new { keys = new[] { new { kty = "RSA", kid = Kid, alg = "RS256", use = "sig", n = B64Url(k.Modulus!), e = B64Url(k.Exponent!), issuer = MsTenantTemplate } } });
+                        return;
+                    }
                     await Json(http, new { keys = new[] { new { kty = "RSA", kid = Kid, alg = "RS256", use = "sig", n = B64Url(k.Modulus!), e = B64Url(k.Exponent!) } } });
                     return;
                 }
             case "/idp/authorize":
                 {
                     // 戻す先はアプリの戻り口だけ。違う redirect_uri は本物の IdP と同じく断る (送られてきた値へは飛ばさない)
-                    var back = new[] { Callback, BuyerCallback, SaasCallback }.FirstOrDefault(c => q["redirect_uri"] == c);
+                    var back = new[] { Callback, BuyerCallback, SaasCallback, MsCallback }.FirstOrDefault(c => q["redirect_uri"] == c);
                     if (back is null)
                     {
                         await Json(http, new { error = "invalid_request", error_description = "bad redirect_uri" }, 400);
@@ -218,17 +237,31 @@ public static partial class Side
                     {
                         access_token = Guid.NewGuid().ToString(),
                         token_type = "Bearer",
-                        id_token = IdToken(new
-                        {
-                            iss = Issuer,
-                            aud = ClientId,
-                            sub = $"e2e-{login.Role}",
-                            name = login.Role == "staff" ? "E2E スタッフ" : "E2E 管理者",
-                            nonce = login.Nonce,
-                            iat = Now,
-                            exp = Now + 3600,
-                            roles = login.Role == "none" ? new[] { "reader" } : [login.Role],
-                        }),
+                        id_token = ms
+                            ? IdToken(new
+                            {
+                                iss = MsTenantTemplate.Replace("{tenantid}", MsTid, StringComparison.Ordinal),
+                                aud = ClientId,
+                                sub = "pairwise-sub",
+                                tid = MsTid,
+                                oid = MsOid,
+                                ver = "2.0",
+                                name = "E2E Microsoft",
+                                nonce = login.Nonce,
+                                iat = Now,
+                                exp = Now + 3600,
+                            })
+                            : IdToken(new
+                            {
+                                iss = Issuer,
+                                aud = ClientId,
+                                sub = $"e2e-{login.Role}",
+                                name = login.Role == "staff" ? "E2E スタッフ" : "E2E 管理者",
+                                nonce = login.Nonce,
+                                iat = Now,
+                                exp = Now + 3600,
+                                roles = login.Role == "none" ? new[] { "reader" } : [login.Role],
+                            }),
                     });
                     return;
                 }
