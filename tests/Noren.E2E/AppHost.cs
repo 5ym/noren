@@ -35,6 +35,29 @@ public static class AppHost
     static Process? app;
     static Process? saas;
 
+    /// <summary>saas のアプリの標準出力の行</summary>
+    static readonly List<string> SaasLines = [];
+
+    /// <summary>saas のアプリが標準出力に出した、そのアドレスへの最後のログインのメールのコード (出るまで待つ)</summary>
+    public static async Task<string> SaasMailCode(string email)
+    {
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (DateTime.UtcNow < until)
+        {
+            lock (SaasLines)
+            {
+                var to = SaasLines.FindLastIndex(l => l.Contains($"to={email} ", StringComparison.Ordinal));
+                if (to >= 0)
+                {
+                    var code = SaasLines.Skip(to).Select(l => System.Text.RegularExpressions.Regex.Match(l, @"コード: (\d{6})")).FirstOrDefault(m => m.Success);
+                    if (code is not null) return code.Groups[1].Value;
+                }
+            }
+            await Task.Delay(200);
+        }
+        throw new TimeoutException($"{email} へのログインのメールが標準出力に出ない");
+    }
+
     static string FindRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
@@ -128,8 +151,21 @@ public static class AppHost
             ["MICROSOFT_CLIENT_ID"] = Side.ClientId,
             ["MICROSOFT_CLIENT_SECRET"] = Side.ClientSecret,
             ["MICROSOFT_ISSUER"] = Side.MsAuthority,
+            // 買う人のログインの Turnstile も偽の siteverify に向ける (docs/saas.md の「PR 11a」)
+            ["TURNSTILE_SITE_KEY"] = "e2e-site-key",
+            ["TURNSTILE_SECRET_KEY"] = Side.TurnstileSecret,
+            ["TURNSTILE_VERIFY_URL"] = Side.TurnstileVerify,
         }) saasStart.Environment[k] = v;
+        // saas のメールは標準出力に出るだけ (PR 16 まで)。ログインのコードをそこから読む
+        saasStart.RedirectStandardOutput = true;
         saas = Process.Start(saasStart) ?? throw new InvalidOperationException("dotnet run (saas) を起動できません");
+        saas.OutputDataReceived += (_, e) =>
+        {
+            if (e.Data is null) return;
+            Console.WriteLine(e.Data);
+            lock (SaasLines) SaasLines.Add(e.Data);
+        };
+        saas.BeginOutputReadLine();
         await WaitHealthy(saas, "http://127.0.0.1:4176");
 
         Playwright = await Microsoft.Playwright.Playwright.CreateAsync();

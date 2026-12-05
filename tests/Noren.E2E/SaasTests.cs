@@ -59,7 +59,7 @@ public class SaasTests : E2ETest
     }
 
     [Test]
-    [DisplayName("saas: 古い slug は新しい slug へ 301、店にならない Host は 404、/me は閉じている")]
+    [DisplayName("saas: 古い slug は新しい slug へ 301、店にならない Host は 404、店の /me/link は無い")]
     public async Task Hosts()
     {
         // .NET の HttpClient は 127.0.0.1 につなぎ、Host ヘッダを付ける
@@ -86,7 +86,8 @@ public class SaasTests : E2ETest
             using var health = await Get(host, "/api/health");
             await Assert.That(health.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(host);
         }
-        await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + "/me"))!.Status).IsEqualTo(404);
+        // メールのリンクは auth. の /buyer/link (docs/saas.md の「PR 11a」)
+        await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + "/me/link?t=x"))!.Status).IsEqualTo(404);
     }
 
     [Test]
@@ -158,5 +159,59 @@ public class SaasTests : E2ETest
         await Page.GetByRole(AriaRole.Button, new() { Name = "Microsoft でログイン" }).ClickAsync();
         await Expect(Page).ToHaveURLAsync(a + "/admin");
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "管理" })).ToBeVisibleAsync();
+    }
+
+    [Test]
+    [DisplayName("saas: 買う人は auth. でメールのコードで a に入り、b は確かめてから入る")]
+    public async Task BuyerLogin()
+    {
+        // Turnstile のスクリプトは偽物にする (本物の Cloudflare に向けない)。答えは偽の siteverify が通す ok
+        await Page.Context.RouteAsync("https://challenges.cloudflare.com/**", route => route.FulfillAsync(new()
+        {
+            ContentType = "text/javascript",
+            Body = """
+                const fill = () => document.querySelectorAll(".cf-turnstile").forEach((d) => {
+                  const i = document.createElement("input");
+                  i.type = "hidden";
+                  i.name = "cf-turnstile-response";
+                  i.value = "ok";
+                  d.appendChild(i);
+                });
+                if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", fill); else fill();
+                """,
+        }));
+        var a = AppHost.SaasShop("a");
+        await Page.GotoAsync(a + "/me");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" }).ClickAsync();
+        var auth = $"http://auth.{AppHost.SaasBase}";
+        await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(auth) + "/buyer[?]"));
+        await Expect(Page.GetByText($"a.localhost にログインし")).ToBeVisibleAsync();
+        await Page.GetByLabel("メールアドレス").FillAsync("saas-buyer@example.test");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログインのメールを送る" }).ClickAsync();
+        await Expect(Page.GetByText("メールを送りました")).ToBeVisibleAsync();
+        await Page.GetByLabel("メールの 6 桁のコード").FillAsync(await AppHost.SaasMailCode("saas-buyer@example.test"));
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログインする" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(a + "/me");
+        await Expect(Page.GetByText("saas-buyer@example.test でログインしています")).ToBeVisibleAsync();
+        foreach (var c in await Page.Context.CookiesAsync([a, auth]))
+        {
+            await Assert.That(c.Name).StartsWith("__Host-");
+            await Assert.That(c.Secure).IsTrue().Because(c.Name);
+        }
+
+        // b は初めての店: 確かめてから入る
+        var b = AppHost.SaasShop("b");
+        await Page.GotoAsync(b + "/me");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" }).ClickAsync();
+        await Expect(Page.GetByText("saas-buyer@example.test を知らせてログインします")).ToBeVisibleAsync();
+        await Page.GetByRole(AriaRole.Button, new() { Name = "知らせてログインする" }).ClickAsync();
+        await Expect(Page).ToHaveURLAsync(b + "/me");
+        await Expect(Page.GetByText("saas-buyer@example.test でログインしています")).ToBeVisibleAsync();
+
+        // a でログアウトすると、b にも黙って入れない
+        await Page.GotoAsync(a + "/me");
+        await Page.GetByRole(AriaRole.Button, new() { Name = "ログアウト" }).ClickAsync();
+        await Page.GotoAsync(b + "/me");
+        await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" })).ToBeVisibleAsync();
     }
 }

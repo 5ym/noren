@@ -39,6 +39,22 @@ public sealed class SmtpSender(Settings settings, ILogger<SmtpSender> log) : IMa
     }
 }
 
+/// <summary>
+/// saas のプラットフォームから送るメール (店の無い auth. のログインのメール)。SES の PR 16 までは送らず、中身をログに出すだけ
+/// (docs/saas.md の「PR 11a」。なので saas の買う人のログインは検証の環境だけ)
+/// </summary>
+public sealed class PlatformMail(ILogger<PlatformMail> log) : IMailSender
+{
+    /// <summary>DI の鍵 (店の IMailSender は scoped の SmtpSender)</summary>
+    public const string Key = "platform";
+
+    public Task Send(MailMessage message, CancellationToken ct = default)
+    {
+        log.LogWarning("[mail] saas のメールはまだ送りません (PR 16): to={To} subject={Subject}\n{Text}", message.To, message.Subject, message.Text);
+        return Task.CompletedTask;
+    }
+}
+
 /// <summary>注文の控えのメール。</summary>
 public sealed class Deliverer(Settings settings, Products products, IMailSender sender)
 {

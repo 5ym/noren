@@ -76,6 +76,13 @@
             <button type="submit" class="btn">ログアウト</button>
         </form>
     }
+    else if (saas)
+    {
+        @* saas のログインは auth. の窓口で (docs/saas.md の「PR 11a」) *@
+        <form method="post" action="/me/start">
+            <button type="submit" class="btn primary">ログイン</button>
+        </form>
+    }
     else
     {
         @Forms
@@ -97,6 +104,7 @@
     bool askCode;
     string? message;
     string tone = "info";
+    bool saas;
 
     /// <summary>コードの欄 (送ったあと) とアドレスの欄。ログインにも、アドレスをつなぐのにも使う</summary>
     RenderFragment Forms => @<div class="stack">
@@ -128,6 +136,14 @@
         // 控えとコードは URL や他所への Referer に残さない (same-origin: no-referrer だとフォームの POST の Origin が null になり、saas の門で断られる)
         Http.Response.Headers.CacheControl = "no-store";
         Http.Response.Headers["Referrer-Policy"] = "same-origin";
+        // saas のメールのリンクは auth. の /buyer/link (店の /me/link は無い)
+        saas = Guard.Saas(Http);
+        if (saas && Http.Request.Path.StartsWithSegments("/me/link"))
+        {
+            buyers = null;
+            Nav.NotFound();
+            return;
+        }
         buyer = buyers.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id);
         if (buyer is not null) orders = Orders.ForBuyer(buyer.Email, buyer.Keys);
         if (Http.Request.Path.StartsWithSegments("/me/link")) linkToken = HttpMethods.IsPost(Http.Request.Method) ? Form("t") : Query;

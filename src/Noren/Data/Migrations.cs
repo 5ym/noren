@@ -147,6 +147,27 @@ public static class Migrations
             );
             ALTER TABLE session ADD COLUMN userId INTEGER REFERENCES admin_user(id);
             """),
+        // 版 5: saas の買う人の auth. (docs/saas.md の「PR 11a」)。確認の行に戻る店と bind、券と控えに出どころの auth の控え、初めての店の確認と渡した記録
+        new("""
+            ALTER TABLE login_challenge ADD COLUMN shopId TEXT;
+            ALTER TABLE login_challenge ADD COLUMN handoffHash TEXT;
+            ALTER TABLE login_ticket ADD COLUMN authHash TEXT;
+            ALTER TABLE session ADD COLUMN authHash TEXT;
+            CREATE INDEX session_auth ON session(authHash);
+            CREATE TABLE buyer_consent (
+              buyerId INTEGER NOT NULL REFERENCES buyer(id),
+              shopId TEXT NOT NULL,
+              createdAt INTEGER NOT NULL,
+              PRIMARY KEY (buyerId, shopId)
+            );
+            CREATE TABLE provision_log (
+              id INTEGER PRIMARY KEY AUTOINCREMENT,
+              buyerId INTEGER NOT NULL,
+              shopId TEXT NOT NULL,
+              createdAt INTEGER NOT NULL
+            );
+            CREATE INDEX provision_log_created ON provision_log(createdAt);
+            """),
     ];
 
     /// <summary>minReader を持つ表。足すだけで済まない版を流したときにだけ作る (無ければ下限は 0)。</summary>
