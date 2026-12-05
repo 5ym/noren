@@ -83,8 +83,8 @@ public static class Migrations
         }
         while (true)
         {
-            // Microsoft.Data.Sqlite の BeginTransaction() は BEGIN IMMEDIATE (書く権利を先に取る)
-            using var tx = c.BeginTransaction();
+            // deferred: false で BEGIN IMMEDIATE (書く権利を先に取ってから版を読み直す)
+            using var tx = c.BeginTransaction(deferred: false);
             var current = Version(c, tx);
             if (current > latest)
             {
