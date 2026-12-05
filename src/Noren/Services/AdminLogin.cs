@@ -107,14 +107,25 @@ public static partial class AdminLogin
 
     public static string CallbackPath(string provider) => $"{CallbackRoot}/{provider}";
 
-    /// <summary>店のブラウザに結ぶクッキー (10 分)。値は 256 ビットの乱数で、auth にはハッシュだけを渡す</summary>
+    /// <summary>店のブラウザに結ぶクッキー (30 分。管理者と買う人で 1 つ)。値は 256 ビットの乱数で、auth にはハッシュだけを渡す</summary>
     public const string HandoffCookie = "noren_handoff";
 
-    static readonly TimeSpan HandoffTtl = TimeSpan.FromMinutes(10);
+    static readonly TimeSpan HandoffTtl = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// ログインを始めるときの bind のクッキーを付け、そのハッシュを返す。生きているものがあれば値を替えずに期限だけ延ばす
+    /// (ログインを押し直しても、待っているコードが外れないため。1 回きりは券が守る。docs/saas.md の「PR 11a」)
+    /// </summary>
+    public static string Handoff(HttpContext http)
+    {
+        var value = http.ReadCookie(HandoffCookie) is { Length: > 0 } live ? live : Rand.Token();
+        http.SetCookie(HandoffCookie, value, HandoffTtl);
+        return Sessions.Hash(value);
+    }
 
     /// <summary>SHA-256 の base64url (Sessions.Hash の形)</summary>
     [GeneratedRegex(@"^[A-Za-z0-9_-]{43}\z")]
-    private static partial Regex BindShape();
+    internal static partial Regex BindShape();
 
     /// <summary>
     /// ボタンの provider。無ければ Google (provider を送らない前の版の画面のボタン)。設定の無い・知らない値は null
@@ -254,6 +265,13 @@ public static partial class AdminLogin
         app.MapWhen(http => string.Equals(http.Request.Host.Value, saas.AuthHost, StringComparison.OrdinalIgnoreCase)
             && !http.Request.Path.Equals("/api/health", StringComparison.OrdinalIgnoreCase), auth =>
         {
+            // auth のクッキーも店と同じく __Host- と Secure (Guard.CookieName・CookieOptions がこの印を見る)
+            // 買う人の窓口 (docs/saas.md の「PR 11a」) は IdP のハンドラを使わないので、認証より前で受ける
+            auth.Use((http, next) =>
+            {
+                Guard.MarkSaas(http);
+                return BuyerAuth.Owns(http.Request.Path) ? BuyerAuth.Handle(http, saas) : next(http);
+            });
             // IdP の戻り (/oidc/<provider>) はハンドラが受ける
             auth.UseAuthentication();
             auth.Run(async http =>
@@ -293,11 +311,10 @@ public static partial class AdminLogin
             var form = await http.Request.ReadFormAsync();
             if (Provider(membership, form["provider"].FirstOrDefault()) is not { } provider)
                 return Results.Text("ログインを始められません。ログインの画面からやり直してください", "text/plain; charset=utf-8", statusCode: 400);
-            var value = Rand.Token();
-            http.SetCookie(HandoffCookie, value, HandoffTtl);
+            var bind = Handoff(http);
             var to = Oidc.SafeReturn(form["to"].FirstOrDefault());
             // POST のあとの移動は 303 (GET で auth へ)
-            http.Response.Headers.Location = $"{saas.AuthOrigin}/start?provider={provider}&shop={shop.Id}&bind={Sessions.Hash(value)}&to={Uri.EscapeDataString(to)}";
+            http.Response.Headers.Location = $"{saas.AuthOrigin}/start?provider={provider}&shop={shop.Id}&bind={bind}&to={Uri.EscapeDataString(to)}";
             return Results.StatusCode(StatusCodes.Status303SeeOther);
         }).DisableAntiforgery();
 

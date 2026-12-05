@@ -67,6 +67,19 @@ Microsoft (Entra ID の `common`。職場・学校のアカウントと個人の
 同じ人が Google と Microsoft で入ると別の人になる。役は店ごとの `member` から毎回引くので、外せばすぐ入れない (控えも消える)。
 メンバーを足す画面はまだ無い (招待は後の PR)。
 
+### `saas` の買う人のログイン (Cloudflare Turnstile)
+
+`saas` の買う人は、店の `/me` の「ログイン」から `auth.<SAAS_BASE_DOMAIN>` へ行き、メールのコードかリンクでログインする ([docs/saas.md](saas.md) の「PR 11a」)。
+ログインのメールを送る前に Cloudflare Turnstile で人かを確かめるので、プラットフォームの運営者が 1 回だけ登録する (無ければ `/me` は 404):
+
+1. Cloudflare のダッシュボードの「Turnstile」でウィジェットを足す。ホスト名は `auth.<SAAS_BASE_DOMAIN>` だけ、モードは「マネージド」
+2. サイトキーを `TURNSTILE_SITE_KEY`、シークレットキーを `TURNSTILE_SECRET_KEY` に (片方だけでは起動しない)
+
+- `TURNSTILE_VERIFY_URL` は手元と e2e の偽の siteverify のためだけで、`SAAS_BASE_DOMAIN` が `localhost` でなければ起動しない。手元で本物を試すなら Cloudflare のテスト用のキーを使う
+- `CLIENT_IP_HEADER` があれば、その IP を siteverify にも渡し、IP ごとの上限もかける
+- `saas` のメールは PR 16 (SES) まで送らないので、本物の客にはまだ使えない (検証の環境だけ)。中身 (コードとリンク) は `SAAS_BASE_DOMAIN` が `localhost` のときだけ標準出力に出す
+- 一度ログインすると `auth.` に 30 日の控えが残り、ほかの店では「(店の host) に知らせてログインする」を押すだけで入れる。店でログアウトすると、その控えと、そこから入った店の控えも消える
+
 ## メール(SMTP)
 
 送信用の SMTP なら何でもよい(Microsoft 365 / Google Workspace の SMTP リレー、Amazon SES、Postmark、自前の Postfix など)。

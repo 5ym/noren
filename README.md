@@ -123,6 +123,7 @@ IdP ごとの設定は [docs/deploy.md](docs/deploy.md)。
 | `DATAPROTECTION_CERT_PATH` / `DATAPROTECTION_KEY_PATH` / `DATAPROTECTION_OLD_CERTS` | フォームの改ざん防止などの鍵の束を包む PEM の証明書と RSA の秘密鍵、替える前の証明書 (`saas` では必ず)。[docs/deploy.md](docs/deploy.md) |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | `saas` の店の管理者とスタッフの Google のログイン (`auth.<SAAS_BASE_DOMAIN>` の窓口)。[docs/deploy.md](docs/deploy.md) |
 | `MICROSOFT_CLIENT_ID` / `MICROSOFT_CLIENT_SECRET` | 同じく Microsoft (Entra ID の `common`) のログイン。Google とどちらも無ければ管理画面とスタッフ画面は閉じる。[docs/deploy.md](docs/deploy.md) |
+| `TURNSTILE_SITE_KEY` / `TURNSTILE_SECRET_KEY` | `saas` の買う人のログイン (`auth.<SAAS_BASE_DOMAIN>` でメールのコードかリンク) の前の Cloudflare Turnstile。無ければ `/me` は閉じる。[docs/deploy.md](docs/deploy.md) |
 | `PORT` / `HOST`                                           | 待つポート(既定 3000)と住所(既定 `0.0.0.0`)                                                                                                |
 | `ZXING_DIR`                                               | zxing-wasm の JS と wasm の置き場。既定はアプリの横の `zxing/`(ビルドが置く)                                                               |
 

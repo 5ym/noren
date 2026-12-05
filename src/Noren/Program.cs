@@ -37,8 +37,10 @@ var oidc = OidcConfig.FromEnvironment();
 builder.Services.AddNorenOidc(oidc);
 // 門番が読む今の人。saas は auth. の窓口と Google・Microsoft (docs/saas.md の「PR 10a」「PR 10b」)
 builder.Services.AddAdminLogin(saas, oidc, saas is null ? [] : [AdminIdp.Google(Env.Get, saas), AdminIdp.Microsoft(Env.Get, saas)]);
-var buyerLogin = BuyerLoginConfig.FromEnvironment();
-builder.Services.AddBuyerLogin(buyerLogin);
+// 買う人のログイン。single は BUYER_LOGIN=email、saas は Turnstile があれば auth. の窓口で (docs/saas.md の「PR 11a」)
+var buyerLogin = saas is null ? BuyerLoginConfig.FromEnvironment() : new BuyerLoginConfig(false, saas.ControlPath, null);
+if (saas is null) builder.Services.AddBuyerLogin(buyerLogin);
+else builder.Services.AddSaasBuyerLogin(saas, TurnstileConfig.From(Env.Get, saas), Env.Get("CLIENT_IP_HEADER"));
 builder.Services.AddBuyerOidc(BuyerOidcConfig.FromEnvironment(buyerLogin));
 // 店のデータ (scoped) を singleton が掴んだままにしていないかを、起動のときに確かめる (Development の既定と同じにする)
 builder.Host.UseDefaultServiceProvider(o =>
@@ -77,9 +79,15 @@ if (saas is not null)
 {
     // control の DB をここで開く (版の移行に失敗すれば起動が止まる)
     app.Services.GetRequiredService<IShopResolver>();
-    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。/me・オンライン決済・メールの送信は、それぞれを店ごとにする PR まで閉じています");
+    app.Logger.LogWarning("NOREN_MODE=saas は検証用です。オンライン決済とメールの送信は、それぞれを店ごとにする PR まで閉じています (メールは標準出力に出します)");
     if (!app.Services.GetRequiredService<IMembership>().Enabled)
         app.Logger.LogWarning("GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET も MICROSOFT_CLIENT_ID / MICROSOFT_CLIENT_SECRET も揃っていません。店の管理画面とスタッフ画面は開けません");
+    if (!app.Services.GetRequiredService<BuyerLoginConfig>().Enabled)
+        app.Logger.LogWarning("TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY が揃っていません。買う人のログイン (/me) は開けません");
+    else if (saas.Scheme != "http")
+        app.Logger.LogWarning("買う人のログインを開きましたが、saas のメールは PR 16 まで送りません。ログインのメールは届きません (検証の環境だけで使ってください)");
+    if (app.Services.GetRequiredService<BuyerLoginConfig>() is { Enabled: true, IpHeader: null })
+        app.Logger.LogWarning("CLIENT_IP_HEADER が空です。買う人のログインのメールに IP ごとの上限をかけません (アドレスごと・店ごとの上限だけ)");
 }
 else
 {
@@ -131,6 +139,7 @@ else
     app.Logger.LogWarning("zxing-wasm が {Dir} にありません。BarcodeDetector の無い端末では QR を読めません", zxing);
 app.MapPublic();
 app.MapAuth(saas);
+if (saas is not null) app.MapBuyerHandoff(saas);
 app.MapBuyerOidc();
 app.MapRazorComponents<App>();
 

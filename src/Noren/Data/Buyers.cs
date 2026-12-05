@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Data.Sqlite;
 using Microsoft.IdentityModel.Tokens;
+using Noren.Services;
 
 namespace Noren.Data;
 
@@ -68,7 +69,7 @@ public sealed class Buyers(Db control)
     /// </summary>
     public sealed record Started(string? Bind, string Code, string Link, bool Send);
 
-    public Started Start(string email, string? ip, long? linkBuyerId = null)
+    public Started Start(string email, string? ip, long? linkBuyerId = null, string? shopId = null, string? handoffHash = null)
     {
         var now = Clock.Now();
         var id = Rand.Token();
@@ -81,23 +82,35 @@ public sealed class Buyers(Db control)
             var since = now - Hour;
             var perAddress = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE email = @email AND createdAt > @since", new { email, since }, tx);
             var perAddressDay = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE email = @email AND createdAt > @day", new { email, day = now - Day }, tx);
-            var total = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since", new { since }, tx);
+            // 店全体の上限は店ごとに数える (saas で 1 つの店への濫用が、ほかの店のログインを止めないため。single は shopId の無い行どうし)
+            var total = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS @shopId", new { since, shopId }, tx);
             var perIp = ip is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE ip = @ip AND createdAt > @since", new { ip, since }, tx);
             if (perAddress >= PerAddressHourly || perAddressDay >= PerAddressDaily || total >= ShopHourly || perIp >= PerIpHourly) return false;
             c.Execute(
                 """
-                INSERT INTO login_challenge (id, email, bindHash, codeHash, linkHash, ip, failures, createdAt, expiresAt, linkBuyerId)
-                VALUES (@id, @email, @bindHash, @codeHash, @linkHash, @ip, 0, @now, @expiresAt, @linkBuyerId)
+                INSERT INTO login_challenge (id, email, bindHash, codeHash, linkHash, ip, failures, createdAt, expiresAt, linkBuyerId, shopId, handoffHash)
+                VALUES (@id, @email, @bindHash, @codeHash, @linkHash, @ip, 0, @now, @expiresAt, @linkBuyerId, @shopId, @handoffHash)
                 """,
-                new { id, email, bindHash = Hash(bind), codeHash = CodeHash(id, code), linkHash = Hash(link), ip, now, expiresAt = now + (long)ChallengeTtl.TotalMilliseconds, linkBuyerId }, tx);
+                new { id, email, bindHash = Hash(bind), codeHash = CodeHash(id, code), linkHash = Hash(link), ip, now, expiresAt = now + (long)ChallengeTtl.TotalMilliseconds, linkBuyerId, shopId, handoffHash }, tx);
             return true;
         });
         // 送らないときは確認を作っていないので、bind のクッキーは付け替えない (前の確認のコードを使えるまま残す)
         return new Started(send ? bind : null, code, link, send);
     }
 
-    /// <summary>確かめたアドレスと、通ったらつなぐ買う人 (確認を始めたときに決めたもの)</summary>
-    public sealed record Verified(string Email, long? LinkBuyerId);
+    /// <summary>確かめたアドレスと、通ったらつなぐ買う人・戻る店と bind (確認を始めたときに決めたもの。店と bind は saas の auth. だけ)</summary>
+    public sealed record Verified(string Email, long? LinkBuyerId, string? ShopId = null, string? HandoffHash = null);
+
+    /// <summary>saas の auth.: bind のクッキーの生きている確認の、戻る店と bind (コードの欄を出すかを決める)。無ければ null</summary>
+    public (string ShopId, string HandoffHash)? Pending(string? bind)
+    {
+        if (string.IsNullOrEmpty(bind)) return null;
+        using var c = control.Open();
+        var row = c.Query<ChallengeRow>(
+            "SELECT id AS Id, shopId AS ShopId, handoffHash AS HandoffHash FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
+            new { h = Hash(bind), now = Clock.Now() }).SingleOrDefault();
+        return row is { ShopId: { } shop, HandoffHash: { } handoff } ? (shop, handoff) : null;
+    }
 
     /// <summary>リンクの結果。OtherBrowser はリンクは生きているが、頼んだブラウザではない</summary>
     public enum LinkResult { Ok, Invalid, OtherBrowser }
@@ -110,12 +123,12 @@ public sealed class Buyers(Db control)
         return control.Tx((c, tx) =>
         {
             var row = c.Query<ChallengeRow>(
-                "SELECT id AS Id, email AS Email, bindHash AS BindHash, linkBuyerId AS LinkBuyerId FROM login_challenge WHERE linkHash = @h AND expiresAt > @now",
+                "SELECT id AS Id, email AS Email, bindHash AS BindHash, linkBuyerId AS LinkBuyerId, shopId AS ShopId, handoffHash AS HandoffHash FROM login_challenge WHERE linkHash = @h AND expiresAt > @now",
                 new { h = Hash(link), now }, tx).SingleOrDefault();
             if (row is null) return (LinkResult.Invalid, (Verified?)null);
             if (string.IsNullOrEmpty(bind) || !FixedEquals(row.BindHash, Hash(bind))) return (LinkResult.OtherBrowser, null);
             Spend(c, tx, row.Id);
-            return (LinkResult.Ok, new Verified(row.Email, row.LinkBuyerId));
+            return (LinkResult.Ok, new Verified(row.Email, row.LinkBuyerId, row.ShopId, row.HandoffHash));
         });
     }
 
@@ -125,8 +138,9 @@ public sealed class Buyers(Db control)
     /// <summary>
     /// コードで確かめる。bind のクッキーの確認に対してだけ試せる。比べる前に 1 本の UPDATE でまちがいを 1 増やし
     /// (この確認で 5 回未満、アドレスの 24 時間の合計が 10 未満のときだけ)、合っていたら同じトランザクションで 1 戻す
+    /// expect (saas の auth.) があれば、確認の戻る店と bind がそれと同じときだけ試す (別の店で頼んだ確認のコードで、別の店へ戻さない)
     /// </summary>
-    public (CodeResult Result, Verified? Verified) VerifyCode(string? bind, string? code)
+    public (CodeResult Result, Verified? Verified) VerifyCode(string? bind, string? code, (string ShopId, string HandoffHash)? expect = null)
     {
         if (string.IsNullOrEmpty(bind)) return (CodeResult.Invalid, null);
         var now = Clock.Now();
@@ -134,9 +148,10 @@ public sealed class Buyers(Db control)
         return control.Tx((c, tx) =>
         {
             var row = c.Query<ChallengeRow>(
-                "SELECT id AS Id, email AS Email, codeHash AS CodeHash, linkBuyerId AS LinkBuyerId FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
+                "SELECT id AS Id, email AS Email, codeHash AS CodeHash, linkBuyerId AS LinkBuyerId, shopId AS ShopId, handoffHash AS HandoffHash FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
                 new { h = Hash(bind), now }, tx).SingleOrDefault();
             if (row is null) return (CodeResult.Invalid, (Verified?)null);
+            if (expect is { } e && (row.ShopId != e.ShopId || row.HandoffHash != e.HandoffHash)) return (CodeResult.Invalid, null);
             var counted = c.Execute(
                 """
                 UPDATE login_challenge SET failures = failures + 1
@@ -148,7 +163,7 @@ public sealed class Buyers(Db control)
             if (typed.Length != 6 || !FixedEquals(row.CodeHash!, CodeHash(row.Id, typed))) return (CodeResult.Wrong, null);
             c.Execute("UPDATE login_challenge SET failures = failures - 1 WHERE id = @id", new { id = row.Id }, tx);
             Spend(c, tx, row.Id);
-            return (CodeResult.Ok, new Verified(row.Email, row.LinkBuyerId));
+            return (CodeResult.Ok, new Verified(row.Email, row.LinkBuyerId, row.ShopId, row.HandoffHash));
         });
     }
 
@@ -247,11 +262,155 @@ public sealed class Buyers(Db control)
         return buyer with { Keys = keys };
     }
 
+    /// <summary>店の控えを消す。saas の auth. から入った控えなら、出どころの auth の控えとそこから入った店の控えも消す (<see cref="EndAuth"/>)</summary>
     public void SignOut(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return;
+        control.Tx((c, tx) =>
+        {
+            var authHash = c.ExecuteScalar<string?>("DELETE FROM session WHERE tokenHash = @h AND kind = 'buyer' RETURNING authHash", new { h = Hash(token) }, tx);
+            if (authHash is not null) EndAuth(c, tx, authHash);
+        });
+    }
+
+    /// <summary>店の控えを 1 つだけ消す (ログインし直したときの前の控え。出どころの auth の控えは残す)</summary>
+    public void Forget(string? token)
     {
         if (string.IsNullOrEmpty(token)) return;
         using var c = control.Open();
         c.Execute("DELETE FROM session WHERE tokenHash = @h AND kind = 'buyer'", new { h = Hash(token) });
+    }
+
+    // ---- saas の auth. (docs/saas.md の「PR 11a」) ----
+
+    /// <summary>auth の控えの種類 (control の session.kind)。shopId は空</summary>
+    public const string AuthKind = "auth";
+
+    /// <summary>券の種類 (control の login_ticket.kind)。userId は buyer の id</summary>
+    public const string TicketKind = "buyer";
+
+    /// <summary>provision_log を残す長さ</summary>
+    static readonly long ProvisionKeep = 3 * 365 * Day;
+
+    /// <summary>auth の控え。Hash はトークンのハッシュ (券と店の控えの authHash)</summary>
+    public sealed record AuthSession(long BuyerId, string Email, string Hash, long ExpiresAt);
+
+    /// <summary>auth の控えと、そこから入った店の控えを消す (共用の端末で人が替わったあと、前の人の店の控えが残らないため)</summary>
+    static void EndAuth(SqliteConnection c, SqliteTransaction tx, string authHash) =>
+        c.Execute("DELETE FROM session WHERE (tokenHash = @h AND kind = 'auth') OR authHash = @h", new { h = authHash }, tx);
+
+    /// <summary>auth の控えを消す (「別のアドレスで」)</summary>
+    public void EndAuth(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return;
+        control.Tx((c, tx) => EndAuth(c, tx, Hash(token)));
+    }
+
+    /// <summary>
+    /// 確かめたアドレスで auth にログインする。前の auth の控え (と、そこから入った店の控え) を消し、アドレスの買う人を作るか引いて、
+    /// 新しい auth の控え (30 日) を作る。クッキーに入れるトークンを返す
+    /// </summary>
+    public string SignInAuth(string email, string? previous)
+    {
+        var now = Clock.Now();
+        return control.Tx((c, tx) =>
+        {
+            if (!string.IsNullOrEmpty(previous)) EndAuth(c, tx, Hash(previous));
+            var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email }, tx).SingleOrDefault()?.Id
+                ?? NewBuyer(c, tx, email, now);
+            var token = Rand.Token();
+            c.Execute(
+                "INSERT INTO session (tokenHash, kind, shopId, buyerId, createdAt, expiresAt) VALUES (@h, 'auth', '', @buyerId, @now, @expiresAt)",
+                new { h = Hash(token), buyerId, now, expiresAt = now + (long)Ttl.TotalMilliseconds }, tx);
+            c.Execute("DELETE FROM session WHERE expiresAt <= @now", new { now }, tx);
+            return token;
+        });
+    }
+
+    /// <summary>生きている auth の控え。アドレスのある買う人だけ (11a の auth はメールだけ)</summary>
+    public AuthSession? FindAuth(string? token)
+    {
+        if (string.IsNullOrEmpty(token)) return null;
+        using var c = control.Open();
+        var row = c.QuerySingleOrDefault<AuthRow>(
+            """
+            SELECT b.id AS BuyerId, b.email AS Email, s.expiresAt AS ExpiresAt FROM session s
+            JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
+            WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now
+            """, new { h = Hash(token), now = Clock.Now() });
+        return row is { Email: { } email } ? new AuthSession(row.BuyerId, email, Hash(token), row.ExpiresAt) : null;
+    }
+
+    /// <summary>その買う人が、その店にアドレスを知らせることを確かめたか</summary>
+    public bool HasConsent(long buyerId, string shopId)
+    {
+        using var c = control.Open();
+        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM buyer_consent WHERE buyerId = @buyerId AND shopId = @shopId", new { buyerId, shopId }) > 0;
+    }
+
+    /// <summary>
+    /// 店へ渡す券を出す (60 秒・1 回きり・DB にはハッシュ)。初めての店なら buyer_consent も書く (呼ぶのは本人が確かめたときだけ)。
+    /// handoffHash は店のクッキーのハッシュ、auth は出したときの auth の控え
+    /// </summary>
+    public string IssueTicket(string shopId, string handoffHash, AuthSession auth, bool consent)
+    {
+        var token = Rand.Token();
+        var now = Clock.Now();
+        control.Tx((c, tx) =>
+        {
+            if (consent)
+                c.Execute("INSERT INTO buyer_consent (buyerId, shopId, createdAt) VALUES (@buyerId, @shopId, @now) ON CONFLICT DO NOTHING", new { buyerId = auth.BuyerId, shopId, now }, tx);
+            c.Execute("DELETE FROM login_ticket WHERE expiresAt <= @now", new { now }, tx);
+            c.Execute(
+                "INSERT INTO login_ticket (tokenHash, kind, shopId, bindHash, userId, expiresAt, authHash) VALUES (@h, 'buyer', @shopId, @handoffHash, @buyerId, @expiresAt, @authHash)",
+                new { h = Hash(token), shopId, handoffHash, buyerId = auth.BuyerId, expiresAt = now + (long)Admins.TicketTtl.TotalMilliseconds, authHash = auth.Hash }, tx);
+        });
+        return token;
+    }
+
+    /// <summary>
+    /// 店で券を使う。先に 1 本の DELETE … RETURNING で消してから確かめる (外れた券も二度と使えない)。
+    /// 期限内・今の店・種類 buyer・bind のクッキーのハッシュが合い、出どころの auth の控えが生きているときだけ、
+    /// 店の控え (期限は 30 日と auth の控えの早いほう) を作り、provision_log に書いてトークンを返す
+    /// </summary>
+    public string? Redeem(string? ticket, string shopId, string? bind)
+    {
+        if (string.IsNullOrEmpty(ticket)) return null;
+        var now = Clock.Now();
+        return control.Tx((c, tx) =>
+        {
+            var row = c.Query<TicketRow>(
+                "DELETE FROM login_ticket WHERE tokenHash = @h RETURNING kind AS Kind, shopId AS ShopId, bindHash AS BindHash, userId AS UserId, expiresAt AS ExpiresAt, authHash AS AuthHash",
+                new { h = Hash(ticket) }, tx).SingleOrDefault();
+            if (row is null || row.ExpiresAt <= now || row.Kind != TicketKind || row.ShopId != shopId || row.AuthHash is null) return null;
+            if (string.IsNullOrEmpty(bind) || !FixedEquals(row.BindHash, Hash(bind))) return null;
+            var authExpires = c.ExecuteScalar<long?>("SELECT expiresAt FROM session WHERE tokenHash = @h AND kind = 'auth' AND expiresAt > @now", new { h = row.AuthHash, now }, tx);
+            if (authExpires is null) return null;
+            var token = Rand.Token();
+            c.Execute(
+                "INSERT INTO session (tokenHash, kind, shopId, buyerId, createdAt, expiresAt, authHash) VALUES (@h, 'buyer', @shopId, @buyerId, @now, @expiresAt, @authHash)",
+                new { h = Hash(token), shopId, buyerId = row.UserId, now, expiresAt = Math.Min(now + (long)Ttl.TotalMilliseconds, authExpires.Value), authHash = row.AuthHash }, tx);
+            c.Execute("DELETE FROM provision_log WHERE createdAt <= @old", new { old = now - ProvisionKeep }, tx);
+            c.Execute("INSERT INTO provision_log (buyerId, shopId, createdAt) VALUES (@buyerId, @shopId, @now)", new { buyerId = row.UserId, shopId, now }, tx);
+            return token;
+        });
+    }
+
+    sealed class AuthRow
+    {
+        public long BuyerId { get; set; }
+        public string? Email { get; set; }
+        public long ExpiresAt { get; set; }
+    }
+
+    sealed class TicketRow
+    {
+        public string Kind { get; set; } = "";
+        public string ShopId { get; set; } = "";
+        public string BindHash { get; set; } = "";
+        public long UserId { get; set; }
+        public long ExpiresAt { get; set; }
+        public string? AuthHash { get; set; }
     }
 
     sealed class ChallengeRow
@@ -261,6 +420,8 @@ public sealed class Buyers(Db control)
         public string BindHash { get; set; } = "";
         public string? CodeHash { get; set; }
         public long? LinkBuyerId { get; set; }
+        public string? ShopId { get; set; }
+        public string? HandoffHash { get; set; }
     }
 
     sealed class IdRow
@@ -297,6 +458,21 @@ public static class BuyerServices
     {
         services.AddSingleton(config);
         if (config.Enabled) services.AddSingleton(new Buyers(new Db(config.ControlPath, Migrations.Control)));
+        return services;
+    }
+
+    /// <summary>
+    /// saas の買う人のログイン (docs/saas.md の「PR 11a」)。Turnstile があるときだけ開き、control の DB は店と同じもの。
+    /// auth のメールはプラットフォームから送る (PR 16 まではログインに出すだけ)
+    /// </summary>
+    public static IServiceCollection AddSaasBuyerLogin(this IServiceCollection services, SaasConfig saas, TurnstileConfig? turnstile, string? ipHeader)
+    {
+        services.AddSingleton(new BuyerLoginConfig(turnstile is not null, saas.ControlPath, ipHeader));
+        if (turnstile is null) return services;
+        services.AddSingleton(sp => ((Shops)sp.GetRequiredService<IShopResolver>()).Buyers);
+        // 長く動いても Cloudflare の DNS の変更を拾うよう、つなぎ直す
+        services.AddSingleton(sp => new Turnstile(turnstile, new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(5) }), saas.AuthHost, sp.GetRequiredService<ILogger<Turnstile>>()));
+        services.AddKeyedSingleton<IMailSender>(PlatformMail.Key, (sp, _) => new PlatformMail(saas, sp.GetRequiredService<ILogger<PlatformMail>>()));
         return services;
     }
 }

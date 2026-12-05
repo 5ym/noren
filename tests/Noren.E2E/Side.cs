@@ -35,6 +35,11 @@ public static partial class Side
     public const string ClientId = "noren-e2e";
     public const string ClientSecret = "shhh";
 
+    /// <summary>偽の Turnstile の秘密と siteverify (本物の Cloudflare には登録しない)</summary>
+    public const string TurnstileSecret = "turnstile-e2e";
+
+    public static readonly string TurnstileVerify = $"{Url}/turnstile/siteverify";
+
     /// <summary>アプリの OIDC の戻り口 (Services/Oidc.cs の CallbackPath)</summary>
     static readonly string Callback = $"{AppHost.Url}/login/callback";
 
@@ -219,6 +224,14 @@ public static partial class Side
                     var code = Guid.NewGuid().ToString("N");
                     Codes[code] = (q["nonce"].ToString(), NextRole, q["code_challenge"].ToString());
                     http.Response.Redirect($"{back}?code={code}&state={state.Value}");
+                    return;
+                }
+            // ---- 偽の Turnstile の siteverify (saas の買う人のログイン)。答えが ok で秘密が合えば通す ----
+            case "/turnstile/siteverify" when HttpMethods.IsPost(req.Method):
+                {
+                    var form = await req.ReadFormAsync();
+                    var ok = form["secret"] == TurnstileSecret && form["response"] == "ok";
+                    await Json(http, new { success = ok, action = "buyer-login", hostname = "auth.localhost" });
                     return;
                 }
             case "/idp/token" when HttpMethods.IsPost(req.Method):

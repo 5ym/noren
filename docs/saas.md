@@ -197,7 +197,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 流れ (§2 の窓口):
 
-1. 店の `/login` (GET) は Google のボタンだけの画面で、ボタンは POST `/login/start` (`to` つき。PR 9 の門が Origin を確かめる)。店は 256 ビットの乱数のクッキー `__Host-noren_handoff` (10 分) を付け、`<auth>/start?shop=<店の id>&bind=<そのハッシュ>&to=<SafeReturn(to)>` へ 303
+1. 店の `/login` (GET) は Google のボタンだけの画面で、ボタンは POST `/login/start` (`to` つき。PR 9 の門が Origin を確かめる)。店は 256 ビットの乱数のクッキー `__Host-noren_handoff` (10 分。PR 11a で 30 分・生きていれば値を使い回す) を付け、`<auth>/start?shop=<店の id>&bind=<そのハッシュ>&to=<SafeReturn(to)>` へ 303
 2. `auth.<SAAS_BASE_DOMAIN>` (port 込み) の要求は、店の入口 (`UseShop`) より前の別の枝で扱い、`/start` と `/oidc/google` のほかは 404。店のデータも店のクッキーも読まない。店の Host の `/oidc/*` は 404。`/start` は `shop` が control の `shop` にあり `bind` が 43 文字の base64url のときだけ Google へ (`prompt=select_account`。shop・bind・to はハンドラの state に入る)。ほかは 400。ハンドラのクッキー (相関・nonce) は `__Host-`・`Secure`・`Path=/`・`SameSite=Lax`。戻り先 (`redirect_uri`) は `SAAS_BASE_DOMAIN` から組む (Host から組まない)
 3. 戻りで ID トークンを PR 7 と同じ組み立てで確かめたら、`admin_user` を `(provider, sub)` で作るか引いて `name` を書き替え、60 秒・1 回きりの引換券 (256 ビット。DB にはハッシュ) を作り、**state の shop の control の slug から組んだ正式な origin** の `/login/complete?t=<券>&to=<to>` へ送る。auth は控えを持たない (毎回 IdP を通す)
 4. 店の `/login/complete` (PR 9 の OIDC の戻りと同じ扱い。`Sec-Fetch-Dest` があって `document` でないときだけ 403。Fetch Metadata を送らない古いブラウザでもログインできる) は、券を 1 本の `DELETE … RETURNING` で消してから確かめる (外れた券も二度と使えない): 期限内・`shopId` が今の店・`kind` が `admin`・`bindHash` が `__Host-noren_handoff` のハッシュと同じ (時間が一定の比較)。`__Host-noren_handoff` は結果によらず消す。通れば、今の店の `member` に居るときだけ前の控えを消して控えを作り、`SafeReturn(to)` (無ければ役の画面) へ。居なければ 403「この店のメンバーではありません」。ほかの外れは 403「ログインをやり直してください」
@@ -223,6 +223,40 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 - 単体: 偽の Microsoft (discovery の `issuer` が `{tenantid}` の形、トークンに `tid` と `oid`) で通しで入れ、鍵は `<tid>:<oid>`。同じ `oid` で別の `tid` は別の人。`iss` のテナントと `tid` が違う・`tid` か `oid` が無い・jwks の鍵の `issuer` が別のテナント・v1 の発行元のトークンは断る。`MICROSOFT_ISSUER` は `localhost` のときだけ。`provider` の知らない値・設定の無い IdP は 400 で、無ければ Google。Microsoft の authorize に `prompt=select_account`。Microsoft だけの設定でもボタンが出て開く
 - e2e: `a.localhost` の `/admin` → Microsoft のボタン → 偽の Microsoft → `/admin` が開く
+
+## PR 11a: 買う人を `auth.` に載せる (メール・Turnstile・30 日の控え・初めての店の確認)
+
+`saas` で `/me` を開ける。ログインは `auth.<SAAS_BASE_DOMAIN>` で PR 6 のメールの確認をそのまま使い、PR 10a の引換券で店へ渡す。IdP (Google・Microsoft) とアドレスでつなぐ表 (§4) は PR 11b、Apple は後。`single` は変わらない。`saas` のメールは PR 16 まで標準出力なので、本物の客には使えない (検証の環境だけ)。
+
+- **設定**: `TURNSTILE_SITE_KEY`・`TURNSTILE_SECRET_KEY` (`saas` だけが読む)。両方無ければ買う人のログインは閉じ (店の `/me` と auth の `/buyer*` は 404)、起動のときに警告する。片方だけなら起動しない。`TURNSTILE_VERIFY_URL` は偽の検証のためだけで、`SAAS_BASE_DOMAIN` が `localhost` のときしか受けない (既定は `https://challenges.cloudflare.com/turnstile/v0/siteverify`)。運用者は Cloudflare で Turnstile のウィジェットを作り、ホスト名に `auth.<SAAS_BASE_DOMAIN>` を入れる (deploy.md)
+- **control の版 5** (足すだけ): `login_challenge` に `shopId`・`handoffHash`、`login_ticket` と `session` に `authHash` (`session(authHash)` に索引)、`buyer_consent` (`buyerId`・`shopId` が主キー・`createdAt`)・`provision_log` (`id`・`buyerId`・`shopId`・`createdAt`。書くときに 3 年より前の行を消す)。`login_ticket.userId` は種類が `buyer` なら `buyer` の id
+
+流れ:
+
+1. 店の `/me` は、控えが無ければ「ログイン」のボタンだけ (POST `/me/start`)。店は PR 10a と同じ `__Host-noren_handoff` を付け、`<auth>/buyer?shop=<店の id>&bind=<そのハッシュ>` へ 303。控えがあれば注文の一覧とログアウト (PR 6・7 のまま)。`saas` の `/me/link` と `/me/oidc` は 404
+2. auth の `GET /buyer` は、`shop` が control の `shop` にあり `bind` が 43 文字の base64url のときだけ (ほかは 400)。auth の控え (`__Host-noren_buyer`、種類 `auth`・`shopId` は空・30 日) があり、その買う人にその店の `buyer_consent` があれば黙って券を出す。控えがあって `buyer_consent` が無ければ確認の画面 (「<店の host> に x@… を知らせてログインします」のボタンと「別のアドレスで」)。控えが無ければアドレスの欄と Turnstile (「<店の host> にログインし、アドレスをこの店に知らせます」と書く)
+3. アドレスの POST (`/buyer/email`。`shop`・`bind` は隠しの欄で、2 と同じく確かめ直す) は、Turnstile を確かめてから PR 6 の `Start` を呼び、確認の行に `shopId` と `handoffHash` (= `bind`) を書く。Turnstile が通らなければ確認を作らず「確認できませんでした。もう一度お試しください」。上限と答え (いつも「送りました」と、いつもコードの欄) は PR 6 のまま。ただし店全体の 1 時間 100 通は確認の行の `shopId` ごとに数える (`single` は `shopId` が無い行どうし。1 つの店への濫用で、ほかの店のログインを止めないため)。プラットフォーム全体では断らない (`shop` は送る人が選べるので、全体の上限は誰でも全部の店を止められる。送る量の守りは SES の PR 16 で決める)。メールのリンクは `<auth>/buyer/link?t=…`
+4. コード (`POST /buyer/code`) とリンク (`GET /buyer/link` は画面だけ、`POST /buyer/link` で使う) は PR 6 と同じ確かめ方 (auth の `__Host-noren_login` に結ぶ)。コードを受けるのは、`__Host-noren_login` の生きている確認の `shopId`・`handoffHash` が隠しの欄の `shop`・`bind` と同じときだけ (別の店で頼んだ確認のコードで、別の店へ戻さない)。`GET /buyer` がコードの欄を出すのも同じときだけ (アドレスの POST の答えは 3 のとおりいつも出す)。戻る店と `bind` は確認の行のものを使う。通ったら `buyer` を作るか引き、前の auth の控えを消して (下の「auth の控えを消す」) 新しい auth の控えを作り、その店の `buyer_consent` を書き (その店のためにアドレスを入れたので)、券を出す
+5. 確認の画面のボタン (`POST /buyer/consent`。`shop`・`bind` は隠しの欄で、2 と同じく確かめ直す) は、auth の控えが生きているときだけ `buyer_consent` を書いて券を出す。「別のアドレスで」(`POST /buyer/logout`) は auth の控えを消して (下の「auth の控えを消す」)、同じ `shop`・`bind` のアドレスの欄を出す
+6. 券は PR 10a の `login_ticket` (60 秒・1 回きり・DB にはハッシュ)。種類 `buyer`・`userId` は買う人 (まとめた人はまとめ先)・`authHash` は出したときの auth の控えのハッシュ。送り先は control の slug から組んだ店の正式な origin の `/me/complete?t=<券>`
+7. 店の `GET /me/complete` は PR 10a の `/login/complete` と同じ確かめ方 (1 本の `DELETE … RETURNING` で先に消す・期限・今の店・種類 `buyer`・`__Host-noren_handoff` のハッシュ。`__Host-noren_handoff` は結果によらず消す)。券の `authHash` の auth の控えが生きているときだけ通す (券のあとにログアウトや「別のアドレスで」があれば 403)。通れば前の買う人の控えを消し、店の控え (種類 `buyer`・券の `authHash`・期限は 30 日と auth の控えの期限の早いほう) を作り、`provision_log` に書いて `/me` へ。外れは 403「ログインをやり直してください」
+8. 店のログアウトは、その控えと、その `authHash` の auth の控えを消す (下の「auth の控えを消す」)
+
+**auth の控えを消す** (4 の置き換え・5 の「別のアドレスで」・8 のログアウトのどれも): その auth の控えと、`authHash` がそれと同じ控え (そこから入った店の控え) を 1 つのトランザクションで消す (共用の端末で人が替わったあと、前の人の店の控えが残らないため)。
+
+**`__Host-noren_handoff`** (管理者と買う人で 1 つ) は 30 分。`/login/start` と `/me/start` は、生きているものがあれば値を替えずに期限だけ延ばす (ログインを押し直しても、待っているコードが外れないため。1 回きりは券が守る)。PR 10a の 10 分と、押すたびに値を替えることを、これで置き換える
+
+守り:
+
+- auth の POST は PR 9 の門と同じ確かめ (`Origin` が auth の origin と同じか、無ければ `Sec-Fetch-Site: same-origin`。ほかは 403)。`GET /buyer` は券を出すことがあるので、`/login/complete` と同じく `Sec-Fetch-Dest` があって `document` でないとき 403。店の `/me/complete` も同じ一覧に入れる
+- auth のクッキーは店と同じ形 (`__Host-`・`Secure`・`Path=/`・`SameSite=Lax`)。auth の枝は要求に `saas` の印を置き、`Guard.Saas` はそれも見る (クッキーの名前と属性は今の 1 か所の helper のまま)。auth の要求は店のデータも店のクッキーも読まない (店は host だけで示す)
+- Turnstile は、答え (`cf-turnstile-response`) が 1〜2048 文字で、siteverify (`secret`・`response`、`CLIENT_IP_HEADER` があれば `remoteip`) の答えが `success` 真・`action` が `buyer-login`・`hostname` が auth の host (port を除く) のときだけ通す。Cloudflare に届かない・10 秒で答えない・形が違うときも通さない
+- 券に入れるのは買う人の id だけ。店はアドレスを control の `buyer` から引き、店の Host の画面でだけ出す
+
+テスト:
+
+- 単体: Turnstile (偽の検証で通る。`success` が偽・`action` や `hostname` が違う・届かない・空や長すぎる答えでは確認を作らない。`TURNSTILE_VERIFY_URL` は `localhost` のときだけ・片方だけで起動しない・無ければ `/me` と `/buyer` が 404)。通しで (Host ヘッダを付けて): 店の `/me/start` → auth → コード → 券 → 店の `/me` に自分の注文。リンクでも。初めての店は確認の画面で、黙って券を出さない。確認した店は黙って出す。券は別の店・別の `bind`・種類 `admin` の券で買う人の控えにならず、買う人の券で管理者の控えにならない。auth の他所からの POST は 403。auth の `Set-Cookie` はみな `__Host-` で `Secure`。券のあとにログアウトすると券で入れない。店ごとの上限 (別の店の確認は数えない)。店のログアウトで auth の控えとほかの店の控えも消える。`provision_log` に書く。`saas` の `/me/link` は 404。`single` の今のテストが通る
+- e2e: `a.localhost` の `/me` → ログイン → auth でアドレス (Turnstile のスクリプトは Playwright で偽に差し替え、検証は偽の siteverify) → 標準出力のメールのコード → a の `/me`。続けて `b.localhost` の `/me` → ログイン → 確認の画面 → 押すと b の `/me`
 
 # ここから下は未確定 (作る前にそれぞれ設計レビューする)
 
@@ -265,7 +299,7 @@ DB が漏れても、生きているログインの控えを使えないよう�
 
 ログインの窓口 (`saas` だけ。`single` は今のように戻りで控えを作る):
 
-1. 店の Host で「ログイン」(POST): ランダムな値のクッキー (10 分、その Host だけ) を付け、そのハッシュ (`bind`) を付けて auth へ。`to` は `/` で始まる店の中のパスだけ
+1. 店の Host で「ログイン」(POST): ランダムな値のクッキー (30 分、その Host だけ。「PR 11a」) を付け、そのハッシュ (`bind`) を付けて auth へ。`to` は `/` で始まる店の中のパスだけ
 2. auth が IdP とやり取りし、60 秒・1 回きりの引換券 (DB にはハッシュ。`bind`・種類・`auth_time`・ログインし直しか) を作り、**control から組んだ店の正式な origin** へ送る (`to` や Host からは組まない)
 3. 店は **1 のクッキーのハッシュが引換券と合い、種類が頼んだものと同じときだけ** 控えを作る (ログインの CSRF を断つ)。買う人の引換券で管理の控えは作らない。逆も同じ
 
@@ -370,7 +404,7 @@ v2 にして残る穴 (作る前に確かめる):
 8. `saas` の土台: 店の表・Host から店・301・店ごとのファイル・`ForBackground`。**店をまたいで見えないこと**
 9. `saas` のクッキーと CSRF (`__Host-`・`Origin`・枠の禁止・GET の口・鍵の置き場)
 10. 店の管理者: `auth.` と引換券・Google・`member`・`IMembership` (上の「PR 10a」)。Microsoft (`AadIssuerValidator`・`<tid>:<oid>`) は 10b
-11. 買う人を `auth.` に載せる: 1 人として扱う決まり・Turnstile・30 日の控え・初めての店の確認
+11. 買う人を `auth.` に載せる: メール・Turnstile・30 日の控え・初めての店の確認 (上の「PR 11a」)。Google・Microsoft とアドレスでつなぐ表は 11b、Apple は後
 12. 店の登録 (`invite`)・招待・ログインし直し・プラットフォームの管理者・owner の戻し方
 13. Stripe Connect の決済: 呼び出しの 2 つの型・direct charges と `feeAmount`・4 つの照らし合わせ・`livemode`
 14. 連結アカウントを作る (v2 と Account Links)・イベントで決済を止める・戻す

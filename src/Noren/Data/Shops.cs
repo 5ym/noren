@@ -82,6 +82,9 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     /// <summary>店の管理者 (同じ control の DB)</summary>
     public Admins Admins { get; } = new(control);
 
+    /// <summary>買う人 (同じ control の DB。docs/saas.md の「PR 11a」)</summary>
+    public Buyers Buyers { get; } = new(control);
+
     /// <summary>店の DB はプロセスで 1 つを使い回す (版の移行は初めて開いたときに 1 回)</summary>
     readonly ConcurrentDictionary<string, Lazy<Db>> dbs = new(StringComparer.Ordinal);
 
