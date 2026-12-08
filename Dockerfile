@@ -4,7 +4,7 @@
 #
 # 環境変数・ポート・ボリュームの場所・uid は変えない (docs/dotnet-rewrite.md の「変えないもの」)。
 
-FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Noren.slnx ./
 COPY src/Noren/Noren.csproj src/Noren/
@@ -19,7 +19,7 @@ RUN dotnet publish src/Noren/Noren.csproj -c Release --no-restore -o /out/app
 RUN mkdir -p /out/data /out/files
 
 # 配信用はシェルもパッケージマネージャも無い chiseled の ASP.NET Core。uid 1000:1000 で動かす
-FROM mcr.microsoft.com/dotnet/aspnet:11.0.0-resolute-chiseled
+FROM mcr.microsoft.com/dotnet/aspnet:11.0.1-resolute-chiseled
 WORKDIR /usr/src/app
 EXPOSE 3000
 ENV PORT=3000
