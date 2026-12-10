@@ -1,7 +1,7 @@
 namespace Noren.Services;
 
 /// <summary>
-/// QR の読み取りに配る zxing-wasm の URL (Program.cs が配り、StaffScan.razor が data-* で scan.ts に渡す)。
+/// QR の読み取りに配る zxing-wasm の URL (Program.cs が配り、StaffScan.cshtml が data-* で scan.ts に渡す)。
 /// ファイルはビルドが出力の zxing/ に置く (Noren.csproj の FetchZxingWasm)
 /// </summary>
 public static class Zxing

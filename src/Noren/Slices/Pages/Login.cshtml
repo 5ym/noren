@@ -1,0 +1,41 @@
+@inherits PageSlice
+@*
+    saas の店の管理者のログイン (docs/saas.md の「PR 10a」「PR 10b」)。設定のある IdP ごとのボタンは POST /login/start で、店が bind のクッキーを付けて auth. へ送る。
+    single の /login は Endpoints/AuthEndpoints.cs が先に受け (WithOrder)、ここには来ない
+*@
+
+@if (!Membership.Enabled)
+{
+    return;
+}
+
+@{ Title = $"ログイン | {Settings.Shop().Name}"; }
+
+<section class="stack">
+    <h1>管理者・スタッフのログイン</h1>
+    @foreach (var provider in Membership.Providers)
+    {
+        <form method="post" action="/login/start">
+            <input type="hidden" name="provider" value="@provider" />
+            <input type="hidden" name="to" value="@Oidc.SafeReturn(To)" />
+            <button type="submit" class="btn primary">@(provider == AdminLogin.Microsoft ? "Microsoft" : "Google") でログイン</button>
+        </form>
+    }
+</section>
+
+@functions {
+    IMembership Membership => Service<IMembership>();
+    Settings Settings => Service<Settings>();
+
+    string? To => Query("to");
+
+    protected override void OnInitialized()
+    {
+        if (!Membership.Enabled)
+        {
+            Nav.NotFound();
+            return;
+        }
+        Http.Response.Headers.CacheControl = "no-store";
+    }
+}

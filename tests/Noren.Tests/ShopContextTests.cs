@@ -163,7 +163,7 @@ public class ShopContextTests
         var src = Path.GetFullPath(Path.Combine(Here(), "..", "..", "src", "Noren"));
         var data = Path.Combine(src, "Data") + Path.DirectorySeparatorChar;
         var offenders = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
-            .Where(p => p.EndsWith(".cs", StringComparison.Ordinal) || p.EndsWith(".razor", StringComparison.Ordinal))
+            .Where(p => p.EndsWith(".cs", StringComparison.Ordinal) || p.EndsWith(".cshtml", StringComparison.Ordinal))
             .Where(p => !p.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}", StringComparison.Ordinal)
                         && !p.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}", StringComparison.Ordinal))
             .Where(p => !p.StartsWith(data, StringComparison.Ordinal))
@@ -183,7 +183,7 @@ public class ShopContextTests
         var src = Path.GetFullPath(Path.Combine(Here(), "..", "..", "src", "Noren"));
         string[] definitions = [Path.Combine("Data", "ShopContext.cs"), Path.Combine("Data", "Shops.cs")];
         var callers = Directory.EnumerateFiles(src, "*.*", SearchOption.AllDirectories)
-            .Where(p => p.EndsWith(".cs", StringComparison.Ordinal) || p.EndsWith(".razor", StringComparison.Ordinal))
+            .Where(p => p.EndsWith(".cs", StringComparison.Ordinal) || p.EndsWith(".cshtml", StringComparison.Ordinal))
             .Select(p => Path.GetRelativePath(src, p))
             .Where(p => !p.StartsWith("obj" + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !p.StartsWith("bin" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
             .Where(p => !definitions.Contains(p) && File.ReadAllText(Path.Combine(src, p)).Contains("ForBackground", StringComparison.Ordinal))

@@ -1,6 +1,6 @@
 # .NET への書き換え (記録)
 
-SvelteKit + Bun のアプリを .NET 11 (ASP.NET Core と Blazor) に書き換えました (2026-12-05 に完了。SvelteKit のコードは消しました)。
+SvelteKit + Bun のアプリを .NET 11 (ASP.NET Core) に書き換えました (2026-12-05 に完了。SvelteKit のコードは消しました)。画面は Blazor の静的 SSR で書き、Native AOT のために RazorSlices へ移しました (2026-12-10)。
 ここには今も効く判断だけを残します。比べた候補の表 (2026-12-04 の値) と進め方は、このファイルの git の履歴にあります。
 
 ## 変えないもの
@@ -13,9 +13,9 @@ SvelteKit + Bun のアプリを .NET 11 (ASP.NET Core と Blazor) に書き換�
 
 前のイメージの `BODY_SIZE_LIMIT`・`CONNECTION_IDLE_TIMEOUT`・`PROTOCOL_HEADER`・`ORIGIN` は読みません。
 
-## 画面は全部 Static SSR
+## 画面は全部サーバで描く
 
-Interactive Server・WebAssembly・Auto は使いません。
+画面は `Slices/` の .cshtml (RazorSlices)。前の Blazor の Interactive Server・WebAssembly・Auto は使っていませんでした。Blazor の静的 SSR の決まり (フォームの名前 `_handler`・改ざん防止のトークン・転送は 302・`NotFound()` は 404) は `Slices/PageRunner.cs` が同じ答えで受け持ちます。要素の頭と尻の空白を落とすこと (`HtmlWhitespace`) と、真偽の属性を `checked=""` で書くこと (`PageSlice`) も Blazor に合わせています。
 
 - 客はメールのリンクを会場の弱い回線のスマホで開く。Interactive Server の常時の接続は切れると画面が止まり、WebAssembly は最初に数 MB を読む
 - スタッフと管理の操作はフォームの送信 1 回で済む。接続ごとの状態を持たないので、プロセスの入れ替えで画面が切れない
@@ -27,6 +27,7 @@ Interactive Server・WebAssembly・Auto は使いません。
 
 | 依存                                                  | 扱い             | 理由                                                                                                                                                      |
 | ----------------------------------------------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| RazorSlices                                           | 使う             | 画面のテンプレート。Blazor は Native AOT に対応しない (dotnet/aspnetcore#51598)。.cshtml をビルドのときにクラスにし、反射が要らない。比べた候補 (Scriban・Fluid・HtmlTags・素の C#) は 5ym/noren#199 |
 | Microsoft.Data.Sqlite                                 | 使う             | SQLite は .NET に入っていない。読み書きは `Data/Sql.cs` (100 行ほど) で足り、Dapper・EF Core は使わない                                                   |
 | Stripe.net                                            | 使わない         | Native AOT に対応しない (Newtonsoft.Json に依る。stripe/stripe-dotnet#2967)。Webhook の署名は `Services/StripeSignature.cs` (Stripe の手順と Stripe.net の確かめ方を写した 50 行ほど)。API の呼び出しは数個なので HttpClient で自前 (e2e の偽の Stripe もそれだけ真似ればよい) |
 | Microsoft.AspNetCore.Authentication.OpenIdConnect     | 使う             | ログインのプロトコルは公式に任せる。控えは DB の `session` に持つ                                                                                         |
@@ -37,7 +38,7 @@ Interactive Server・WebAssembly・Auto は使いません。
 | zxing-wasm                                            | 使う             | BarcodeDetector は iOS の Safari・Firefox・デスクトップの Chrome に無い。無い端末だけ zxing-wasm を Worker で動かし、自分のサーバから配る。polyfill (barcode-detector) は同じ中身に層を足すだけなので使わない |
 | TUnit・Playwright for .NET・Deque.AxeCore.Playwright  | テストだけ       | 配るイメージには入らない                                                                                                                                  |
 
-ICU は使いません (`InvariantGlobalization`。日付は日本時間に固定して自前で書式を組む)。Blazor は Native AOT に対応しないので、実行は JIT です。
+ICU は使いません (`InvariantGlobalization`。日付は日本時間に固定して自前で書式を組む)。
 
 ## 見た目と文章
 

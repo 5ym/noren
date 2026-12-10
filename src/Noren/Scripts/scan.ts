@@ -2,7 +2,7 @@
 // 端末に BarcodeDetector があればそれで読み、無い端末 (iOS の Safari など) や BarcodeDetector が
 // 例外を出したときは zxing-wasm を Worker で動かす (docs/dotnet-rewrite.md)。
 // zxing-wasm の JS と wasm は自分のサーバから配る (/vendor/zxing/)。
-// 番号の形・注文の画面の URL・zxing-wasm の置き場は、Razor (StaffScan.razor) が C# の OrderCode と Zxing から
+// 番号の形・注文の画面の URL・zxing-wasm の置き場は、Razor (StaffScan.cshtml) が C# の OrderCode と Zxing から
 // data-* で出す。ここには写さない。
 
 import { data } from "./dom.js";

@@ -1,0 +1,66 @@
+@inherits PageSlice
+@*
+    saas の店のメンバーの招待を受ける確認の画面 (docs/saas.md の「PR 12a」)。ここでは何も書かない。
+    ボタンは POST /invite/start で、IdP でログインしたあと店の /login/complete で受ける。single は 404
+*@
+
+@if (admins is null)
+{
+    return;
+}
+
+@{ Title = $"メンバーの招待 | {Settings.Shop().Name}"; }
+
+<section class="stack">
+    <h1>メンバーの招待</h1>
+    @if (invite is null)
+    {
+        @Notice("warn", @<text>この招待は使えません。メンバーなら<a href="/login">ログインの画面</a>から入れます</text>)
+    }
+    else
+    {
+        @if (invite.Email.Length == 0)
+        {
+            @* 最初の owner の招待 (docs/saas.md の「PR 12b」) *@
+            <p>@Settings.Shop().Name (@Nav.BaseUri) の owner として招待されています。ログインすると owner になります。</p>
+            <p class="small muted">owner を失った店は戻せません。入ったら、メンバーの画面で owner をもう 1 人以上招いてください。</p>
+        }
+        else
+        {
+            <p>@Settings.Shop().Name に「@Admins.RoleLabel(invite.Role)」として招待されています (宛先: @invite.Email)。</p>
+            <p class="small muted">ログインすると招待を受けます。Google で宛先のアドレスのアカウントなら、すぐ入れます。ほかは owner の承認を待ちます。</p>
+        }
+        @foreach (var provider in Membership.Providers)
+        {
+            <form method="post" action="/invite/start">
+                <input type="hidden" name="t" value="@T" />
+                <input type="hidden" name="provider" value="@provider" />
+                <button type="submit" class="btn primary">@(provider == AdminLogin.Microsoft ? "Microsoft" : "Google") でログインして受ける</button>
+            </form>
+        }
+    }
+</section>
+
+@functions {
+    IMembership Membership => Service<IMembership>();
+    Settings Settings => Service<Settings>();
+
+    string? T => Query("t");
+
+    Admins? admins;
+    Admins.InviteRow? invite;
+
+    protected override void OnInitialized()
+    {
+        admins = Guard.Saas(Http) && Membership.Enabled ? Http.RequestServices.GetService<Admins>() : null;
+        if (admins is null)
+        {
+            Nav.NotFound();
+            return;
+        }
+        // リンクのトークンを残さない・外へ漏らさない
+        Http.Response.Headers.CacheControl = "no-store";
+        Http.Response.Headers["Referrer-Policy"] = "same-origin";
+        invite = admins.LiveInvite(T, ShopContext.Of(Http)!.Id);
+    }
+}

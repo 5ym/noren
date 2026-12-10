@@ -1,4 +1,4 @@
-// 商品の編集画面 (Components/Pages/Admin/AdminProduct.razor) の手伝い。
+// 商品の編集画面 (Slices/Pages/AdminProduct.cshtml) の手伝い。
 // - 画像を選んだらすぐ送る
 // - 通常価格を入れると、割引率の予告を出す
 // - 送るファイルを PUT で 1 つずつ流す。進み具合と中止のボタンを出す

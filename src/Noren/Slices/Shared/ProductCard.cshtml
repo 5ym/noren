@@ -1,0 +1,43 @@
+@inherits RazorSlice<ProductView>
+@* 一覧の 1 件。カード全体が商品ページへのリンク *@
+@{
+    var p = Model;
+}
+<a href="/items/@p.Slug" class="card">
+    <figure class="card-pic">
+        @if (p.ImageUrl is { } src)
+        {
+            <img src="@src" alt="" loading="lazy" />
+        }
+        else
+        {
+            <span class="card-blank">@Icon(KindIcon(p), "3rem")</span>
+        }
+    </figure>
+    <div class="card-body">
+        <h3 class="card-title">@p.Name</h3>
+        <div class="cluster">
+            @if (p.Kind != Kind.Download)
+            {
+                <span class="badge">@Kind.Label(p.Kind)</span>
+            }
+            @if (p.Product.WindowsOnly)
+            {
+                <span class="badge info">Windows 専用</span>
+            }
+            @if (p.Off > 0)
+            {
+                <span class="badge">@(p.Off)%OFF</span>
+            }
+            @if (!p.Available)
+            {
+                <span class="badge warn">準備中</span>
+            }
+        </div>
+        @if (p.Lead != "")
+        {
+            <p class="card-lead">@p.Lead</p>
+        }
+        @await RenderPartialAsync(Price.Create(new(p.Product)))
+    </div>
+</a>

@@ -1,0 +1,133 @@
+@inherits PageSlice
+@*
+    客の注文ページ。メールのリンク (/orders/<token>) で開く。アカウントは無く、
+    token を知っていることが本人である証拠。会場で渡すものは受け取り・入場の QR、
+    ダウンロード商品はファイルのリンクを出す。
+*@
+
+@if (order is null)
+{
+    return;
+}
+@{
+    var shop = Settings.Shop();
+    var word = order.HandWord;
+    var showQr = order.NeedsHanding && order.Status is Status.Paid or Status.Unpaid;
+    var until = Downloads.Until(order);
+    var expired = until is { } u && Clock.Now() > u;
+    var downloads = order.Status == Status.Paid
+        ? order.Items.Where(i => i.Kind == Kind.Download)
+            .SelectMany(i => (Products.Get(i.ProductSlug)?.Files ?? []).Select(f => (File: f, Href: $"/dl/{order.Token}/{Uri.EscapeDataString(i.ProductSlug)}/{Uri.EscapeDataString(f)}")))
+            .ToList()
+        : [];
+    var fresh = Http.Request.Query.ContainsKey("new");
+}
+
+@{ Title = $"ご注文 | {shop.Name}"; }
+@{ NoIndex = true; }
+
+<div class="doc stack">
+    <h1>ご注文</h1>
+    @if (fresh)
+    {
+        <div class="notice ok" role="status"><span class="notice-icon" aria-hidden="true">✓</span><span>@(order.Status == Status.Unpaid ? "ご予約" : "お申し込み")を承りました。@order.Email 宛にこのページのリンクをお送りしました。</span></div>
+    }
+    <p class="cluster">
+        <span class="badge @Status.Tone(order.Status)">@Status.Label(order.Status)</span>
+        @if (order.HandedAt is not null)
+        {
+            <span class="badge ok">@(word)済み</span>
+        }
+        <span class="small muted">@Site.JstMedium(order.CreatedAt) のご注文</span>
+    </p>
+
+    @if (showQr)
+    {
+        <section class="panel stack ticket">
+            <h2>@(word)用の QR コード</h2>
+            @if (order.HandedAt is { } handed)
+            {
+                <p>この注文は @Site.JstMedium(handed) に@(word)済みです。</p>
+            }
+            else
+            {
+                <p>@(word)のときに、この画面を会場のスタッフにお見せください。@if (order.Status == Status.Unpaid){<strong>@(word)のときに、現金で @Catalog.Yen(order.Amount) をお支払いください。</strong>}</p>
+            }
+            @* サーバで作った SVG (中身はスタッフ画面の URL だけ) *@
+            <div class="qr" role="img" aria-label="@(word)用の QR コード">@(new HtmlString(Site.QrSvg(Site.StaffUrl(Site.Origin(Http.Request), order.Code))))</div>
+            <p class="small">QR が読めないときは番号をお伝えください: <code class="code">@order.Code</code></p>
+        </section>
+    }
+    else if (order.Status == Status.Pending)
+    {
+        <div class="notice warn"><span class="notice-icon" aria-hidden="true">⚠</span><span>お支払いの確認を待っています。@(order.ExpiresAt is { } ex ? $"{Site.JstMedium(ex)} までに" : "")お支払いください。入金が確認できるとメールをお送りします。</span></div>
+    }
+    else if (order.Status is Status.Failed or Status.Expired)
+    {
+        <div class="notice err"><span class="notice-icon" aria-hidden="true">✕</span><span>この注文はお支払いが無いまま終わりました。</span></div>
+    }
+
+    @if (downloads.Count > 0)
+    {
+        <section class="panel stack">
+            <h2>ダウンロード</h2>
+            @if (expired)
+            {
+                <p class="muted">ダウンロードの期限が切れています。</p>
+            }
+            else
+            {
+                <ul class="files">
+                    @foreach (var d in downloads)
+                    {
+                        <li>@Icon("download", "1rem")<a href="@d.Href" download>@d.File</a></li>
+                    }
+                </ul>
+                @if (until is { } t)
+                {
+                    <p class="small muted">@Site.JstMedium(t) まで有効です。</p>
+                }
+            }
+        </section>
+    }
+
+    <section class="stack">
+        <h2>ご注文の内容</h2>
+        @await RenderPartialAsync(OrderItems.Create(new(order.Items, order.Amount)))
+        <dl class="info small">
+            <dt class="muted">お名前</dt>
+            <dd>@(order.Name ?? "なし")</dd>
+            <dt class="muted">メール</dt>
+            <dd>@(order.Email ?? "なし")</dd>
+            <dt class="muted">お支払い</dt>
+            <dd>@Method.Label(order.Method)</dd>
+        </dl>
+    </section>
+
+    <p class="small muted">このページの URL を知っている人は誰でも注文を見られます。人に送らないでください。@if (shop.Email != ""){<text>ご不明な点は <a href="mailto:@shop.Email">@shop.Email</a> まで。</text>}</p>
+</div>
+
+@functions {
+    Settings Settings => Service<Settings>();
+    Orders Orders => Service<Orders>();
+    Products Products => Service<Products>();
+
+    string Token => Route("Token");
+
+    Order? order;
+
+    protected override void OnInitialized()
+    {
+        order = Orders.ByToken(Token);
+        // 決済画面を開いただけの注文は、まだ客のものではない
+        if (order is null || order.Status == Status.Open)
+        {
+            order = null;
+            Nav.NotFound();
+            return;
+        }
+        // URL が鍵なので、リンク先へ Referer で漏らさない・どこにも残さない
+        Http.Response.Headers["Referrer-Policy"] = "no-referrer";
+        Http.Response.Headers.CacheControl = "no-store";
+    }
+}

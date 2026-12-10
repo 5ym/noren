@@ -3,7 +3,7 @@ using System.Text.Unicode;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.Extensions.FileProviders;
-using Noren.Components;
+using Noren.Slices;
 using Noren.Data;
 using Noren.Endpoints;
 using Noren.Services;
@@ -83,7 +83,7 @@ builder.Services.Configure<AntiforgeryOptions>(o =>
     if (saas is not null)
         o.Cookie = new Guard.SecureCookie { Name = Guard.AntiforgeryCookie, Path = "/", HttpOnly = true, SameSite = SameSiteMode.Strict, IsEssential = true };
 });
-builder.Services.AddRazorComponents();
+builder.Services.AddAntiforgery();
 // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
 builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
@@ -177,7 +177,7 @@ app.MapPublic();
 app.MapAuth(saas);
 if (saas is not null) app.MapBuyerHandoff(saas);
 app.MapBuyerOidc();
-app.MapRazorComponents<App>();
+app.MapPages();
 
 app.Run();
 

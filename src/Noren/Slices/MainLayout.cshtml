@@ -1,0 +1,84 @@
+@inherits RazorLayoutSlice<PageSlice>
+@* 全部の画面の枠 (head・頭・足元)。JS は読まない *@
+@{
+    var http = HttpContext!;
+    var shop = http.RequestServices.GetRequiredService<Settings>().Shop();
+    var path = "/" + Model.Nav.ToBaseRelativePath(Model.Nav.Uri).Split('?')[0];
+    var role = http.User()?.Role;
+    // saas の報告・問い合わせの口 (auth.。docs/saas.md の「PR 17a」)。single と Turnstile の無いときは null
+    var report = ReportIntake.Url(http.RequestServices, http.RequestServices.GetRequiredService<ShopContext>().Slug);
+    // 本文を先に描く。本文の中で決めた Title・Description・NoIndex を head に書くため (Blazor の PageTitle と HeadContent の代わり)
+    using var body = new StringWriter();
+    PushWriter(body);
+    await RenderBodyAsync();
+    PopWriter();
+}
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="/favicon.ico" sizes="any" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/@Assets.Url("app.css")" />
+    <title>@(Model.Title ?? shop.Name)</title>
+    @if (Model.NoIndex)
+    {
+        <meta name="robots" content="noindex" />
+    }
+    else if (Model.Description is { } description)
+    {
+        <meta name="description" content="@description" />
+    }
+    else if (shop.Tagline != "")
+    {
+        <meta name="description" content="@shop.Tagline" />
+    }
+</head>
+<body>
+<div class="site">
+    <header class="bar">
+        <nav class="page bar-in" aria-label="サイト">
+            <a class="logo" href="/">@Logo@shop.Name</a>
+            <span class="grow"></span>
+            @if (role is not null)
+            {
+                <a class="nav-link" href="/staff">スタッフ</a>
+            }
+            @if (role == "admin")
+            {
+                <a class="nav-link" href="/admin">管理</a>
+            }
+            <a class="nav-link" href="/" aria-current="@(path == "/" ? "page" : null)">商品一覧</a>
+            <a class="nav-link" href="/about" aria-current="@(path == "/about" ? "page" : null)">お店について</a>
+        </nav>
+    </header>
+    <main class="page grow">
+        @(new HtmlString(body.ToString()))
+    </main>
+    @* 誰の店か・どこで確かめられるか・どう連絡するかを全ページの足元に置く。中身は管理画面の「お店の設定」 *@
+    <footer class="foot">
+        <div class="page foot-in">
+            <nav class="foot-links" aria-label="ご案内">
+                <a href="/about">お店について</a>
+                <a href="/tokushoho">特定商取引法に基づく表記</a>
+                @if (report is not null)
+                {
+                    <a href="@report">この店を報告する・問い合わせ</a>
+                }
+                @if (shop.Email != "")
+                {
+                    <a href="mailto:@shop.Email">@Icon("mail", "1rem")@shop.Email</a>
+                }
+                @foreach (var link in shop.Links)
+                {
+                    <a href="@link.Href" rel="noopener me" target="_blank">@link.Label</a>
+                }
+            </nav>
+            <p class="tiny muted">© @shop.Name@(shop.Owner != "" ? $" · 運営 {shop.Owner}" : "")</p>
+        </div>
+    </footer>
+</div>
+</body>
+</html>

@@ -101,6 +101,9 @@ public sealed class Notifier(IHttpClientFactory http, ILogger<Notifier> log)
 
 public static class Square
 {
+    /// <summary>Square POS のアプリケーション ID。空なら Square の会計は出さない</summary>
+    public static string? ApplicationId => Env.Get("SQUARE_APPLICATION_ID");
+
     /// <summary>
     /// Square POS アプリを開く URL (Android の intent。Square POS API の Web 向けのもの)。
     /// 会計が終わると Square が callback へ戻し、REQUEST_METADATA に入れた「注文の番号.1 回きりの値」で
