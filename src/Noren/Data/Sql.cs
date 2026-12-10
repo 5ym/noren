@@ -31,8 +31,8 @@ public static class Sql
     /// <summary>SQL の引数 (匿名型の値と、そのプロパティ)。<see cref="Args{T}"/> で作る</summary>
     public readonly record struct SqlArgs(object Value, PropertyInfo[] Props);
 
-    /// <summary>匿名型の引数を包む (Query・ExecuteScalar・QuerySingleOrDefault に渡す)</summary>
-    public static SqlArgs Args<[DynamicallyAccessedMembers(ArgMembers)] T>(T value) where T : notnull => new(value, PropsOf<T>.All);
+    /// <summary>匿名型の引数を包む (Query・ExecuteScalar・QuerySingleOrDefault に渡す)。包んだものをもう一度渡したら、包み直さずにそのまま返す (Execute の型引数の版に SqlArgs を渡したとき)</summary>
+    public static SqlArgs Args<[DynamicallyAccessedMembers(ArgMembers)] T>(T value) where T : notnull => value is SqlArgs args ? args : new(value, PropsOf<T>.All);
 
     static SqliteCommand Command(SqliteConnection c, string sql, SqlArgs? args, SqliteTransaction? tx)
     {
