@@ -29,6 +29,6 @@
             <button type="button" class="btn sm" data-cmd="redo" title="やり直し" aria-label="やり直し">↷</button>
         </span>
     </div>
-    <div class="prose editor-area" contenteditable="true" role="textbox" aria-multiline="true" aria-label="@Model.Label">@(new HtmlString(Model.Value == "" ? "<p><br></p>" : Model.Value))</div>
+    <div class="prose editor-area" contenteditable="true" role="textbox" aria-multiline="true" aria-label="@Model.Label">@HtmlWhitespace.Keep(HttpContext!, Model.Value == "" ? "<p><br></p>" : Model.Value)</div>
     <input type="hidden" name="@Model.Name" value="@Model.Value" form="@Model.Form" />
 </div>

@@ -28,6 +28,9 @@ public abstract class PageSlice : RazorSlice, IUsesLayout<MainLayout, PageSlice>
     public Navigation Nav => nav ??= new Navigation(Http);
     Navigation? nav;
 
+    /// <summary>静的なファイルの指紋つきの URL (Blazor の @Assets["app.css"] の代わり)</summary>
+    public string Asset(string label) => Service<Assets>().Url(label);
+
     /// <summary>&lt;title&gt;。null なら店の名前 (MainLayout)</summary>
     public string? Title { get; set; }
 

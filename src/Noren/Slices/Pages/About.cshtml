@@ -6,7 +6,7 @@
 @* 本文は管理画面の「お店の設定」で書く (保存時に sanitize 済み)。連絡先と運営者は設定の値から *@
 <div class="doc prose">
     <h1>@(shop.Name)について</h1>
-    @(new HtmlString(RichText.Sanitize(shop.AboutHtml)))
+    @HtmlWhitespace.Keep(Http, RichText.Sanitize(shop.AboutHtml))
     @if (shop.Email != "" || shop.Owner != "" || shop.Links.Count > 0)
     {
         <h2>運営と連絡先</h2>

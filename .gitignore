@@ -14,7 +14,6 @@
 tests/Noren.E2E/.tmp/
 test-results/
 screens/
-snapshots/
 
 # .NET
 bin/

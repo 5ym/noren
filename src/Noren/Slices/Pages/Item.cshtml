@@ -193,7 +193,7 @@
 <section class="about">
     <h2>商品について</h2>
     @* サーバで sanitize 済み (RichText.cs)。平文で入っている説明も段落になって来る *@
-    <div class="prose">@(new HtmlString(product.DescriptionHtml))</div>
+    <div class="prose">@HtmlWhitespace.Keep(Http, product.DescriptionHtml)</div>
 </section>
 
 @if (others.Count > 0)
@@ -211,7 +211,7 @@
 
 @if (images.Count > 0)
 {
-    <script src="/@Assets.Url("js/gallery.js")" type="module"></script>
+    <script src="/@Asset("js/gallery.js")" type="module"></script>
 }
 
 @functions {

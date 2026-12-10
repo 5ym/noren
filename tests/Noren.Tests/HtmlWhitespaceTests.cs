@@ -22,4 +22,15 @@ public class HtmlWhitespaceTests
         await Assert.That(HtmlWhitespace.Trim("<!DOCTYPE html>\n<html><script>\n  a < b;\n</script><textarea>\n x\n</textarea></html>"))
             .IsEqualTo("<!DOCTYPE html>\n<html><script>\n  a < b;\n</script><textarea>\n x\n</textarea></html>");
     }
+
+    [Test]
+    public async Task 人の書いたHTMLはKeepで空白を変えずに戻す()
+    {
+        var http = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+        const string user = "<pre><code>a</code>\n</pre><p><b> </b></p>";
+        var page = $"<div class=\"prose\">\n  {HtmlWhitespace.Keep(http, user)}\n</div>";
+        await Assert.That(HtmlWhitespace.Restore(HtmlWhitespace.Trim(page), http)).IsEqualTo($"<div class=\"prose\">{user}</div>");
+        // 印を真似た文字は戻さない (リクエストごとの nonce が合わない)
+        await Assert.That(HtmlWhitespace.Restore("<!--keep:0:0-->", http)).IsEqualTo("<!--keep:0:0-->");
+    }
 }

@@ -22,7 +22,7 @@ public static class PageRunner
     public static void MapPages(this WebApplication app)
     {
         // Blazor の @Assets["app.css"] の代わり (MapStaticAssets の後で引く)
-        Assets.Load(app);
+        app.Services.GetRequiredService<Assets>().Load(app);
 
         app.MapPage("/", P.Home.Create);
         app.MapPage("/about", P.About.Create);
@@ -131,8 +131,17 @@ public static class PageRunner
 
         page.ClearForms();
         using var html = new StringWriter();
-        await page.RenderAsync(html, encoder, http.RequestAborted);
-        await http.Response.WriteAsync(HtmlWhitespace.Trim(html.ToString()), http.RequestAborted);
+        try
+        {
+            await page.RenderAsync(html, encoder, http.RequestAborted);
+        }
+        catch (NavigationRedirect redirect)
+        {
+            // 描いている途中の NavigateTo も転送にする (全部描いてから書くので、まだ何も送っていない)
+            http.Response.Redirect(redirect.Location);
+            return;
+        }
+        await http.Response.WriteAsync(HtmlWhitespace.Restore(HtmlWhitespace.Trim(html.ToString()), http), http.RequestAborted);
     }
 
     static PageSlice Page(HttpContext http, Func<RazorSlice> create)
@@ -154,13 +163,14 @@ public static class PageRunner
 }
 
 /// <summary>静的なファイルの指紋つきの URL (Blazor の @Assets["app.css"] の代わり)。知らない名前はそのまま返す</summary>
-public static class Assets
+public sealed class Assets
 {
-    static Dictionary<string, string> routes = [];
+    // アプリ (WebApplication) ごとに持つ (DI の singleton)。テストで何個立てても混ざらない
+    Dictionary<string, string> routes = [];
 
-    public static string Url(string label) => routes.GetValueOrDefault(label, label);
+    public string Url(string label) => routes.GetValueOrDefault(label, label);
 
-    internal static void Load(IEndpointRouteBuilder app)
+    internal void Load(IEndpointRouteBuilder app)
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var d in StaticAssetsEndpointDataSourceHelper.ResolveStaticAssetDescriptors(app, null))

@@ -10,7 +10,7 @@
 <p class="small muted">受け取り用・入場用の QR コードをカメラに向けてください。</p>
 
 <div class="scanner" data-scanner data-code-pattern="@OrderCode.Pattern()" data-order-path="@OrderCode.StaffPrefix"
-     data-worker="/@Assets.Url("js/qr-worker.js")" data-zxing-base="@Zxing.RequestPath/" data-zxing="@Zxing.ReaderScript" data-wasm="@Zxing.ReaderWasm">
+     data-worker="/@Asset("js/qr-worker.js")" data-zxing-base="@Zxing.RequestPath/" data-zxing="@Zxing.ReaderScript" data-wasm="@Zxing.ReaderWasm">
     <video muted playsinline aria-label="カメラの映像"></video>
     <p class="scan-msg small" role="status" data-msg></p>
 </div>
@@ -30,7 +30,7 @@
     <p id="code-error" class="notice err"><span class="notice-icon" aria-hidden="true">✕</span><span>@error</span></p>
 }
 
-<script src="/@Assets.Url("js/scan.js")" type="module"></script>
+<script src="/@Asset("js/scan.js")" type="module"></script>
 
 @functions {
     Orders Orders => Service<Orders>();

@@ -84,6 +84,7 @@ builder.Services.Configure<AntiforgeryOptions>(o =>
         o.Cookie = new Guard.SecureCookie { Name = Guard.AntiforgeryCookie, Path = "/", HttpOnly = true, SameSite = SameSiteMode.Strict, IsEssential = true };
 });
 builder.Services.AddAntiforgery();
+builder.Services.AddSingleton<Assets>();
 // 既定の HtmlEncoder は ASCII の外を全部 &#x..; にするので、日本語はそのまま出す (< > & " は変わらず逃がす)
 builder.Services.AddSingleton(HtmlEncoder.Create(UnicodeRanges.All));
 builder.Services.Configure<ForwardedHeadersOptions>(o =>
