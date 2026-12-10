@@ -1,0 +1,130 @@
+@inherits PageSlice
+@* 管理画面のトップ。商品の一覧と、商品の追加 *@
+
+@{
+    Func<object?, HelperResult> head = @<text>@if (pending > 0)
+    {
+        <a class="badge warn" href="/admin/orders">入金待ち @pending</a>
+    }</text>;
+}
+@await RenderPartialAsync(WorkHead.Create(new(this, "admin", "商品", "/admin", head)))
+
+@await RenderPartialAsync(MissingTokushoho.Create())
+
+@if (Limits.StorageBytes is { } maxBytes && Limits.FreeBuyers is { } maxBuyers)
+{
+    @* 店ごとの上限と今の使い方 (saas。docs/saas.md の「PR 17c」) *@
+    <p class="small muted">ファイルの置き場 @Mb(Products.UsedBytes()) / @Mb(maxBytes) MB・今月 (日本時間) の申し込み・予約のアドレス @Orders.FreeBuyers(ShopLimits.MonthStart(Clock.Now())) / @maxBuyers</p>
+}
+
+@* 1 件を 1 つの面にする (画像・名前・種類・価格・公開)。並びは公開側と同じ (並び順の小さいほど先) *@
+@if (products.Count == 0)
+{
+    <p class="muted">商品はまだありません</p>
+}
+else
+{
+    <ul class="admin-products">
+        @foreach (var p in products)
+        {
+            <li class="panel admin-product">
+                @if (p.ImageUrl is { } src)
+                {
+                    <img src="@src" alt="" loading="lazy" />
+                }
+                else
+                {
+                    <span class="admin-blank">@Icon(KindIcon(p), "2rem")</span>
+                }
+                <div class="stack admin-product-body">
+                    <a class="admin-product-name" href="/admin/@p.Slug">@p.Name</a>
+                    <span class="tiny muted mono">@p.Slug</span>
+                    <div class="cluster small">
+                        @ProductState(p)
+                        <span>@Kind.Label(p.Kind)</span>
+                        <span class="muted">@(p.Kind == Kind.Download ? $"ファイル {p.Files.Count}" : string.Join("・", p.Variants.Select(v => v.Name)))</span>
+                    </div>
+                </div>
+                <div class="admin-product-side">
+                    <strong class="nums">@Catalog.Yen(p.Price)</strong>
+                    <span class="tiny muted">並び @p.Product.SortOrder</span>
+                </div>
+            </li>
+        }
+    </ul>
+}
+
+@* 作るのはたまになので畳んでおく。作ってから編集画面へ。slug は URL とフォルダ名、種類は届け方を決めるので、あとから変えられない *@
+<details class="fold make" open="@(error is not null ? true : null)">
+<summary>商品の追加</summary>
+<div class="fold-in stack">
+@if (error is not null)
+{
+    @Notice("err", error)
+}
+<form method="post" class="stack" action="@Action">
+    @Form("create", Create)
+    <fieldset class="kinds">
+        <legend class="label">種類 (あとから変えられない)</legend>
+        @foreach (var k in Kind.All)
+        {
+            <label class="check">
+                <input type="radio" name="kind" value="@k" checked="@(Value("kind", Kind.Download) == k)" />
+                <span>@Kind.Label(k) <span class="tiny muted">@Kind.Help(k)</span></span>
+            </label>
+        }
+    </fieldset>
+    <label class="field">
+        <span class="label">slug (URL の /items/ のあと。英小文字・数字・ハイフン)</span>
+        <input name="slug" required pattern="[a-z0-9][a-z0-9\-]*" value="@Value("slug", "")" />
+    </label>
+    <label class="field">
+        <span class="label">商品名</span>
+        <input name="name" required value="@Value("name", "")" />
+    </label>
+    <label class="field">
+        <span class="label">価格 (税込・円。0 なら決済なしの申し込み)</span>
+        <input name="price" type="number" min="0" step="1" required value="@Value("price", "")" />
+    </label>
+    <div><button type="submit" class="primary btn">作成して編集へ</button></div>
+</form>
+</div>
+</details>
+
+@functions {
+    Products Products => Service<Products>();
+    Orders Orders => Service<Orders>();
+    ShopLimits Limits => Service<ShopLimits>();
+
+
+    IReadOnlyList<ProductView> products = [];
+    long pending;
+    string? error;
+
+    protected override void OnInitialized()
+    {
+        products = Products.List(all: true);
+        pending = Orders.CountPending();
+    }
+
+    string Value(string name, string fallback) =>
+        HttpMethods.IsPost(Http.Request.Method) && Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : fallback;
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    static string Mb(long bytes) => (bytes / (1024.0 * 1024)).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture);
+
+    void Create()
+    {
+        try
+        {
+            var p = Products.Create(Form("slug"), Form("name"), Form("price"), Form("kind"));
+            Nav.NavigateTo($"/admin/{p.Slug}");
+        }
+        catch (ProductException e)
+        {
+            Http.Response.StatusCode = 400;
+            error = e.Message;
+        }
+    }
+}

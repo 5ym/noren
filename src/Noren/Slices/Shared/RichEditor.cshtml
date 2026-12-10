@@ -1,0 +1,34 @@
+@inherits RazorSlice<RichEditorModel>
+@*
+    説明の編集。contenteditable と editor.js だけの小さなエディタ (エディタの比較は docs/dotnet-rewrite.md)。
+    公開ページと同じ prose の見た目で編集し、HTML を hidden input に入れて普通の form で送る。
+    送られた HTML はサーバで RichText.Sanitize を通すので、ここで何が入っても公開側には許したタグしか出ない。
+    Form を渡すと、外にある form (id) の欄として送る。
+*@
+<div class="editor" data-editor>
+    <div class="editor-bar" role="toolbar" aria-label="@(Model.Label)の書式">
+        <span class="editor-set">
+            <button type="button" class="btn sm" data-cmd="bold" title="太字" aria-label="太字"><strong>B</strong></button>
+            <button type="button" class="btn sm" data-cmd="italic" title="斜体" aria-label="斜体"><em>I</em></button>
+            <button type="button" class="btn sm" data-cmd="underline" title="下線" aria-label="下線"><u>U</u></button>
+            <button type="button" class="btn sm" data-cmd="strikeThrough" title="取り消し線" aria-label="取り消し線"><s>S</s></button>
+        </span>
+        <span class="editor-set">
+            <button type="button" class="btn sm" data-block="h2" title="見出し">見出し</button>
+            <button type="button" class="btn sm" data-block="h3" title="小見出し">小見出し</button>
+            <button type="button" class="btn sm" data-block="p" title="本文">本文</button>
+        </span>
+        <span class="editor-set">
+            <button type="button" class="btn sm" data-cmd="insertUnorderedList" title="箇条書き">箇条書き</button>
+            <button type="button" class="btn sm" data-cmd="insertOrderedList" title="番号付き">番号付き</button>
+            <button type="button" class="btn sm" data-block="blockquote" title="引用">引用</button>
+        </span>
+        <span class="editor-set">
+            <button type="button" class="btn sm" data-link title="リンク">リンク</button>
+            <button type="button" class="btn sm" data-cmd="undo" title="元に戻す" aria-label="元に戻す">↶</button>
+            <button type="button" class="btn sm" data-cmd="redo" title="やり直し" aria-label="やり直し">↷</button>
+        </span>
+    </div>
+    <div class="prose editor-area" contenteditable="true" role="textbox" aria-multiline="true" aria-label="@Model.Label">@HtmlWhitespace.Keep(HttpContext!, Model.Value == "" ? "<p><br></p>" : Model.Value)</div>
+    <input type="hidden" name="@Model.Name" value="@Model.Value" form="@Model.Form" />
+</div>

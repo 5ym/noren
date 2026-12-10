@@ -1,4 +1,4 @@
-// 説明のエディタ (Components/Shared/RichEditor.razor)。contenteditable に書式のボタンを足し、
+// 説明のエディタ (Slices/Shared/RichEditor.cshtml)。contenteditable に書式のボタンを足し、
 // 中身の HTML を hidden input に写す。送った HTML はサーバで sanitize する。
 // execCommand は非推奨だが、どのブラウザでも動き、元に戻す (Ctrl+Z) の履歴も保たれる。
 

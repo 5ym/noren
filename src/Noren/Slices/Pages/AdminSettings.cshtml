@@ -1,0 +1,102 @@
+@inherits PageSlice
+@* お店の設定。店の名前・問い合わせ先・お店について・特定商取引法に基づく表記 *@
+
+@{
+    var shop = Settings.Shop();
+}
+
+@await RenderPartialAsync(WorkHead.Create(new(this, "admin", "お店の設定", "/admin/settings")))
+
+@if (error is not null)
+{
+    @Notice("err", error)
+}
+else if (saved)
+{
+    @Notice("ok", "保存しました")
+}
+
+@* saas は表記の必須の欄が埋まるまで売れない (docs/saas.md の「PR 17b」) *@
+@await RenderPartialAsync(MissingTokushoho.Create())
+
+<form method="post" class="stack settings" action="@Action">
+    @Form("settings", Save)
+    <section class="stack">
+        <h2>お店</h2>
+        <label class="field">
+            <span class="label">店の名前 (タイトルとメールの件名に出ます)</span>
+            <input name="name" required maxlength="60" value="@Value("name", shop.Name)" />
+        </label>
+        <label class="field">
+            <span class="label">一言 (トップの見出しの下と足元)</span>
+            <textarea name="tagline" rows="2" maxlength="300">@Value("tagline", shop.Tagline)</textarea>
+        </label>
+        <label class="field">
+            <span class="label">問い合わせ先のメールアドレス (足元・特定商取引法の表記・メールの末尾。空なら出しません)</span>
+            <input name="email" type="email" maxlength="200" value="@Value("email", shop.Email)" />
+        </label>
+        <label class="field">
+            <span class="label">運営者の名前 (空なら出しません)</span>
+            <input name="owner" maxlength="60" value="@Value("owner", shop.Owner)" />
+        </label>
+        <label class="field">
+            <span class="label">リンク (1 行に「ラベル https://…」。足元とお店についてに並びます)</span>
+            <textarea name="links" rows="3">@Value("links", string.Join("\n", shop.Links.Select(l => $"{l.Label} {l.Href}")))</textarea>
+        </label>
+    </section>
+
+    <section class="stack">
+        <h2>お店について (/about)</h2>
+        @await RenderPartialAsync(RichEditor.Create(new(shop.AboutHtml, "aboutHtml", "お店についての本文")))
+    </section>
+
+    <section class="stack">
+        <h2>特定商取引法に基づく表記 (/tokushoho)</h2>
+        <p class="small muted">空にした行は出しません。連絡先には上の問い合わせ先が出ます。</p>
+        <label class="check">
+            <input type="checkbox" name="tokushoho.private" checked="@(error is not null ? Form("tokushoho.private") is "on" : shop.ContactPrivate)" />
+            <span>所在地と電話番号を公開せず、請求があれば開示する (個人の方向け。下の欄には本当の値を書きます。表記には「請求があった場合、遅滞なく開示します」と問い合わせ先が出ます)</span>
+        </label>
+        @foreach (var (key, label) in ShopDefaults.TokushohoRows)
+        {
+            <label class="field">
+                <span class="label">@label</span>
+                <textarea name="tokushoho.@key" rows="2" maxlength="1000">@Value($"tokushoho.{key}", shop.Tokushoho.GetValueOrDefault(key, ""))</textarea>
+            </label>
+        }
+    </section>
+
+    <div class="savebar">
+        <button type="submit" class="primary btn">保存</button>
+    </div>
+</form>
+
+<script src="/@Asset("js/editor.js")" type="module"></script>
+
+@functions {
+    Settings Settings => Service<Settings>();
+    ShopContext Shop => Service<ShopContext>();
+
+
+    string? error;
+    bool saved;
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    // 保存に失敗したときだけ、打った値を戻す
+    string Value(string name, string fallback) => error is not null ? Form(name) ?? fallback : fallback;
+
+    void Save()
+    {
+        try
+        {
+            Settings.Save(Form);
+            saved = true;
+        }
+        catch (SettingsException e)
+        {
+            Http.Response.StatusCode = 400;
+            error = e.Message;
+        }
+    }
+}

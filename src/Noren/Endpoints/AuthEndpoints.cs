@@ -78,7 +78,7 @@ public static class AuthEndpoints
     {
         // ログインを始める。IdP へ送るのはハンドラ (state・nonce・PKCE もハンドラが作って確かめる)。
         // 戻り (/login/callback) もハンドラが受け、ロールを見て DB の控えを作る (Services/Oidc.cs)
-        // saas は Google のボタンの画面 (Components/Pages/Login.razor) が受ける。single はここが先に受ける (WithOrder)
+        // saas は Google のボタンの画面 (Slices/Pages/Login.cshtml) が受ける。single はここが先に受ける (WithOrder)
         if (saas is null)
         {
             app.MapGet("/login", (HttpContext http, IMembership membership) =>

@@ -66,6 +66,34 @@ public class PublicTests : E2ETest
     }
 
     [Test]
+    [DisplayName("フォーム: 名前の無い POST・画面に無いフォームの名前・トークンの無い POST・フォームでない本文は 400、通れば絶対 URL の 302")]
+    public async Task FormRules()
+    {
+        await Page.GotoAsync("/items/sample-ticket");
+        var token = await Page.Locator("input[name=__RequestVerificationToken]").First.GetAttributeAsync("value") ?? "";
+        var qty = await Page.Locator("input[type=number]").First.GetAttributeAsync("name") ?? "";
+        // ブラウザのクッキー (改ざん防止) をそのまま使う
+        async Task<IAPIResponse> Post(params (string Key, string Value)[] fields)
+        {
+            var form = Page.APIRequest.CreateFormData();
+            foreach (var (k, v) in fields) form.Append(k, v);
+            return await Page.APIRequest.PostAsync("/items/sample-ticket", new() { Form = form, MaxRedirects = 0 });
+        }
+        var order = new[] { (qty, "1"), ("act", "reserve"), ("email", "form-rules@example.test"), ("name", "フォーム 太郎") };
+
+        await Assert.That((await Post([("__RequestVerificationToken", token), .. order])).Status).IsEqualTo(400).Because("_handler が無い");
+        await Assert.That((await Post([("_handler", "code"), ("__RequestVerificationToken", token), .. order])).Status).IsEqualTo(400).Because("この画面に無いフォーム");
+        await Assert.That((await Post([("_handler", "buy"), .. order])).Status).IsEqualTo(400).Because("トークンが無い");
+        await Assert.That((await Post([("_handler", "buy"), ("_handler", "buy"), ("__RequestVerificationToken", token), .. order])).Status).IsEqualTo(400).Because("_handler が 2 つ");
+        var json = await Page.APIRequest.PostAsync("/items/sample-ticket", new() { DataString = "{}", Headers = new Dictionary<string, string> { ["content-type"] = "application/json" }, MaxRedirects = 0 });
+        await Assert.That(json.Status).IsEqualTo(400).Because("フォームでない本文");
+
+        var ok = await Post([("_handler", "buy"), ("__RequestVerificationToken", token), .. order]);
+        await Assert.That(ok.Status).IsEqualTo(302);
+        await Assert.That(ok.Headers["location"]).Matches(new Regex(@"^http://127\.0\.0\.1:\d+/orders/[A-Za-z0-9_-]{43}\?new=1$"));
+    }
+
+    [Test]
     [DisplayName("非公開・存在しない商品と注文は 404、管理とスタッフの画面は未ログインだとログインへ")]
     public async Task NotFoundAndLoginGate()
     {

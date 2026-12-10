@@ -1,0 +1,362 @@
+@inherits PageSlice
+@if (product is null)
+{
+    return;
+}
+@{
+    var shop = Settings.Shop();
+    var p = product.Product;
+    var free = p.Price == 0;
+    var onSite = p.Kind != Kind.Download;
+    var images = product.Images.Select(n => Catalog.ImageUrlOf(p, n)).ToList();
+    // saas の店は特商法の表記が埋まるまで売らない (docs/saas.md の「PR 17b」)
+    var ready = !Saas || shop.MissingForSale().Count == 0;
+}
+
+@{ Title = $"{p.Name} | {shop.Name}"; }
+@{ Description = product.Lead; }
+
+<nav class="crumbs" aria-label="パンくず">
+    <a href="/">商品一覧</a>
+    <span aria-hidden="true">/</span>
+    <span aria-current="page">@p.Name</span>
+</nav>
+
+<div class="two">
+    <figure class="shots" data-gallery>
+        @if (images.Count > 0)
+        {
+            @* JS が無ければ画像そのものへのリンク。gallery.js が切り替えと拡大を足す *@
+            <a class="shot" href="@images[0]" data-zoom>
+                <img src="@images[0]" alt="@p.Name" />
+            </a>
+            @if (images.Count > 1)
+            {
+                <div class="thumbs">
+                    @for (var i = 0; i < images.Count; i++)
+                    {
+                        <a class="thumb" href="@images[i]" data-thumb aria-label="@(i + 1) 枚目を見る" aria-current="@(i == 0 ? "true" : null)">
+                            <img src="@images[i]" alt="" loading="lazy" />
+                        </a>
+                    }
+                </div>
+            }
+        }
+        else
+        {
+            <span class="noshot">@Icon(KindIcon(product), "5rem")</span>
+        }
+    </figure>
+
+    <div class="buyside stack">
+        <div class="cluster">
+            <span class="badge">@Kind.Label(p.Kind)</span>
+            @if (p.WindowsOnly)
+            {
+                <span class="badge info">Windows パソコン専用</span>
+            }
+        </div>
+        <h1>@p.Name</h1>
+        @await RenderPartialAsync(Price.Create(new(p, true)))
+
+        <div class="item-panel stack">
+            @if (error is not null)
+            {
+                <div role="alert" class="notice err"><span class="notice-icon" aria-hidden="true">✕</span><span>@error</span></div>
+            }
+            @if (product.Available && ready)
+            {
+                @* 素の form。JS が無くても動き、送ったあとは Stripe か注文ページへ移る *@
+                <form method="post" class="stack" action="@Action">
+                    @Form("buy", Submit)
+                    @if (onSite)
+                    {
+                        <fieldset class="qty">
+                            <legend class="label">数量</legend>
+                            @if (product.Variants.Count == 0)
+                            {
+                                <label class="qty-row">
+                                    <span>@p.Name</span>
+                                    <input type="number" name="@Catalog.QtyField(null)" min="1" max="@Catalog.MaxCount" inputmode="numeric" value="@Value(Catalog.QtyField(null), "1")" />
+                                </label>
+                            }
+                            else
+                            {
+                                @foreach (var v in product.Variants)
+                                {
+                                    <label class="qty-row">
+                                        <span>@v.Name</span>
+                                        <input type="number" name="@Catalog.QtyField(v.Id)" min="0" max="@Catalog.MaxCount" inputmode="numeric" value="@Value(Catalog.QtyField(v.Id), "0")" />
+                                    </label>
+                                }
+                            }
+                        </fieldset>
+                    }
+                    @* 最終確認 (特商法 12 条の 6。docs/saas.md の「PR 17b」)。数量と値段はこの画面にあり、支払・引渡し・返品をボタンの直前に出す *@
+                    <dl class="confirm small">
+                        @foreach (var (key, label) in ConfirmRows)
+                        {
+                            @if (shop.Tokushoho.GetValueOrDefault(key) is { Length: > 0 } value)
+                            {
+                                <dt>@label</dt>
+                                <dd>@value</dd>
+                            }
+                        }
+                    </dl>
+                    <p class="small muted">お申し込みの前に<a href="/tokushoho">特定商取引法に基づく表記</a>をご確認ください。</p>
+                    @if (free)
+                    {
+                        @if (CanReserve)
+                        {
+                            @Contact()
+                            <button type="submit" name="act" value="reserve" class="btn primary big full">申し込む</button>
+                        }
+                        else
+                        {
+                            @ReserveLogin()
+                        }
+                    }
+                    else
+                    {
+                        @* 予約の欄 (メール・お名前) は Checkout では要らないので、確かめずに送る *@
+                        <button type="submit" name="act" value="checkout" class="btn primary big full" formnovalidate disabled="@(!Pay.Available)">購入する</button>
+                        @if (!Pay.Available)
+                        {
+                            <p class="small muted">オンラインでのお支払いは準備中です。</p>
+                        }
+                        @if (p.PayOnSite && ReserveShown)
+                        {
+                            <details class="fold" open="@reserving">
+                                <summary>当日払いで予約する(会場で現金)</summary>
+                                <div class="stack fold-in">
+                                    <p class="small">@(Saas ? "ログインして、お名前だけで予約できます。" : "メールアドレスとお名前だけで予約できます。")@(p.Kind == Kind.Ticket ? "入場" : "受け取り")のときに現金でお支払いください。</p>
+                                    @if (CanReserve)
+                                    {
+                                        @Contact()
+                                        <button type="submit" name="act" value="reserve" class="btn full">当日払いで予約する</button>
+                                    }
+                                    else
+                                    {
+                                        @ReserveLogin()
+                                    }
+                                </div>
+                            </details>
+                        }
+                    }
+                </form>
+                <ul class="perks small">
+                    @if (p.Kind == Kind.Download)
+                    {
+                        <li>@Icon("zap", "1rem")お支払いが済むと、すぐメールでファイルをお届けします</li>
+                    }
+                    else
+                    {
+                        <li>@Icon("scan", "1rem")@(p.Kind == Kind.Ticket ? "受付で、メールの注文ページの QR を見せて入場" : "会場で、メールの注文ページの QR を見せて受け取り")</li>
+                    }
+                    @if (!free)
+                    {
+                        <li>@Icon("shield", "1rem")Stripe の決済ページへ移動します</li>
+                        <li>@Icon("credit-card", "1rem")カード・Apple Pay・Google Pay など(コンビニ払い・銀行振込は入金確認後)</li>
+                    }
+                    @if (p.WindowsOnly)
+                    {
+                        <li class="warn-text">@Icon("monitor", "1rem")Windows パソコンでのみ使えます。スマートフォンや Mac では開けません</li>
+                    }
+                </ul>
+            }
+            else
+            {
+                <button type="button" class="btn big full" disabled>準備中</button>
+                <p class="small muted">@(ready ? "この商品はまだ販売を始めていません。" : "この店は準備中です。")</p>
+            }
+        </div>
+
+        @if (product.Files.Count > 0)
+        {
+            <div>
+                <h2 class="cap">お届けするファイル</h2>
+                <ul class="files">
+                    @foreach (var file in product.Files)
+                    {
+                        <li>@Icon("file", "1rem")<span class="brk">@file</span></li>
+                    }
+                </ul>
+            </div>
+        }
+        @if (shop.Email != "")
+        {
+            <p class="small muted">ご不明な点は、ご購入前に <a href="mailto:@shop.Email">@shop.Email</a> までお気軽に。</p>
+        }
+    </div>
+</div>
+
+<section class="about">
+    <h2>商品について</h2>
+    @* サーバで sanitize 済み (RichText.cs)。平文で入っている説明も段落になって来る *@
+    <div class="prose">@HtmlWhitespace.Keep(Http, product.DescriptionHtml)</div>
+</section>
+
+@if (others.Count > 0)
+{
+    <section class="others">
+        <h2>他の商品</h2>
+        <div class="grid">
+            @foreach (var o in others)
+            {
+                @await RenderPartialAsync(ProductCard.Create(o))
+            }
+        </div>
+    </section>
+}
+
+@if (images.Count > 0)
+{
+    <script src="/@Asset("js/gallery.js")" type="module"></script>
+}
+
+@functions {
+    Settings Settings => Service<Settings>();
+    Products Products => Service<Products>();
+    Checkout Checkout => Service<Checkout>();
+    IServiceProvider Services => Http.RequestServices;
+    ShopContext Shop => Service<ShopContext>();
+    ShopStripe Pay => Service<ShopStripe>();
+
+    string Slug => Route("Slug");
+
+    ProductView? product;
+    List<ProductView> others = [];
+    string? error;
+    bool reserving;
+
+    protected override void OnInitialized()
+    {
+        product = Products.Get(Slug);
+        if (product is not { Active: true })
+        {
+            product = null;
+            Nav.NotFound();
+            return;
+        }
+        // 他の商品。一覧に戻らずに次を見られるように、最大 4 つ
+        others = Products.List().Where(x => x.Slug != Slug).Take(4).ToList();
+        buyers = Services.GetService<Buyers>();
+        // 画面に要るのは saas だけ (single は送ったときに引く)
+        if (Saas) buyer = buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id);
+        // saas は買う人のアドレスを画面に載せるので、残さない (docs/saas.md の「PR 16」)
+        if (Saas) Http.Response.Headers.CacheControl = "no-store";
+    }
+
+    /// <summary>最終確認に出す表記の行</summary>
+    static readonly (string, string)[] ConfirmRows = [("payment", "支払方法"), ("timing", "支払時期"), ("delivery", "引渡時期"), ("returns", "返品・キャンセル")];
+
+    Buyers? buyers;
+    Buyer? buyer;
+
+    /// <summary>saas (店に正式な origin がある)</summary>
+    bool Saas => Shop.Origin is not null;
+
+    /// <summary>
+    /// 申し込み・予約ができるか。saas はログインしていてアドレスのある買う人だけ (確かめていないアドレスにメールを送らない。docs/saas.md の「PR 16」)
+    /// </summary>
+    bool CanReserve => !Saas || buyer?.Email is not null;
+
+    /// <summary>予約の欄を出すか。saas で買う人のログインが閉じていれば出さない</summary>
+    bool ReserveShown => !Saas || buyers is not null;
+
+    /// <summary>送り直したときに入力を戻す (数量と連絡先を打ち直させない)</summary>
+    string Value(string name, string fallback) =>
+        HttpMethods.IsPost(Http.Request.Method) && Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(name, out var v)
+            ? v.ToString()
+            : fallback;
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    /// <summary>ログインしている買う人の key。注文をその人に結ぶ (docs/saas.md の「PR 7」)</summary>
+    string? BuyerKey() => Saas ? buyer?.Key : buyers?.Find(Http.ReadCookie(Buyers.Cookie), Shop.Id)?.Key;
+
+    async Task Submit()
+    {
+        if (product is null) return;
+        if (!product.Available)
+        {
+            Http.Response.StatusCode = 409;
+            error = "この商品は準備中です";
+            return;
+        }
+        var act = Form("act");
+        // 値段が 0 の商品はいつも申し込み。購入のボタンは出していない
+        if (product.Price == 0) act = "reserve";
+        reserving = act == "reserve";
+        string target;
+        try
+        {
+            var items = Selection.FromProductForm(Form, product);
+            var origin = Site.Origin(Http.Request);
+            if (act == "reserve")
+            {
+                // saas はフォームのアドレスを読まず、ログインしている買う人の確かめたアドレスにする
+                var contact = !Saas ? Selection.Contact(Form)
+                    : buyer?.Email is { } email ? (email, Selection.Name(Form))
+                    : throw new SelectionException("ログインしてから申し込んでください");
+                var order = await Checkout.Reserve(product, items, contact, origin, BuyerKey());
+                target = $"/orders/{order.Token}?new=1";
+            }
+            else
+            {
+                target = await Checkout.Start(product, items, origin, BuyerKey());
+            }
+        }
+        catch (SelectionException e)
+        {
+            Http.Response.StatusCode = 400;
+            error = e.Message;
+            return;
+        }
+        Nav.NavigateTo(target);
+    }
+
+    /// <summary>saas で申し込めない人へ。ログインが閉じていれば準備中、ログインしていなければ /me へ、アドレスが無ければつなぐよう</summary>
+    IHtmlContent ReserveLogin()
+    {
+        <div class="stack">
+            @if (buyers is null)
+            {
+                <p class="small muted">申し込みは準備中です。</p>
+            }
+            else if (buyer is null)
+            {
+                <a class="btn primary full" href="/me">ログインして申し込む</a>
+                <p class="small muted">ログインしたら、この画面に戻って申し込んでください。</p>
+            }
+            else
+            {
+                <a class="btn primary full" href="/me">メールアドレスをつないでください</a>
+                <p class="small muted">控えをメールで送るので、メールアドレスのあるアカウントで申し込めます。</p>
+            }
+        </div>
+        return HtmlString.Empty;
+    }
+
+    IHtmlContent Contact()
+    {
+        <div class="contact stack">
+            @if (Saas)
+            {
+                <p class="small">控えは @buyer!.Email に送ります。</p>
+            }
+            else
+            {
+                <label class="field">
+                    <span class="label">メールアドレス(注文ページのリンクを送ります)</span>
+                    <input name="email" type="email" autocomplete="email" required maxlength="200" value="@Value("email", "")" />
+                </label>
+            }
+            <label class="field">
+                <span class="label">お名前</span>
+                <input name="name" autocomplete="name" required maxlength="100" value="@Value("name", "")" />
+            </label>
+        </div>
+        return HtmlString.Empty;
+    }
+}

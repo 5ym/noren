@@ -1,0 +1,131 @@
+@inherits PageSlice
+@*
+    会場で売る。物販とチケットだけ (ダウンロード商品は送り先が要るので Checkout から)。
+    現金は受けたその場で支払い済み・受け渡し済み。Square は会計待ちで記録して Square POS を開き、
+    戻ってきたら /staff/square で済ませる。合計は sell.js が目安として出す (記録する金額はサーバが今の値段で出す)。
+*@
+
+@await RenderPartialAsync(WorkHead.Create(new(this, "staff", "当日販売", "/staff/sell")))
+
+@if (error is not null)
+{
+    @Notice("err", error)
+}
+@if (squareUrl is not null)
+{
+    <div class="notice warn stack" role="status" data-square="@squareUrl">
+        <span>Square で @Catalog.Yen(squareAmount) を会計してください。会計が済むとこの画面に戻ります。</span>
+        <a class="btn primary" href="@squareUrl">Square POS を開く</a>
+    </div>
+}
+
+@if (products.Count == 0)
+{
+    <p class="muted">会場で売る商品 (物販・チケット) がありません。</p>
+}
+else
+{
+    <form method="post" data-sell action="@Action">
+        @Form("sell", Submit)
+        <div class="lineup">
+            @foreach (var p in products)
+            {
+                <fieldset class="panel">
+                    <legend>@p.Name <span class="muted small nums">@Catalog.Yen(p.Price)</span></legend>
+                    @foreach (var (key, label) in Fields(p))
+                    {
+                        <label class="qty-row">
+                            <span>@label</span>
+                            <input type="number" name="@key" min="0" max="@Catalog.MaxCount" inputmode="numeric" value="@Value(key)" data-price="@p.Price" />
+                        </label>
+                    }
+                </fieldset>
+            }
+        </div>
+        <div class="paybar">
+            <p class="total">合計 <strong class="nums" data-total>@Catalog.Yen(0)</strong></p>
+            <button type="submit" name="act" value="cash" class="primary btn big">現金で会計</button>
+            @if (Square.ApplicationId is not null)
+            {
+                <button type="submit" name="act" value="square" class="btn big">Square で会計</button>
+            }
+        </div>
+    </form>
+    <script src="/@Asset("js/sell.js")" type="module"></script>
+}
+
+@functions {
+    Products Products => Service<Products>();
+    Orders Orders => Service<Orders>();
+
+    List<ProductView> products = [];
+    string? error;
+    string? squareUrl;
+    long squareAmount;
+
+    protected override void OnInitialized() =>
+        products = Products.List().Where(p => p.Kind != Kind.Download).ToList();
+
+    static IEnumerable<(string Key, string Label)> Fields(ProductView p) =>
+        p.Variants.Count > 0
+            ? p.Variants.Select(v => (Catalog.CounterField(p.Slug, v.Id), v.Name))
+            : [(Catalog.CounterField(p.Slug, null), "数量")];
+
+    /// <summary>送り直したときに数量を戻す</summary>
+    string Value(string key) =>
+        HttpMethods.IsPost(Http.Request.Method) && Http.Request.HasFormContentType && Http.Request.Form.TryGetValue(key, out var v) ? v.ToString() : "0";
+
+    string? Form(string name) => Http.Request.Form.TryGetValue(name, out var v) ? v.ToString() : null;
+
+    void Submit()
+    {
+        var square = Form("act") == "square";
+        if (square && Square.ApplicationId is null)
+        {
+            Fail("Square が設定されていません");
+            return;
+        }
+        List<Orders.NewItem> items;
+        try
+        {
+            items = Selection.FromCounterForm(Form, products);
+        }
+        catch (SelectionException e)
+        {
+            Fail(e.Message);
+            return;
+        }
+        if (!square)
+        {
+            var sold = Orders.Create(new Orders.NewOrder
+            {
+                Channel = Channel.Counter,
+                Method = "cash",
+                Status = Status.Paid,
+                Items = items,
+                HandedBy = Http.User()?.Name ?? "",
+            });
+            Nav.NavigateTo($"/staff/o/{sold.Code}?sold=1");
+            return;
+        }
+        // Square の戻りは番号と 1 回きりの値を照らしてから済ませる (他所から /staff/square を踏ませて済ませられないため)
+        var nonce = Rand.Token();
+        var order = Orders.Create(new Orders.NewOrder
+        {
+            Channel = Channel.Counter,
+            Method = "square",
+            Status = Status.Pending,
+            Items = items,
+            SquareNonce = nonce,
+        });
+        var callback = Env.Get("SQUARE_CALLBACK_URL") ?? $"{Site.Origin(Http.Request)}/staff/square";
+        squareUrl = Square.Url($"{order.Code}.{nonce}", order.Amount, Square.ApplicationId!, callback);
+        squareAmount = order.Amount;
+    }
+
+    void Fail(string message)
+    {
+        Http.Response.StatusCode = 400;
+        error = message;
+    }
+}

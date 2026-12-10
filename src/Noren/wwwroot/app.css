@@ -923,7 +923,7 @@ dialog.zoom button {
   padding: 0;
 }
 
-/* ---- 通知の印を CSS で描く (Notice.razor)。本文の文字と読み上げに混ぜない ---- */
+/* ---- 通知の印を CSS で描く (Ui.Notice)。本文の文字と読み上げに混ぜない ---- */
 .notice-icon[data-mark]::before {
   content: attr(data-mark);
 }
@@ -1231,7 +1231,7 @@ dialog.zoom button {
   color: var(--dp-rec-text);
 }
 
-/* 説明のエディタ (RichEditor.razor・editor.js)。公開ページと同じ prose の見た目で書く */
+/* 説明のエディタ (RichEditor.cshtml・editor.js)。公開ページと同じ prose の見た目で書く */
 .editor {
   border-radius: var(--dp-radius-lg);
   background: var(--dp-field);

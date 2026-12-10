@@ -1,0 +1,20 @@
+@inherits RazorSlice<OrderItemsModel>
+@* 注文の明細と合計。注文ページ・スタッフの注文の画面・管理の注文で使う *@
+<table class="lines">
+    <thead>
+        <tr><th>商品</th><th class="r">数量</th><th class="r">小計</th></tr>
+    </thead>
+    <tbody>
+        @foreach (var item in Model.Items)
+        {
+            <tr>
+                <td>@item.Label</td>
+                <td class="r nums">@item.Count</td>
+                <td class="r nums">@Catalog.Yen(item.Price * item.Count)</td>
+            </tr>
+        }
+    </tbody>
+    <tfoot>
+        <tr><th colspan="2">合計</th><th class="r nums">@Catalog.Yen(Model.Amount)</th></tr>
+    </tfoot>
+</table>

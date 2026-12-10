@@ -1,0 +1,17 @@
+@inherits RazorSlice<PriceModel>
+@* 通常価格は Price より高いときだけ。同額や安い「通常価格」は事実と違う表示になる *@
+@{
+    var product = Model.Product;
+}
+<span class="price @(Model.Large ? "large" : "")">
+    @if (product.ListPrice is { } list && list > product.Price)
+    {
+        <s class="was">@Catalog.Yen(list)</s>
+    }
+    <span class="now">@Catalog.Yen(product.Price)</span>
+    <span class="tax">@(product.Price == 0 ? "無料" : "税込")</span>
+    @if (Model.Large && Catalog.OffPercent(product.Price, product.ListPrice) is > 0 and var off)
+    {
+        <span class="badge">@(off)%OFF</span>
+    }
+</span>

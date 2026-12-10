@@ -1,0 +1,159 @@
+@inherits PageSlice
+@*
+    QR を読んだ先。注文の中身と状態を出し、受け取り・入場を記録する。
+    当日払いの未払いは、代金を受けて渡したことを一度に記録する。
+*@
+
+@if (order is null)
+{
+    return;
+}
+@{
+    var word = order.HandWord;
+    var onSite = order.NeedsHanding;
+}
+
+@{
+    Func<object?, HelperResult> head = @<text>    <code class="code">@order.Code</code></text>;
+}
+@await RenderPartialAsync(WorkHead.Create(new(this, "staff", onSite ? word : "注文", null, head)))
+
+@if (error is not null)
+{
+    @Notice("err", error, "big")
+}
+else if (done || (sold && !undone))
+{
+    @Notice("ok", (sold && !done ? "会計を記録しました。商品をお渡しください。" : $"{word}を記録しました。"), "big")
+}
+else if (undone)
+{
+    @Notice("warn", $"{word}を取り消しました。", "big")
+}
+
+<div class="cluster state">
+    <span class="badge big @Status.Tone(order.Status)">@Status.Label(order.Status)</span>
+    @if (onSite)
+    {
+        @if (order.HandedAt is { } handed)
+        {
+            <span class="badge big ok">@(word)済み @Site.JstShort(handed)</span>
+        }
+        else
+        {
+            <span class="badge big">まだ@(word)していません</span>
+        }
+    }
+</div>
+
+@if (order.Status == Status.Unpaid && order.HandedAt is null)
+{
+    <section class="panel due">
+        <h2>当日払い・未払い</h2>
+        <p>お客様から現金で代金を受け取ってください。</p>
+        <p class="due-amount nums">@Catalog.Yen(order.Amount)</p>
+    </section>
+}
+
+<section class="stack">
+    @await RenderPartialAsync(OrderItems.Create(new(order.Items, order.Amount)))
+    <dl class="info">
+        <dt>お名前</dt>
+        <dd>@(order.Name ?? "—")</dd>
+        <dt>メール</dt>
+        <dd>@(order.Email ?? "—")</dd>
+        <dt>支払い</dt>
+        <dd>@Method.Label(order.Method)</dd>
+        <dt>注文</dt>
+        <dd>@Site.JstShort(order.CreatedAt) (@(order.Channel == Channel.Counter ? "会場で販売" : "オンライン"))</dd>
+        @if (order.HandedBy is { Length: > 0 } by)
+        {
+            <dt>担当</dt>
+            <dd>@by</dd>
+        }
+    </dl>
+</section>
+
+@* 記録するボタンは画面の下に固定。片手で押せる所に置く *@
+<form method="post" class="actbar" action="@Action">
+    @Form("hand", Submit)
+    @if (onSite && order.HandedAt is null)
+    {
+        @if (order.Status == Status.Unpaid)
+        {
+            <button type="submit" name="act" value="collect" class="primary btn big">代金を受けて@(word)</button>
+        }
+        else if (order.Status == Status.Paid)
+        {
+            <button type="submit" name="act" value="hand" class="primary btn big">@(word)を記録</button>
+        }
+        else
+        {
+            @Notice("err", "支払いが済んでいない注文です。渡さないでください。")
+        }
+    }
+    <a class="btn big" href="/staff/scan">@Icon("scan", "1.25rem")次の QR を読む</a>
+    @if (onSite && order.HandedAt is not null)
+    {
+        <button type="submit" name="act" value="undo" class="danger btn sm">@(word)の取り消し</button>
+    }
+</form>
+
+@functions {
+    Orders Orders => Service<Orders>();
+
+    string Code => Route("Code");
+
+    Order? order;
+    string? error;
+    bool done;
+    bool undone;
+    bool sold;
+
+    protected override void OnInitialized()
+    {
+        order = OrderCode.IsCode(Code) ? Orders.ByCode(Code) : null;
+        if (order is null)
+        {
+            Nav.NotFound();
+            return;
+        }
+        sold = Http.Request.Query.ContainsKey("sold");
+    }
+
+    void Submit()
+    {
+        if (order is null) return;
+        var act = Http.Request.Form["act"].ToString();
+        if (act == "undo")
+        {
+            if (Orders.Unhand(order.Id)) undone = true;
+            else Fail(409, "まだ渡していません");
+        }
+        else
+        {
+            Hand(collect: act == "collect");
+        }
+        order = Orders.ById(order.Id) ?? order;
+    }
+
+    /// <summary>渡す。collect は当日払いの代金を受けたことも記録する</summary>
+    void Hand(bool collect)
+    {
+        var o = order!;
+        var word = o.HandWord;
+        if (!o.NeedsHanding) Fail(400, "会場で渡すものが入っていない注文です");
+        else if (o.HandedAt is not null) Fail(409, $"{word}済みの注文です");
+        else if (collect && o.Status != Status.Unpaid) Fail(400, "当日払いの未払いの注文ではありません");
+        else if (!collect && o.Status != Status.Paid) Fail(400, "支払いが済んでいない注文です");
+        // 2 台で同時に読んだときは片方だけが通る
+        else if (!Orders.Hand(o.Id, Http.User()?.Name ?? "", collect)) Fail(409, $"{word}済みの注文です");
+        else done = true;
+    }
+
+    void Fail(int status, string message)
+    {
+        Http.Response.StatusCode = status;
+        error = message;
+    }
+}

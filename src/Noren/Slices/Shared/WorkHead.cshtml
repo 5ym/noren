@@ -1,0 +1,63 @@
+@inherits RazorSlice<WorkHeadModel>
+@*
+    スタッフ画面と管理画面の頭。上に画面の切り替え (タブ)、その下に見出し。
+    どの画面も検索に載せない (noindex)。
+*@
+@{
+    var http = HttpContext!;
+    var user = http.User();
+    var admin = Model.Area == "admin";
+    Model.Page.Title = $"{Model.Title} | {(admin ? "管理" : "スタッフ")} | {http.RequestServices.GetRequiredService<Settings>().Shop().Name}";
+    Model.Page.NoIndex = true;
+    // 独自ドメイン (docs/saas.md の「PR 18」)。Cloudflare の設定があるときだけ
+    (string, string, string)[] domainTab = http.RequestServices.GetService<CustomDomains>() is null ? [] : [("/admin/domain", "ドメイン", "globe")];
+    var tabs = admin ? (user?.Owner == true ? [.. AdminTabs, .. OwnerTabs, .. domainTab] : AdminTabs) : StaffTabs;
+}
+<nav class="work-tabs" aria-label="@(admin ? "管理画面" : "スタッフ画面")">
+    @* スタッフのトップは大きなタイルで選ぶので、タブは出さない *@
+    @if (Model.Current != "/staff")
+    {
+        @foreach (var (href, label, icon) in tabs)
+        {
+            <a href="@href" aria-current="@(Model.Current == href ? "page" : null)">@Icon(icon, "1.125rem")@label</a>
+        }
+    }
+    <span class="grow"></span>
+    <span class="small muted">@user?.Name</span>
+    <form method="post" action="/logout">
+        <button type="submit" class="btn sm">ログアウト</button>
+    </form>
+</nav>
+
+@if (http.RequestServices.GetRequiredService<ShopContext>().Paused)
+{
+    @* docs/saas.md の「PR 17a」。公開の画面と新しい注文は止まり、管理・スタッフ・もうある注文は動く *@
+    @Notice("warn", "この店はプラットフォームが止めています。お店の画面と新しい注文は止まっています (管理・スタッフ・ご注文済みの注文のページは使えます)。")
+}
+
+<div class="work-head">
+    <h1>@Model.Title</h1>
+    @Model.Child?.Invoke(null)
+</div>
+
+@functions {
+    static readonly (string, string, string)[] StaffTabs =
+    [
+        ("/staff", "メニュー", "home"),
+        ("/staff/scan", "QR を読む", "scan"),
+        ("/staff/sell", "当日販売", "banknote"),
+        ("/staff/list?kind=goods", "受け取り待ち", "package"),
+        ("/staff/list?kind=ticket", "入場前", "ticket"),
+    ];
+
+    static readonly (string, string, string)[] AdminTabs =
+    [
+        ("/admin", "商品", "store"),
+        ("/admin/orders", "注文", "list"),
+        ("/admin/settings", "お店の設定", "settings"),
+    ];
+
+    // saas の店のオーナーだけ (docs/saas.md の「PR 12a」「PR 14」)。決済は Stripe のキーがあるときだけ
+    static (string, string, string)[] OwnerTabs =>
+        StripeApi.Configured ? [("/admin/payments", "決済", "credit-card"), ("/admin/members", "メンバー", "users")] : [("/admin/members", "メンバー", "users")];
+}

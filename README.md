@@ -5,14 +5,14 @@
 
 - 客はアカウントを作らない。Stripe Checkout で払うと、**注文ページのリンク**(`/orders/<token>`)がメールで届く。ページには受け取り・入場用の QR と、ダウンロードのリンクが出る
 - 管理者とスタッフは OIDC でログインする。パスワードは持たない
-- ASP.NET Core (.NET 11) の Blazor の静的 SSR。JS は QR の読み取りと管理画面の編集などの小さなものだけ
+- ASP.NET Core (.NET 11) でサーバが画面を描く (RazorSlices)。JS は QR の読み取りと管理画面の編集などの小さなものだけ
 
 ## 技術スタック
 
 | 領域         | 使用技術                                                                                      |
 | ------------ | --------------------------------------------------------------------------------------------- |
 | ランタイム   | .NET 11 (ASP.NET Core)。イメージは chiseled の `aspnet`(シェル無し)                           |
-| 画面         | Blazor の静的 SSR(Razor コンポーネント)と素の CSS。明暗は OS に合わせる                       |
+| 画面         | RazorSlices(.cshtml をビルドのときにクラスにする)と素の CSS。明暗は OS に合わせる              |
 | 画面の JS    | TypeScript(`src/Noren/Scripts`)。ビルドが TypeScript 7 の tsc で書き出す                      |
 | データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)                      |
 | 商品説明     | contenteditable の小さなエディタ(保存時にサーバで許可したタグだけに落とす)                    |
