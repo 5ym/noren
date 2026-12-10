@@ -177,7 +177,7 @@ public class OrdersTests
         var o = f.Orders.Create(Square("right"));
         // 値は DB にハッシュだけ
         using (var c = f.Db.Open())
-            await Assert.That(c.ExecuteScalar<string>("SELECT squareNonce FROM purchase WHERE id = @id", new { id = o.Id })).IsNotEqualTo("right");
+            await Assert.That(c.ExecuteScalar<string>("SELECT squareNonce FROM purchase WHERE id = @id", Sql.Args(new { id = o.Id }))).IsNotEqualTo("right");
         foreach (var metadata in new[] { null, "", o.Code, $"{o.Code}.", $"{o.Code}.wrong", ".right", "bad.right" })
             await Assert.That(f.Orders.SquareReturn(metadata, "レジ")).IsNull().Because(metadata ?? "null");
         await Assert.That(f.Orders.ById(o.Id)!.Status).IsEqualTo(Status.Pending);

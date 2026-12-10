@@ -18,13 +18,13 @@ public class BuyersTests
             Buyers = new Buyers(Db);
         }
 
-        public long Scalar(string sql, object? args = null)
+        public long Scalar(string sql, Sql.SqlArgs? args = null)
         {
             using var c = Db.Open();
             return c.ExecuteScalar<long>(sql, args);
         }
 
-        public void Exec(string sql, object? args = null)
+        public void Exec(string sql, Sql.SqlArgs? args = null)
         {
             using var c = Db.Open();
             c.Execute(sql, args);
@@ -175,7 +175,7 @@ public class BuyersTests
         await Assert.That(t.Buyers.Find(token, "default")?.Email).IsEqualTo("a@example.com");
         await Assert.That(t.Buyers.Find(token, "other")).IsNull();
         await Assert.That(t.Buyers.Find("nope", "default")).IsNull();
-        await Assert.That(t.Scalar("SELECT COUNT(*) FROM session WHERE tokenHash = @token", new { token })).IsEqualTo(0);
+        await Assert.That(t.Scalar("SELECT COUNT(*) FROM session WHERE tokenHash = @token", Sql.Args(new { token }))).IsEqualTo(0);
         // 2 度目のログインは同じ買う人
         var again = t.Buyers.SignIn("a@example.com", "default");
         await Assert.That(t.Buyers.Find(again, "default")?.Id).IsEqualTo(t.Buyers.Find(token, "default")?.Id);

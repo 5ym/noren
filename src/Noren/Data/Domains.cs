@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
@@ -43,21 +44,21 @@ public sealed partial class Domains(Db control)
             """
             SELECT d.hostname AS Hostname, d.token AS Token, d.verifiedAt AS VerifiedAt, d.createdAt AS CreatedAt, s.domain IS d.hostname AS Canonical
             FROM shop_domain d JOIN shop s ON s.id = d.shopId WHERE d.shopId = @shopId ORDER BY d.createdAt, d.hostname
-            """, new { shopId }).ToList();
+            """, Sql.Args(new { shopId })).ToList();
     }
 
     /// <summary>行がある (どの店でも)</summary>
     public bool Exists(string hostname)
     {
         using var c = control.Open();
-        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE hostname = @hostname", new { hostname }) > 0;
+        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE hostname = @hostname", Sql.Args(new { hostname })) > 0;
     }
 
     /// <summary>その名前の行を持つ店 (無ければ null)</summary>
     public string? ShopOf(string hostname)
     {
         using var c = control.Open();
-        return c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @hostname", new { hostname });
+        return c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @hostname", Sql.Args(new { hostname }));
     }
 
     /// <summary>期限切れの行を使おうとしたときの言葉</summary>
@@ -70,15 +71,15 @@ public sealed partial class Domains(Db control)
     public bool Expired(string hostname, long cutoff)
     {
         using var c = control.Open();
-        return c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", new { hostname, cutoff }) > 0;
+        return c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", Sql.Args(new { hostname, cutoff })) > 0;
     }
 
     /// <summary>行がまだ期限切れなら消し、audit に残す (人は無し)。Cloudflare は呼ぶ側が消す。消したら true</summary>
     public bool Expire(string hostname, long cutoff) => control.Tx((c, tx) =>
     {
-        if (c.ExecuteScalar<string?>($"SELECT shopId FROM shop_domain WHERE {ExpiredWhere}", new { hostname, cutoff }, tx) is not { } shopId) return false;
+        if (c.ExecuteScalar<string?>($"SELECT shopId FROM shop_domain WHERE {ExpiredWhere}", Sql.Args(new { hostname, cutoff }), tx) is not { } shopId) return false;
         c.Execute($"DELETE FROM shop_domain WHERE {ExpiredWhere}", new { hostname, cutoff }, tx);
-        Admins.Audit(c, tx, shopId, null, "domain.expire", new { hostname });
+        Admins.Audit(c, tx, shopId, null, "domain.expire", new JsonObject { ["hostname"] = hostname });
         return true;
     });
 
@@ -108,25 +109,25 @@ public sealed partial class Domains(Db control)
         string? message = null;
         var outcome = AsOwner(session, shopId, (c, tx, me) =>
         {
-            if (c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @name", new { name }, tx) is { } owner)
+            if (c.ExecuteScalar<string?>("SELECT shopId FROM shop_domain WHERE hostname = @name", Sql.Args(new { name }), tx) is { } owner)
             {
                 if (owner == shopId)
                 {
-                    if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", new { hostname = name, cutoff }, tx) == 0) return Admins.Outcome.Done;
+                    if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM shop_domain WHERE {ExpiredWhere}", Sql.Args(new { hostname = name, cutoff }), tx) == 0) return Admins.Outcome.Done;
                     message = ExpiredMessage;
                     return Admins.Outcome.Invalid;
                 }
                 message = "そのドメインは他の店が使っています (心当たりが無ければ運用者に問い合わせてください)";
                 return Admins.Outcome.Invalid;
             }
-            if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE shopId = @shopId", new { shopId }, tx) >= MaxPerShop)
+            if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_domain WHERE shopId = @shopId", Sql.Args(new { shopId }), tx) >= MaxPerShop)
             {
                 message = $"ドメインは店に {MaxPerShop} つまでです。使わないものを外してください";
                 return Admins.Outcome.Invalid;
             }
             c.Execute("INSERT INTO shop_domain (hostname, shopId, token, createdAt) VALUES (@name, @shopId, @token, @now)",
                 new { name, shopId, token = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16)), now = Clock.Now() }, tx);
-            Admins.Audit(c, tx, shopId, me, "domain.add", new { hostname = name });
+            Admins.Audit(c, tx, shopId, me, "domain.add", new JsonObject { ["hostname"] = name });
             return Admins.Outcome.Done;
         });
         return (outcome, message, outcome == Admins.Outcome.Done ? name : null);
@@ -145,7 +146,7 @@ public sealed partial class Domains(Db control)
                 new { hostname, shopId, token, cutoff, now = Clock.Now() }, tx) != 1)
             return Admins.Outcome.Invalid;
         c.Execute("UPDATE shop SET domain = @hostname WHERE id = @shopId", new { hostname, shopId }, tx);
-        Admins.Audit(c, tx, shopId, me, "domain.canonical", new { hostname });
+        Admins.Audit(c, tx, shopId, me, "domain.canonical", new JsonObject { ["hostname"] = hostname });
         return Admins.Outcome.Done;
     });
 
@@ -153,7 +154,7 @@ public sealed partial class Domains(Db control)
     public Admins.Outcome Remove(string? session, string shopId, string hostname) => AsOwner(session, shopId, (c, tx, me) =>
     {
         if (!RemoveIn(c, tx, hostname, shopId)) return Admins.Outcome.Invalid;
-        Admins.Audit(c, tx, shopId, me, "domain.remove", new { hostname });
+        Admins.Audit(c, tx, shopId, me, "domain.remove", new JsonObject { ["hostname"] = hostname });
         return Admins.Outcome.Done;
     });
 

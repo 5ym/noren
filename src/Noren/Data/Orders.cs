@@ -44,14 +44,14 @@ public sealed class Orders(Db db)
         if (list.Count == 0) return list;
         var items = c.Query<OrderItem>(
             $"SELECT {ItemCols} FROM purchase_item WHERE purchaseId IN @ids ORDER BY id",
-            new { ids = list.Select(o => o.Id).ToArray() }).ToLookup(i => i.PurchaseId);
+            Sql.Args(new { ids = list.Select(o => o.Id).ToArray() })).ToLookup(i => i.PurchaseId);
         return list.Select(o => o with { Items = items[o.Id].ToList() }).ToList();
     }
 
     Order? One(string column, object value)
     {
         using var c = db.Open();
-        var o = c.QuerySingleOrDefault<Order>($"SELECT {Cols} FROM purchase WHERE {column} = @value", new { value });
+        var o = c.QuerySingleOrDefault<Order>($"SELECT {Cols} FROM purchase WHERE {column} = @value", Sql.Args(new { value }));
         return o is null ? null : WithItems(c, [o])[0];
     }
 
@@ -64,7 +64,7 @@ public sealed class Orders(Db db)
     public Order? ByPaymentIntent(string paymentIntentId)
     {
         using var c = db.Open();
-        var o = c.Query<Order>($"SELECT {Cols} FROM purchase WHERE paymentIntentId = @paymentIntentId ORDER BY id LIMIT 1", new { paymentIntentId }).SingleOrDefault();
+        var o = c.Query<Order>($"SELECT {Cols} FROM purchase WHERE paymentIntentId = @paymentIntentId ORDER BY id LIMIT 1", Sql.Args(new { paymentIntentId })).SingleOrDefault();
         return o is null ? null : WithItems(c, [o])[0];
     }
 
@@ -118,7 +118,7 @@ public sealed class Orders(Db db)
                 VALUES (@token, @code, @Channel, @Method, @Status, @Email, @Name, @amount, @now, @paidAt, @handedAt, @HandedBy, @BuyerKey, @squareNonce, @FeeAmount)
                 RETURNING id
                 """,
-                new
+                Sql.Args(new
                 {
                     token = Rand.Token(),
                     code = Rand.Code(),
@@ -135,7 +135,7 @@ public sealed class Orders(Db db)
                     input.BuyerKey,
                     input.FeeAmount,
                     squareNonce = input.SquareNonce is { } n ? Sessions.Hash(n) : null,
-                }, tx);
+                }), tx);
             foreach (var i in input.Items)
             {
                 c.Execute(
@@ -150,7 +150,7 @@ public sealed class Orders(Db db)
         return ById(id)!;
     }
 
-    int Run(string sql, object args)
+    int Run<[System.Diagnostics.CodeAnalysis.DynamicallyAccessedMembers(System.Diagnostics.CodeAnalysis.DynamicallyAccessedMemberTypes.PublicProperties)] TArgs>(string sql, TArgs args) where TArgs : notnull
     {
         using var c = db.Open();
         return c.Execute(sql, args);
@@ -195,7 +195,7 @@ public sealed class Orders(Db db)
         using var c = db.Open();
         return c.ExecuteScalar<long>(
             "SELECT COUNT(*) FROM purchase WHERE email = @email COLLATE NOCASE AND method IN ('cash', 'free') AND createdAt > @since",
-            new { email, since = Clock.Now() - ms });
+            Sql.Args(new { email, since = Clock.Now() - ms }));
     }
 
     /// <summary>
@@ -206,15 +206,15 @@ public sealed class Orders(Db db)
     {
         using var c = db.Open();
         const string Free = "channel = 'online' AND method IN ('cash', 'free') AND createdAt >= @since";
-        if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM purchase WHERE {Free} AND email = @email COLLATE NOCASE", new { email, since }) > 0) return true;
-        return c.ExecuteScalar<long>($"SELECT COUNT(DISTINCT lower(email)) FROM purchase WHERE {Free}", new { since }) < limit;
+        if (c.ExecuteScalar<long>($"SELECT COUNT(*) FROM purchase WHERE {Free} AND email = @email COLLATE NOCASE", Sql.Args(new { email, since })) > 0) return true;
+        return c.ExecuteScalar<long>($"SELECT COUNT(DISTINCT lower(email)) FROM purchase WHERE {Free}", Sql.Args(new { since })) < limit;
     }
 
     /// <summary>since から受けた、手数料の無い注文のアドレスの数 (管理画面に出す)</summary>
     public long FreeBuyers(long since)
     {
         using var c = db.Open();
-        return c.ExecuteScalar<long>("SELECT COUNT(DISTINCT lower(email)) FROM purchase WHERE channel = 'online' AND method IN ('cash', 'free') AND createdAt >= @since", new { since });
+        return c.ExecuteScalar<long>("SELECT COUNT(DISTINCT lower(email)) FROM purchase WHERE channel = 'online' AND method IN ('cash', 'free') AND createdAt >= @since", Sql.Args(new { since }));
     }
 
     /// <summary>入金されずに終わった / 失効した。まだ払われていない注文だけ変える</summary>
@@ -256,7 +256,7 @@ public sealed class Orders(Db db)
         if (order is null || order.Channel != Channel.Counter || order.Method != "square") return null;
         using (var c = db.Open())
         {
-            var hash = c.ExecuteScalar<string?>("SELECT squareNonce FROM purchase WHERE id = @id", new { id = order.Id });
+            var hash = c.ExecuteScalar<string?>("SELECT squareNonce FROM purchase WHERE id = @id", Sql.Args(new { id = order.Id }));
             if (hash is null || !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(hash), Encoding.ASCII.GetBytes(Sessions.Hash(nonce)))) return null;
         }
         SettleSquare(order.Id, by);
@@ -274,7 +274,7 @@ public sealed class Orders(Db db)
             new { id, by, now }) > 0;
     }
 
-    IReadOnlyList<Order> Many(string sql, object args)
+    IReadOnlyList<Order> Many(string sql, Sql.SqlArgs args)
     {
         using var c = db.Open();
         return WithItems(c, c.Query<Order>(sql, args));
@@ -290,7 +290,7 @@ public sealed class Orders(Db db)
         WHERE status != 'open' AND (channel = 'counter' OR email IS NOT NULL)
         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END, createdAt DESC LIMIT @limit
         """,
-        new { limit });
+        Sql.Args(new { limit }));
 
     /// <summary>
     /// 買う人の注文の一覧 (docs/saas.md の「PR 6」「PR 7」)。確かめたアドレス (ASCII の小文字) と同じアドレスで作ってから 1 年以内のもの
@@ -302,7 +302,7 @@ public sealed class Orders(Db db)
         WHERE status != 'open' AND ((@email IS NOT NULL AND lower(email) = @email AND createdAt > @since) OR buyerKey IN @keys)
         ORDER BY createdAt DESC LIMIT @limit
         """,
-        new { email, keys, since = Clock.Now() - (long)TimeSpan.FromDays(365).TotalMilliseconds, limit });
+        Sql.Args(new { email, keys, since = Clock.Now() - (long)TimeSpan.FromDays(365).TotalMilliseconds, limit }));
 
     /// <summary>ネットの注文で入金待ちの数 (管理画面の見出しに出す)。</summary>
     public long CountPending()
@@ -318,7 +318,7 @@ public sealed class Orders(Db db)
         AND EXISTS (SELECT 1 FROM purchase_item i WHERE i.purchaseId = p.id AND i.kind = @kind)
         ORDER BY createdAt
         """,
-        new { kind });
+        Sql.Args(new { kind }));
 
     /// <summary>最近渡したもの (その種類の商品を含む)。新しい順。</summary>
     public IReadOnlyList<Order> RecentlyHanded(string kind, int limit = 20) => Many(
@@ -327,5 +327,5 @@ public sealed class Orders(Db db)
         AND EXISTS (SELECT 1 FROM purchase_item i WHERE i.purchaseId = p.id AND i.kind = @kind)
         ORDER BY handedAt DESC LIMIT @limit
         """,
-        new { kind, limit });
+        Sql.Args(new { kind, limit }));
 }

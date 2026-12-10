@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 
 namespace Noren.Data;
@@ -68,7 +69,7 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
         {
             var row = c.Query<TicketRow>(
                 "DELETE FROM login_ticket WHERE tokenHash = @h RETURNING kind AS Kind, bindHash AS BindHash, userId AS UserId, expiresAt AS ExpiresAt",
-                new { h = Sessions.Hash(ticket) }, tx).SingleOrDefault();
+                Sql.Args(new { h = Sessions.Hash(ticket) }), tx).SingleOrDefault();
             var now = Clock.Now();
             if (row is null || row.ExpiresAt <= now || row.Kind != Kind || !Admins.FixedEquals(row.BindHash, Sessions.Hash(bind))) return none;
             var key = KeyOf(c, tx, row.UserId);
@@ -83,7 +84,7 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     }
 
     static string? KeyOf(SqliteConnection c, SqliteTransaction? tx, long userId) =>
-        c.ExecuteScalar<string?>("SELECT provider || ':' || subject FROM admin_user WHERE id = @userId", new { userId }, tx);
+        c.ExecuteScalar<string?>("SELECT provider || ':' || subject FROM admin_user WHERE id = @userId", Sql.Args(new { userId }), tx);
 
     bool IsAdmin(SqliteConnection c, SqliteTransaction? tx, long userId) => KeyOf(c, tx, userId) is { } key && admins.Contains(key);
 
@@ -91,7 +92,7 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     public string? Find(string? token)
     {
         using var c = control.Open();
-        return MeIn(c, null, token) is { } me ? c.ExecuteScalar<string>("SELECT name FROM admin_user WHERE id = @me", new { me }) : null;
+        return MeIn(c, null, token) is { } me ? c.ExecuteScalar<string>("SELECT name FROM admin_user WHERE id = @me", Sql.Args(new { me })) : null;
     }
 
     /// <summary>控えを、トークンのハッシュ・種類 platform で引き、作って 12 時間のうちで、人が今も PLATFORM_ADMINS にいれば人の id</summary>
@@ -101,7 +102,7 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
         var now = Clock.Now();
         var user = c.ExecuteScalar<long?>(
             "SELECT userId FROM session WHERE tokenHash = @h AND kind = 'platform' AND expiresAt > @now AND createdAt > @oldest",
-            new { h = Sessions.Hash(token), now, oldest = now - (long)Admins.SessionTtl.TotalMilliseconds }, tx);
+            Sql.Args(new { h = Sessions.Hash(token), now, oldest = now - (long)Admins.SessionTtl.TotalMilliseconds }), tx);
         return user is { } u && IsAdmin(c, tx, u) ? u : null;
     }
 
@@ -135,21 +136,21 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     {
         var s = slug?.Trim() ?? "";
         if (!Shops.ValidSlug(s)) return new Result(Outcome.Invalid, Message: "その slug は使えません (小文字の英数字と -、予約語は不可)");
-        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @s", new { s }, tx) > 0)
+        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @s", Sql.Args(new { s }), tx) > 0)
         {
             // 今の正式な slug の店にまだ誰もいなければ、店を作らずに最初の owner の招待を出し直す
             // (リンクを失くした・ボタンを 2 度押した・期限が切れたとき。古いリンクは使えなくなる)
-            if (c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @s", new { s }, tx) is not { } empty
-                || c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @empty", new { empty }, tx) > 0)
+            if (c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @s", Sql.Args(new { s }), tx) is not { } empty
+                || c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @empty", Sql.Args(new { empty }), tx) > 0)
                 return new Result(Outcome.Invalid, Message: "その slug はもう使われています");
             c.Execute("DELETE FROM invite WHERE shopId = @empty", new { empty }, tx);
             var again = Admins.FirstOwnerInviteIn(c, tx, empty, me);
-            Admins.Audit(c, tx, empty, me, "platform.invite", new { slug = s });
+            Admins.Audit(c, tx, empty, me, "platform.invite", new JsonObject { ["slug"] = s });
             return new Result(Outcome.Done, $"{origin(s)}/invite?t={again}", "owner のいない既にある店です。招待を出し直したので、前のリンクは使えなくなりました");
         }
         var shopId = Shops.CreateIn(c, tx, s);
         var invite = Admins.FirstOwnerInviteIn(c, tx, shopId, me);
-        Admins.Audit(c, tx, shopId, me, "platform.shop", new { slug = s });
+        Admins.Audit(c, tx, shopId, me, "platform.shop", new JsonObject { ["slug"] = s });
         return new Result(Outcome.Done, $"{origin(s)}/invite?t={invite}");
     });
 
@@ -160,12 +161,12 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     public Result SetPaused(string? token, string? slug, bool paused) => AsAdmin(token, (c, tx, me) =>
     {
         var s = slug?.Trim() ?? "";
-        if (!Shops.ValidSlug(s) || c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @s", new { s }, tx) is not { } shopId)
+        if (!Shops.ValidSlug(s) || c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @s", Sql.Args(new { s }), tx) is not { } shopId)
             return new Result(Outcome.Invalid, Message: "その slug の店はありません (今の正式な slug を入れてください)");
         c.Execute(paused
             ? "UPDATE shop SET pausedAt = coalesce(pausedAt, @now) WHERE id = @shopId"
             : "UPDATE shop SET pausedAt = NULL WHERE id = @shopId", new { shopId, now = Clock.Now() }, tx);
-        Admins.Audit(c, tx, shopId, me, paused ? "platform.pause" : "platform.resume", new { slug = s });
+        Admins.Audit(c, tx, shopId, me, paused ? "platform.pause" : "platform.resume", new JsonObject { ["slug"] = s });
         return new Result(Outcome.Done, Message: paused ? $"{s} を止めました" : $"{s} を戻しました");
     });
 
@@ -177,7 +178,7 @@ public sealed class Platform(Db control, IReadOnlySet<string> admins)
     {
         if (!Domains.RemoveIn(c, tx, hostname, shopId))
             return new Result(Outcome.Invalid, Message: "そのドメインはその間に外されました (もう一度確かめてください)");
-        Admins.Audit(c, tx, shopId, me, "platform.domain.release", new { hostname });
+        Admins.Audit(c, tx, shopId, me, "platform.domain.release", new JsonObject { ["hostname"] = hostname });
         return new Result(Outcome.Done, Message: $"{hostname} を放しました");
     });
 

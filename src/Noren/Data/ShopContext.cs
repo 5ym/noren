@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Net;
 using Microsoft.AspNetCore.StaticAssets;
 using Noren.Services;
@@ -126,7 +127,7 @@ public static class ShopServices
         if (http.Request.Path.Equals("/api/health", StringComparison.OrdinalIgnoreCase))
         {
             http.Response.Headers.CacheControl = "no-store";
-            await http.Response.WriteAsJsonAsync(new { status = "ok" });
+            await http.Response.WriteAsJsonAsync(new JsonObject { ["status"] = "ok" }, NorenJson.Default.JsonObject);
             return;
         }
         var found = http.RequestServices.GetRequiredService<IShopResolver>().Find(http.Request);

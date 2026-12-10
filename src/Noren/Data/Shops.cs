@@ -221,7 +221,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         if (!ValidSlug(slug)) return null;
         using var c = control.Open();
         var row = c.Query<ShopRow>(
-            "SELECT s.id AS Id, s.slug AS Slug FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @slug", new { slug }).SingleOrDefault();
+            "SELECT s.id AS Id, s.slug AS Slug FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @slug", Sql.Args(new { slug })).SingleOrDefault();
         return row is null ? null : (row.Id, row.Slug);
     }
 
@@ -249,7 +249,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         if (!ValidSlug(slug)) throw new ShopException($"その slug は使えません: {slug}");
         var id = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
         var now = Clock.Now();
-        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @slug", new { slug }, tx) > 0)
+        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM shop_slug WHERE slug = @slug", Sql.Args(new { slug }), tx) > 0)
             throw new ShopException($"その slug はもう使われています: {slug}");
         c.Execute("INSERT INTO shop (id, slug, createdAt) VALUES (@id, @slug, @now)", new { id, slug, now }, tx);
         c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
@@ -263,7 +263,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         var now = Clock.Now();
         control.Tx((c, tx) =>
         {
-            var owner = c.ExecuteScalar<string?>("SELECT shopId FROM shop_slug WHERE slug = @slug", new { slug }, tx);
+            var owner = c.ExecuteScalar<string?>("SELECT shopId FROM shop_slug WHERE slug = @slug", Sql.Args(new { slug }), tx);
             if (owner is not null && owner != id) throw new ShopException($"その slug はもう使われています: {slug}");
             if (c.Execute("UPDATE shop SET slug = @slug WHERE id = @id", new { slug, id }, tx) != 1) throw new ShopException("店が見つかりません");
             if (owner is null) c.Execute("INSERT INTO shop_slug (slug, shopId, createdAt) VALUES (@slug, @id, @now)", new { slug, id, now }, tx);
@@ -275,7 +275,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     {
         if (string.IsNullOrEmpty(shopId)) return null;
         using var c = control.Open();
-        return c.Query<ShopRow>("SELECT id AS Id, slug AS Slug, domain AS Domain FROM shop WHERE id = @shopId", new { shopId }).SingleOrDefault() is { } row ? Origin(row.Slug, row.Domain) : null;
+        return c.Query<ShopRow>("SELECT id AS Id, slug AS Slug, domain AS Domain FROM shop WHERE id = @shopId", Sql.Args(new { shopId })).SingleOrDefault() is { } row ? Origin(row.Slug, row.Domain) : null;
     }
 
     /// <summary>
@@ -299,21 +299,21 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     {
         using var c = control.Open();
         return c.ExecuteScalar<string?>(
-            "SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY rowid DESC LIMIT 1", new { shopId });
+            "SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY rowid DESC LIMIT 1", Sql.Args(new { shopId }));
     }
 
     /// <summary>連結アカウントの店 (古いアカウントも)。知らないアカウントは null</summary>
     public string? ShopOfStripeAccount(string accountId)
     {
         using var c = control.Open();
-        return c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", new { accountId });
+        return c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", Sql.Args(new { accountId }));
     }
 
     /// <summary>店の全部の連結アカウント (替えた前のものも。古い順)。手数料の請求書を店に見せる (docs/saas.md の「PR 15b」)</summary>
     public List<string> StripeAccountsOf(string shopId)
     {
         using var c = control.Open();
-        return c.Query<TextRow>("SELECT id AS Value FROM stripe_account WHERE shopId = @shopId ORDER BY rowid", new { shopId }).Select(r => r.Value).ToList();
+        return c.Query<TextRow>("SELECT id AS Value FROM stripe_account WHERE shopId = @shopId ORDER BY rowid", Sql.Args(new { shopId })).Select(r => r.Value).ToList();
     }
 
     /// <summary>noren が作った全部の連結アカウントと、行を入れた時刻 (ミリ秒)。手数料の請求書を出す相手</summary>
@@ -327,7 +327,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     public HashSet<(string Account, string Month)> FeeInvoicesDone(bool live)
     {
         using var c = control.Open();
-        return c.Query<AccountMonthRow>("SELECT account AS Account, month AS Month FROM fee_invoice WHERE live = @live", new { live = live ? 1 : 0 })
+        return c.Query<AccountMonthRow>("SELECT account AS Account, month AS Month FROM fee_invoice WHERE live = @live", Sql.Args(new { live = live ? 1 : 0 }))
             .Select(r => (r.Account, r.Month)).ToHashSet();
     }
 
@@ -356,7 +356,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
         {
             row = c.Query<ShopRow>(
                 "SELECT s.id AS Id, s.slug AS Slug, s.domain AS Domain, s.pausedAt IS NOT NULL AS Paused FROM shop_slug x JOIN shop s ON s.id = x.shopId WHERE x.slug = @label",
-                new { label }).SingleOrDefault();
+                Sql.Args(new { label })).SingleOrDefault();
             if (row is null) return default;
             if (row.Slug != label || row.Domain is not null) return new(null, Origin(row.Slug, row.Domain) + pathAndQuery);
         }
@@ -366,7 +366,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
             if (!Domains.ValidName(name)) return default;
             row = c.Query<ShopRow>(
                 "SELECT s.id AS Id, s.slug AS Slug, s.domain AS Domain, s.pausedAt IS NOT NULL AS Paused FROM shop_domain d JOIN shop s ON s.id = d.shopId WHERE d.hostname = @name AND d.verifiedAt IS NOT NULL",
-                new { name }).SingleOrDefault();
+                Sql.Args(new { name })).SingleOrDefault();
             if (row is null) return default;
             if (row.Domain != name) return new(null, Origin(row.Slug, row.Domain) + pathAndQuery);
         }
@@ -377,7 +377,7 @@ public sealed partial class Shops(Db control, SaasConfig config, ILogger<Shops> 
     {
         log.LogInformation("店 {ShopId} をリクエストの外で開きます: {Reason}", shopId, reason);
         using var c = control.Open();
-        var row = c.Query<ShopRow>("SELECT id AS Id, slug AS Slug, domain AS Domain FROM shop WHERE id = @shopId", new { shopId }).SingleOrDefault()
+        var row = c.Query<ShopRow>("SELECT id AS Id, slug AS Slug, domain AS Domain FROM shop WHERE id = @shopId", Sql.Args(new { shopId })).SingleOrDefault()
             ?? throw new ShopException($"店が見つかりません: {shopId}");
         return OpenShop(shopId, row.Slug, row.Domain);
     }

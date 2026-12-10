@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Globalization;
 using System.Net.Http.Json;
 using Noren.Data;
@@ -87,7 +88,7 @@ public sealed class Notifier(IHttpClientFactory http, ILogger<Notifier> log)
             {
                 using var client = http.CreateClient();
                 client.Timeout = TimeSpan.FromSeconds(10);
-                using var res = await client.PostAsJsonAsync(url, new { text });
+                using var res = await client.PostAsJsonAsync(url, new JsonObject { ["text"] = text }, NorenJson.Default.JsonObject);
                 if (!res.IsSuccessStatusCode) log.LogError("[notify] 通知先が {Status} を返しました", (int)res.StatusCode);
             }
             catch (Exception e)

@@ -16,7 +16,7 @@
 | 画面の JS    | TypeScript(`src/Noren/Scripts`)。ビルドが TypeScript 7 の tsc で書き出す                      |
 | データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)                      |
 | 商品説明     | contenteditable の小さなエディタ(保存時にサーバで許可したタグだけに落とす)                    |
-| 決済         | Stripe Checkout(オンライン。Webhook の署名は Stripe.net)、現金・Square POS(会場)              |
+| 決済         | Stripe Checkout(オンライン。Webhook の署名は自前で確かめる)、現金・Square POS(会場)              |
 | メール       | SMTP(自前のクライアント `src/Noren/Services/Smtp.cs`)                                         |
 | ログイン     | OIDC(Microsoft.AspNetCore.Authentication.OpenIdConnect)                                       |
 | QR           | 生成はサーバで SVG(QRCoder)、読み取りは BarcodeDetector と zxing-wasm                         |

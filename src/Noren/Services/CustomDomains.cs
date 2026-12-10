@@ -95,7 +95,7 @@ public sealed partial class Cloudflare(CustomDomainConfig config, IHttpClientFac
     public async Task<CloudflareHostname> Create(string hostname, CancellationToken ct = default)
     {
         using var client = Client();
-        using var res = await client.PostAsync(Hostnames, JsonContent.Create(new JsonObject { ["hostname"] = hostname, ["ssl"] = Ssl.DeepClone() }), ct);
+        using var res = await client.PostAsync(Hostnames, NorenJson.Content(new JsonObject { ["hostname"] = hostname, ["ssl"] = Ssl.DeepClone() }), ct);
         return Parse(await Result(res, ct));
     }
 
@@ -103,7 +103,7 @@ public sealed partial class Cloudflare(CustomDomainConfig config, IHttpClientFac
     public async Task Refresh(string id, CancellationToken ct = default)
     {
         using var client = Client();
-        using var res = await client.PatchAsync($"{Hostnames}/{Uri.EscapeDataString(id)}", JsonContent.Create(new JsonObject { ["ssl"] = Ssl.DeepClone() }), ct);
+        using var res = await client.PatchAsync($"{Hostnames}/{Uri.EscapeDataString(id)}", NorenJson.Content(new JsonObject { ["ssl"] = Ssl.DeepClone() }), ct);
         await Result(res, ct);
     }
 

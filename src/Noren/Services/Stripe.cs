@@ -14,7 +14,7 @@ public sealed class StripeException(string message, int status) : Exception(mess
 /// <summary>
 /// Stripe の API のうち、使うもの (Checkout Session の作成・取得・PaymentIntent からの検索、PaymentIntent・Charge の取得) だけを
 /// HttpClient で呼ぶ (返った JSON をそのまま読む。e2e の偽の Stripe もこれだけ真似ればよい)。
-/// Webhook の署名の確認だけは公式の Stripe.net (EventUtility.ValidateSignature) に任せる (Checkout.cs の Webhook)。
+/// Webhook の署名の確認は StripeSignature (Checkout.cs の Webhook)。
 /// STRIPE_API_URL を入れると、そこ (stripe-mock や e2e の偽の Stripe) に向く。本番では入れない。
 /// saas (<paramref name="connected"/>) では、呼び出しはみな店の連結アカウント (<see cref="For"/>) で Stripe-Account を付ける。
 /// アカウントの無いまま呼ぶと例外 (プラットフォームのアカウントで決済を作らない・読まない。docs/saas.md の「PR 13」)

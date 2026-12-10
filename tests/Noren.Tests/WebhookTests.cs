@@ -24,7 +24,7 @@ sealed class Outbox : IMailSender
 
 /// <summary>
 /// Stripe が付けるのと同じ Stripe-Signature ヘッダ (t=<秒>,v1=<HMAC-SHA256 の 16 進>)。
-/// アプリは確かめる側を Stripe.net に任せているので、作る側はここで仕様どおりに自前で組む
+/// 確かめる側 (アプリの StripeSignature) とは別に、作る側はここで仕様どおりに自前で組む
 /// </summary>
 static class StripeHeader
 {

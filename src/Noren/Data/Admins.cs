@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -47,7 +48,7 @@ public sealed class Admins(Db control)
             INSERT INTO admin_user (provider, subject, name, createdAt) VALUES (@provider, @subject, @name, @now)
             ON CONFLICT (provider, subject) DO UPDATE SET name = excluded.name
             RETURNING id
-            """, new { provider, subject, name, now });
+            """, Sql.Args(new { provider, subject, name, now }));
     }
 
     /// <summary>店のメンバーにする (同じ人なら役を替える)。店の最初の owner (PR 12b) とテストが呼ぶ</summary>
@@ -103,7 +104,7 @@ public sealed class Admins(Db control)
         using var c = control.Open();
         var row = c.QuerySingleOrDefault<TicketRow>(
             "DELETE FROM login_ticket WHERE tokenHash = @h RETURNING kind AS Kind, shopId AS ShopId, bindHash AS BindHash, userId AS UserId, expiresAt AS ExpiresAt, inviteHash AS InviteHash, email AS Email",
-            new { h = Sessions.Hash(ticket) });
+            Sql.Args(new { h = Sessions.Hash(ticket) }));
         if (row is null || row.ExpiresAt <= Clock.Now() || row.Kind != Kind || row.ShopId != shopId) return null;
         if (string.IsNullOrEmpty(bind) || !FixedEquals(row.BindHash, Sessions.Hash(bind))) return null;
         return new Ticket(row.UserId, row.InviteHash, row.Email);
@@ -114,7 +115,7 @@ public sealed class Admins(Db control)
 
     static string? SessionIn(SqliteConnection c, SqliteTransaction tx, string shopId, long userId)
     {
-        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND userId = @userId", new { shopId, userId }, tx) == 0)
+        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND userId = @userId", Sql.Args(new { shopId, userId }), tx) == 0)
             return null;
         var token = Rand.Token();
         var now = Clock.Now();
@@ -141,7 +142,7 @@ public sealed class Admins(Db control)
             JOIN member m ON m.shopId = s.shopId AND m.userId = s.userId
             JOIN admin_user u ON u.id = s.userId
             WHERE s.tokenHash = @h AND s.kind = 'admin' AND s.shopId = @shopId AND s.expiresAt > @now AND s.createdAt > @oldest AND m.role IN ('owner', 'admin', 'staff')
-            """, new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds });
+            """, Sql.Args(new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds }));
     }
 
     public void Destroy(string? token)
@@ -228,12 +229,12 @@ public sealed class Admins(Db control)
         using var c = control.Open();
         var members = c.Query<MemberRow>(
             "SELECT m.userId AS UserId, u.name AS Name, u.provider AS Provider, m.role AS Role FROM member m JOIN admin_user u ON u.id = m.userId WHERE m.shopId = @shopId ORDER BY m.createdAt, m.userId",
-            new { shopId });
+            Sql.Args(new { shopId }));
         var invites = c.Query<InviteRow>(
             """
             SELECT i.tokenHash AS TokenHash, i.email AS Email, i.role AS Role, i.acceptedBy AS AcceptedBy, u.name AS AcceptedName, u.provider AS AcceptedProvider, i.expiresAt AS ExpiresAt
             FROM invite i LEFT JOIN admin_user u ON u.id = i.acceptedBy WHERE i.shopId = @shopId ORDER BY i.createdAt
-            """, new { shopId });
+            """, Sql.Args(new { shopId }));
         return (members, invites);
     }
 
@@ -244,7 +245,7 @@ public sealed class Admins(Db control)
         using var c = control.Open();
         return c.QuerySingleOrDefault<InviteRow>(
             "SELECT tokenHash AS TokenHash, email AS Email, role AS Role, acceptedBy AS AcceptedBy, expiresAt AS ExpiresAt FROM invite WHERE tokenHash = @h AND shopId = @shopId AND expiresAt > @now",
-            new { h = Sessions.Hash(token), shopId, now = Clock.Now() });
+            Sql.Args(new { h = Sessions.Hash(token), shopId, now = Clock.Now() }));
     }
 
     /// <summary>
@@ -259,12 +260,12 @@ public sealed class Admins(Db control)
             """
             SELECT s.userId FROM session s JOIN member m ON m.shopId = s.shopId AND m.userId = s.userId
             WHERE s.tokenHash = @h AND s.kind = 'admin' AND s.shopId = @shopId AND s.expiresAt > @now AND s.createdAt > @oldest AND m.role = 'owner'
-            """, new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds }, tx);
+            """, Sql.Args(new { h = Sessions.Hash(token), shopId, now, oldest = now - (long)SessionTtl.TotalMilliseconds }), tx);
     }
 
-    internal static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long? userId, string action, object detail) =>
+    internal static void Audit(SqliteConnection c, SqliteTransaction tx, string shopId, long? userId, string action, JsonObject detail) =>
         c.Execute("INSERT INTO audit (shopId, userId, action, detail, createdAt) VALUES (@shopId, @userId, @action, @detail, @now)",
-            new { shopId, userId, action, detail = JsonSerializer.Serialize(detail), now = Clock.Now() }, tx);
+            new { shopId, userId, action, detail = detail.ToJsonString(), now = Clock.Now() }, tx);
 
     /// <summary>owner の操作を 1 つのトランザクションで。owner でなければ何も書かずに Forbidden</summary>
     Outcome AsOwner(string? token, string shopId, Func<SqliteConnection, SqliteTransaction, long, Outcome> run) =>
@@ -277,12 +278,12 @@ public sealed class Admins(Db control)
     /// </summary>
     public Outcome AddStripeAccount(string? session, string shopId, string accountId, string? replaces) => AsOwner(session, shopId, (c, tx, me) =>
     {
-        if (c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", new { accountId }, tx) is { } owner)
+        if (c.ExecuteScalar<string?>("SELECT shopId FROM stripe_account WHERE id = @accountId", Sql.Args(new { accountId }), tx) is { } owner)
             return owner == shopId ? Outcome.Done : Outcome.Forbidden;
-        var current = c.ExecuteScalar<string?>("SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY rowid DESC LIMIT 1", new { shopId }, tx);
+        var current = c.ExecuteScalar<string?>("SELECT id FROM stripe_account WHERE shopId = @shopId ORDER BY rowid DESC LIMIT 1", Sql.Args(new { shopId }), tx);
         if (current != replaces) return Outcome.Invalid;
         c.Execute("INSERT INTO stripe_account (id, shopId, createdAt) VALUES (@accountId, @shopId, @now)", new { accountId, shopId, now = Clock.Now() }, tx);
-        Audit(c, tx, shopId, me, "stripe.account", new { account = accountId });
+        Audit(c, tx, shopId, me, "stripe.account", new JsonObject { ["account"] = accountId });
         return Outcome.Done;
     });
 
@@ -293,14 +294,14 @@ public sealed class Admins(Db control)
     public Outcome SetImportedRefunded(string? session, string shopId, Orders orders, string? code, bool refunded) => AsOwner(session, shopId, (c, tx, me) =>
     {
         if (string.IsNullOrEmpty(code) || !orders.SetImportedRefunded(code, refunded)) return Outcome.Invalid;
-        Audit(c, tx, shopId, me, refunded ? "order.refund" : "order.unrefund", new { code });
+        Audit(c, tx, shopId, me, refunded ? "order.refund" : "order.unrefund", new JsonObject { ["code"] = code });
         return Outcome.Done;
     });
 
     /// <summary>Stripe の登録のリンクを渡したことを記録する (owner を確かめてから。owner でなければリンクを渡さない)</summary>
     public Outcome AuditStripeLink(string? session, string shopId, string accountId) => AsOwner(session, shopId, (c, tx, me) =>
     {
-        Audit(c, tx, shopId, me, "stripe.link", new { account = accountId });
+        Audit(c, tx, shopId, me, "stripe.link", new JsonObject { ["account"] = accountId });
         return Outcome.Done;
     });
 
@@ -315,7 +316,7 @@ public sealed class Admins(Db control)
             c.Execute(
                 "INSERT INTO invite (tokenHash, shopId, email, role, createdBy, createdAt, expiresAt) VALUES (@h, @shopId, @email, @role, @me, @now, @expiresAt)",
                 new { h = Sessions.Hash(token), shopId, email = normalized, role, me, now, expiresAt = now + (long)InviteTtl.TotalMilliseconds }, tx);
-            Audit(c, tx, shopId, me, "invite.create", new { email = normalized, role });
+            Audit(c, tx, shopId, me, "invite.create", new JsonObject { ["email"] = normalized, ["role"] = role });
             return Outcome.Done;
         });
         return (outcome, outcome == Outcome.Done ? token : null);
@@ -324,9 +325,9 @@ public sealed class Admins(Db control)
     /// <summary>招待を取り消す (期限切れも)</summary>
     public Outcome CancelInvite(string? session, string shopId, string? hash) => AsOwner(session, shopId, (c, tx, me) =>
     {
-        var email = c.ExecuteScalar<string?>("DELETE FROM invite WHERE tokenHash = @hash AND shopId = @shopId RETURNING email", new { hash, shopId }, tx);
+        var email = c.ExecuteScalar<string?>("DELETE FROM invite WHERE tokenHash = @hash AND shopId = @shopId RETURNING email", Sql.Args(new { hash, shopId }), tx);
         if (email is null) return Outcome.Forbidden;
-        Audit(c, tx, shopId, me, "invite.cancel", new { email });
+        Audit(c, tx, shopId, me, "invite.cancel", new JsonObject { ["email"] = email });
         return Outcome.Done;
     });
 
@@ -335,10 +336,10 @@ public sealed class Admins(Db control)
     {
         var row = c.Query<InviteRow>(
             "DELETE FROM invite WHERE tokenHash = @hash AND shopId = @shopId AND acceptedBy IS NOT NULL AND expiresAt > @now RETURNING email AS Email, role AS Role, acceptedBy AS AcceptedBy",
-            new { hash, shopId, now = Clock.Now() }, tx).SingleOrDefault();
+            Sql.Args(new { hash, shopId, now = Clock.Now() }), tx).SingleOrDefault();
         if (row?.AcceptedBy is not { } user) return Outcome.Forbidden;
         Join(c, tx, shopId, user, row.Role);
-        Audit(c, tx, shopId, me, "invite.approve", new { email = row.Email, role = row.Role, userId = user, code = Code(shopId, user) });
+        Audit(c, tx, shopId, me, "invite.approve", new JsonObject { ["email"] = row.Email, ["role"] = row.Role, ["userId"] = user, ["code"] = Code(shopId, user) });
         return Outcome.Done;
     });
 
@@ -348,7 +349,7 @@ public sealed class Admins(Db control)
             new { shopId, userId, role, now = Clock.Now() }, tx);
 
     static long Owners(SqliteConnection c, SqliteTransaction tx, string shopId) =>
-        c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND role = 'owner'", new { shopId }, tx);
+        c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND role = 'owner'", Sql.Args(new { shopId }), tx);
 
     /// <summary>
     /// 役を替える。owner が 0 人になるものは断る。owner から降ろすときは、その店のまだ済んでいない招待を全部消す
@@ -359,13 +360,13 @@ public sealed class Admins(Db control)
         if (role is null || !Roles.Contains(role)) return Outcome.Invalid;
         return AsOwner(session, shopId, (c, tx, me) =>
         {
-            var before = c.ExecuteScalar<string?>("SELECT role FROM member WHERE shopId = @shopId AND userId = @userId", new { shopId, userId }, tx);
+            var before = c.ExecuteScalar<string?>("SELECT role FROM member WHERE shopId = @shopId AND userId = @userId", Sql.Args(new { shopId, userId }), tx);
             if (before is null) return Outcome.Forbidden;
             if (before == role) return Outcome.Done;
             if (before == "owner" && Owners(c, tx, shopId) <= 1) return Outcome.LastOwner;
             c.Execute("UPDATE member SET role = @role WHERE shopId = @shopId AND userId = @userId", new { shopId, userId, role }, tx);
             if (before == "owner") c.Execute("DELETE FROM invite WHERE shopId = @shopId", new { shopId }, tx);
-            Audit(c, tx, shopId, me, "member.role", new { userId, from = before, to = role });
+            Audit(c, tx, shopId, me, "member.role", new JsonObject { ["userId"] = userId, ["from"] = before, ["to"] = role });
             return Outcome.Done;
         });
     }
@@ -373,12 +374,12 @@ public sealed class Admins(Db control)
     /// <summary>メンバーから外す。owner が 0 人になるものは断る。その人のその店の控えと、その店のまだ済んでいない招待を全部消す</summary>
     public Outcome Remove(string? session, string shopId, long userId) => AsOwner(session, shopId, (c, tx, me) =>
     {
-        var before = c.ExecuteScalar<string?>("SELECT role FROM member WHERE shopId = @shopId AND userId = @userId", new { shopId, userId }, tx);
+        var before = c.ExecuteScalar<string?>("SELECT role FROM member WHERE shopId = @shopId AND userId = @userId", Sql.Args(new { shopId, userId }), tx);
         if (before is null) return Outcome.Forbidden;
         if (before == "owner" && Owners(c, tx, shopId) <= 1) return Outcome.LastOwner;
         RemoveIn(c, tx, shopId, userId);
         c.Execute("DELETE FROM invite WHERE shopId = @shopId", new { shopId }, tx);
-        Audit(c, tx, shopId, me, "member.remove", new { userId, role = before });
+        Audit(c, tx, shopId, me, "member.remove", new JsonObject { ["userId"] = userId, ["role"] = before });
         return Outcome.Done;
     });
 
@@ -391,20 +392,20 @@ public sealed class Admins(Db control)
         return control.Tx((c, tx) =>
         {
             var now = Clock.Now();
-            bool IsMember() => c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND userId = @user", new { shopId, user }, tx) > 0;
+            bool IsMember() => c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId AND userId = @user", Sql.Args(new { shopId, user }), tx) > 0;
             if (ticket.InviteHash is { } hash
                 && c.Query<InviteRow>("SELECT email AS Email, role AS Role, acceptedBy AS AcceptedBy FROM invite WHERE tokenHash = @hash AND shopId = @shopId AND expiresAt > @now",
-                    new { hash, shopId, now }, tx).SingleOrDefault() is { } invite)
+                    Sql.Args(new { hash, shopId, now }), tx).SingleOrDefault() is { } invite)
             {
                 var sameAddress = ticket.Email is not null && ticket.Email == invite.Email;
                 if (invite.Email.Length == 0)
                 {
                     // 最初の owner の招待 (宛先が空。docs/saas.md の「PR 12b」)。店にまだ誰もいないときだけ、受けた人をすぐ owner にする
-                    if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId", new { shopId }, tx) > 0)
+                    if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @shopId", Sql.Args(new { shopId }), tx) > 0)
                         return new Entry(null, null, true);
                     Join(c, tx, shopId, user, "owner");
                     c.Execute("DELETE FROM invite WHERE tokenHash = @hash", new { hash }, tx);
-                    Audit(c, tx, shopId, user, "invite.join", new { email = "", role = "owner" });
+                    Audit(c, tx, shopId, user, "invite.join", new JsonObject { ["email"] = "", ["role"] = "owner" });
                 }
                 else if (IsMember())
                 {
@@ -416,7 +417,7 @@ public sealed class Admins(Db control)
                     // IdP がそのアドレスを今も持つと言える人は、承認待ちでもすぐメンバー
                     Join(c, tx, shopId, user, invite.Role);
                     c.Execute("DELETE FROM invite WHERE tokenHash = @hash", new { hash }, tx);
-                    Audit(c, tx, shopId, user, "invite.join", new { email = invite.Email, role = invite.Role });
+                    Audit(c, tx, shopId, user, "invite.join", new JsonObject { ["email"] = invite.Email, ["role"] = invite.Role });
                 }
                 else if (invite.AcceptedBy is null)
                 {
@@ -428,7 +429,7 @@ public sealed class Admins(Db control)
                 }
             }
             if (SessionIn(c, tx, shopId, user) is { } token) return new Entry(token, null, false);
-            var pending = c.ExecuteScalar<long>("SELECT COUNT(*) FROM invite WHERE shopId = @shopId AND acceptedBy = @user AND expiresAt > @now", new { shopId, user, now }, tx) > 0;
+            var pending = c.ExecuteScalar<long>("SELECT COUNT(*) FROM invite WHERE shopId = @shopId AND acceptedBy = @user AND expiresAt > @now", Sql.Args(new { shopId, user, now }), tx) > 0;
             return new Entry(null, pending ? Code(shopId, user) : null, false);
         });
     }

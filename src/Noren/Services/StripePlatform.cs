@@ -7,11 +7,17 @@ namespace Noren.Services;
 
 /// <summary>
 /// プラットフォームの側の Stripe の呼び出し (saas。docs/saas.md の「PR 14」「PR 15」「PR 15b」)。連結アカウントを作る・Account Link を作る・アカウントの状態を読む・手数料を返す・手数料の請求書を出す。
-/// v2 の API (/v2/core/*) は本文が JSON。手数料 (/v1/application_fees) は v1 の form。Stripe-Version は Stripe.net の版。Stripe-Account は付けない
+/// v2 の API (/v2/core/*) は本文が JSON。手数料 (/v1/application_fees) は v1 の form。Stripe-Version は <see cref="ApiVersion"/>。Stripe-Account は付けない
 /// (店の決済の呼び出しは <see cref="StripeApi.For"/> の側。この型からは決済を作らない・読まない)
 /// </summary>
 public sealed class StripePlatform(IHttpClientFactory http)
 {
+    /// <summary>
+    /// 呼び出しに付ける Stripe-Version (v2 の API は版を付けないと断られる)。前は Stripe.net の版 (StripeConfiguration.ApiVersion) を付けていた。
+    /// Stripe.net 53.2.1 の版をそのまま写した。上げるときは v2 の本文と返りの形が変わらないかを https://docs.stripe.com/changelog で確かめてから
+    /// </summary>
+    public const string ApiVersion = "2026-11-18.endive";
+
     HttpClient Client()
     {
         var key = Env.Get("STRIPE_SECRET_KEY") ?? throw new InvalidOperationException("STRIPE_SECRET_KEY が設定されていません");
@@ -19,7 +25,7 @@ public sealed class StripePlatform(IHttpClientFactory http)
         client.BaseAddress = new Uri((Env.Get("STRIPE_API_URL") ?? "https://api.stripe.com").TrimEnd('/') + "/");
         client.Timeout = TimeSpan.FromSeconds(15);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", key);
-        client.DefaultRequestHeaders.Add("Stripe-Version", Stripe.StripeConfiguration.ApiVersion);
+        client.DefaultRequestHeaders.Add("Stripe-Version", ApiVersion);
         return client;
     }
 
@@ -34,7 +40,7 @@ public sealed class StripePlatform(IHttpClientFactory http)
         using var client = Client();
         using var req = new HttpRequestMessage(HttpMethod.Post, "v2/core/accounts")
         {
-            Content = JsonContent.Create(new JsonObject
+            Content = NorenJson.Content(new JsonObject
             {
                 ["dashboard"] = "full",
                 ["identity"] = new JsonObject { ["country"] = "jp" },
@@ -60,7 +66,7 @@ public sealed class StripePlatform(IHttpClientFactory http)
     public async Task<string> CreateOnboardingLink(string accountId, string returnUrl, CancellationToken ct = default)
     {
         using var client = Client();
-        using var res = await client.PostAsync("v2/core/account_links", JsonContent.Create(new JsonObject
+        using var res = await client.PostAsync("v2/core/account_links", NorenJson.Content(new JsonObject
         {
             ["account"] = accountId,
             ["use_case"] = new JsonObject
@@ -141,7 +147,7 @@ public sealed class StripePlatform(IHttpClientFactory http)
     public async Task AddCustomerConfiguration(string accountId, CancellationToken ct = default)
     {
         using var client = Client();
-        using var res = await client.PostAsync($"v2/core/accounts/{Uri.EscapeDataString(accountId)}", JsonContent.Create(new JsonObject
+        using var res = await client.PostAsync($"v2/core/accounts/{Uri.EscapeDataString(accountId)}", NorenJson.Content(new JsonObject
         {
             ["configuration"] = new JsonObject { ["customer"] = new JsonObject() },
         }), ct);

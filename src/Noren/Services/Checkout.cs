@@ -388,14 +388,10 @@ public sealed class Webhook(Orders orders, StripeApi stripe, StripePlatform plat
             return (500, "webhook secret not configured");
         }
         if (string.IsNullOrEmpty(signature)) return (400, "missing signature");
-        // 署名 (HMAC-SHA256) と時刻 (前後 300 秒) の確認は公式の SDK に任せる。比べるのは時間が一定の比較
-        try
+        // 署名 (HMAC-SHA256) と時刻 (前後 300 秒) を確かめる (StripeSignature。Stripe.net と同じ確かめ方)。比べるのは時間が一定の比較
+        if (StripeSignature.Verify(rawBody, signature, secret, ToleranceSeconds, utcNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is { } reason)
         {
-            global::Stripe.EventUtility.ValidateSignature(rawBody, signature, secret, ToleranceSeconds, utcNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        }
-        catch (global::Stripe.StripeException e)
-        {
-            log.LogWarning("Webhook の署名が合いません: {Reason}", e.Message);
+            log.LogWarning("Webhook の署名が合いません: {Reason}", reason);
             return (400, "invalid signature");
         }
         JsonNode? ev;
@@ -434,13 +430,9 @@ public sealed class Webhook(Orders orders, StripeApi stripe, StripePlatform plat
             return (500, "webhook secret not configured", null);
         }
         if (string.IsNullOrEmpty(signature)) return (400, "missing signature", null);
-        try
+        if (StripeSignature.Verify(rawBody, signature, secret, ToleranceSeconds, utcNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds()) is { } reason)
         {
-            global::Stripe.EventUtility.ValidateSignature(rawBody, signature, secret, ToleranceSeconds, utcNow ?? DateTimeOffset.UtcNow.ToUnixTimeSeconds());
-        }
-        catch (global::Stripe.StripeException e)
-        {
-            log.LogWarning("Webhook の署名が合いません: {Reason}", e.Message);
+            log.LogWarning("Webhook の署名が合いません: {Reason}", reason);
             return (400, "invalid signature", null);
         }
         JsonNode? ev;

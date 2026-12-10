@@ -37,12 +37,12 @@ public sealed class Reports(Db control)
     public (Outcome Outcome, bool Notify) Add(string shopId, string kind, string email, string body, string? ip) => control.Tx((c, tx) =>
     {
         var now = Clock.Now();
-        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM report WHERE email = @email AND createdAt > @since", new { email, since = now - Day }, tx) >= PerEmail
-            || (ip is not null && c.ExecuteScalar<long>("SELECT COUNT(*) FROM report WHERE ip = @ip AND createdAt > @since", new { ip, since = now - Hour }, tx) >= PerIp))
+        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM report WHERE email = @email AND createdAt > @since", Sql.Args(new { email, since = now - Day }), tx) >= PerEmail
+            || (ip is not null && c.ExecuteScalar<long>("SELECT COUNT(*) FROM report WHERE ip = @ip AND createdAt > @since", Sql.Args(new { ip, since = now - Hour }), tx) >= PerIp))
             return (Outcome.TooMany, false);
         c.Execute("INSERT INTO report (shopId, email, kind, body, ip, createdAt) VALUES (@shopId, @email, @kind, @body, @ip, @now)",
             new { shopId, email, kind, body, ip, now }, tx);
-        var hour = c.ExecuteScalar<long>("SELECT COUNT(*) FROM report WHERE createdAt > @since", new { since = now - Hour }, tx);
+        var hour = c.ExecuteScalar<long>("SELECT COUNT(*) FROM report WHERE createdAt > @since", Sql.Args(new { since = now - Hour }), tx);
         return (Outcome.Ok, hour <= NotifyPerHour);
     });
 
@@ -68,6 +68,6 @@ public sealed class Reports(Db control)
             FROM report r JOIN shop s ON s.id = r.shopId
             WHERE r.id < @before ORDER BY r.id DESC LIMIT @limit
             """,
-            new { before = before ?? long.MaxValue, limit });
+            Sql.Args(new { before = before ?? long.MaxValue, limit }));
     }
 }
