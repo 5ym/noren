@@ -80,7 +80,7 @@ public class ShopImportTests
         public string? Status(long id)
         {
             using var c = Ctx.Db.Open();
-            return c.ExecuteScalar<string?>("SELECT status FROM purchase WHERE id = @id", new { id });
+            return c.ExecuteScalar<string?>("SELECT status FROM purchase WHERE id = @id", Sql.Args(new { id }));
         }
 
         public string ShopFile(string relative) => Path.Combine(Ctx.ProductsDir, relative);

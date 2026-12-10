@@ -43,7 +43,7 @@ public class OnboardingTests
         await Assert.That(create.Path).IsEqualTo("/v2/core/accounts");
         await Assert.That(create.Account).IsNull();
         await Assert.That(create.Idempotency).IsEqualTo($"noren-account-v1-{p.A}-none");
-        await Assert.That(create.Version).IsEqualTo(Stripe.StripeConfiguration.ApiVersion);
+        await Assert.That(create.Version).IsEqualTo(StripePlatform.ApiVersion);
         using (var body = JsonDocument.Parse(create.Body!))
         {
             var r = body.RootElement;

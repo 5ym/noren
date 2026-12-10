@@ -110,7 +110,7 @@ public sealed partial class Products(Db db, string dir)
         using var c = db.Open();
         return c.Query<Variant>(
             "SELECT id AS Id, name AS Name, sortOrder AS SortOrder FROM variant WHERE productSlug = @slug ORDER BY sortOrder, id",
-            new { slug }).ToList();
+            Sql.Args(new { slug })).ToList();
     }
 
     ProductView View(Product p)
@@ -138,7 +138,7 @@ public sealed partial class Products(Db db, string dir)
     public ProductView? Get(string slug)
     {
         using var c = db.Open();
-        var row = c.QuerySingleOrDefault<Product>($"SELECT {Cols} FROM product WHERE slug = @slug", new { slug });
+        var row = c.QuerySingleOrDefault<Product>($"SELECT {Cols} FROM product WHERE slug = @slug", Sql.Args(new { slug }));
         return row is null ? null : View(row);
     }
 

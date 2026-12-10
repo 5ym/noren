@@ -494,7 +494,7 @@ public class SessionsTests
         using var f = new Fixture();
         var s = new Sessions(f.Db).Create("user-1", "テスト 太郎", "admin");
         using var c = f.Db.Open();
-        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login WHERE tokenHash = @t", new { t = s.Id })).IsEqualTo(0);
+        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login WHERE tokenHash = @t", Sql.Args(new { t = s.Id }))).IsEqualTo(0);
         await Assert.That(c.ExecuteScalar<string>("SELECT tokenHash FROM login")).IsEqualTo(Sessions.Hash(s.Id));
     }
 

@@ -85,13 +85,13 @@ public sealed class Buyers(Db control)
         {
             c.Execute("DELETE FROM login_challenge WHERE createdAt <= @old", new { old = now - Day }, tx);
             var since = now - Hour;
-            var perAddress = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE email = @email AND createdAt > @since", new { email, since }, tx);
-            var perAddressDay = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE email = @email AND createdAt > @day", new { email, day = now - Day }, tx);
+            var perAddress = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE email = @email AND createdAt > @since", Sql.Args(new { email, since }), tx);
+            var perAddressDay = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE email = @email AND createdAt > @day", Sql.Args(new { email, day = now - Day }), tx);
             // 店全体の上限は店ごとに数える (saas で 1 つの店への濫用が、ほかの店のログインを止めないため。single は shopId の無い行どうし)
-            var total = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS @shopId", new { since, shopId }, tx);
-            var perIp = ip is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE ip = @ip AND createdAt > @since", new { ip, since }, tx);
+            var total = c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS @shopId", Sql.Args(new { since, shopId }), tx);
+            var perIp = ip is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE ip = @ip AND createdAt > @since", Sql.Args(new { ip, since }), tx);
             // saas (店のある確認) は店を問わずにも数える。行は 24 時間で消えるので索引は要らない
-            var platform = shopId is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS NOT NULL", new { since }, tx);
+            var platform = shopId is null ? 0 : c.ExecuteScalar<long>("SELECT COUNT(*) FROM login_challenge WHERE createdAt > @since AND shopId IS NOT NULL", Sql.Args(new { since }), tx);
             if (perAddress >= PerAddressHourly || perAddressDay >= PerAddressDaily || total >= ShopHourly || perIp >= PerIpHourly || platform >= PlatformHourly) return false;
             c.Execute(
                 """
@@ -115,7 +115,7 @@ public sealed class Buyers(Db control)
         using var c = control.Open();
         var row = c.Query<ChallengeRow>(
             "SELECT id AS Id, shopId AS ShopId, handoffHash AS HandoffHash FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
-            new { h = Hash(bind), now = Clock.Now() }).SingleOrDefault();
+            Sql.Args(new { h = Hash(bind), now = Clock.Now() })).SingleOrDefault();
         return row is { ShopId: { } shop, HandoffHash: { } handoff } ? (shop, handoff) : null;
     }
 
@@ -131,7 +131,7 @@ public sealed class Buyers(Db control)
         {
             var row = c.Query<ChallengeRow>(
                 "SELECT id AS Id, email AS Email, bindHash AS BindHash, linkBuyerId AS LinkBuyerId, shopId AS ShopId, handoffHash AS HandoffHash FROM login_challenge WHERE linkHash = @h AND expiresAt > @now",
-                new { h = Hash(link), now }, tx).SingleOrDefault();
+                Sql.Args(new { h = Hash(link), now }), tx).SingleOrDefault();
             if (row is null) return (LinkResult.Invalid, (Verified?)null);
             if (string.IsNullOrEmpty(bind) || !FixedEquals(row.BindHash, Hash(bind))) return (LinkResult.OtherBrowser, null);
             Spend(c, tx, row.Id);
@@ -156,7 +156,7 @@ public sealed class Buyers(Db control)
         {
             var row = c.Query<ChallengeRow>(
                 "SELECT id AS Id, email AS Email, codeHash AS CodeHash, linkBuyerId AS LinkBuyerId, shopId AS ShopId, handoffHash AS HandoffHash FROM login_challenge WHERE bindHash = @h AND expiresAt > @now AND codeHash IS NOT NULL",
-                new { h = Hash(bind), now }, tx).SingleOrDefault();
+                Sql.Args(new { h = Hash(bind), now }), tx).SingleOrDefault();
             if (row is null) return (CodeResult.Invalid, (Verified?)null);
             if (expect is { } e && (row.ShopId != e.ShopId || row.HandoffHash != e.HandoffHash)) return (CodeResult.Invalid, null);
             var counted = c.Execute(
@@ -181,7 +181,7 @@ public sealed class Buyers(Db control)
         CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(a), Encoding.ASCII.GetBytes(b));
 
     static long NewBuyer(SqliteConnection c, SqliteTransaction tx, string? email, long now) =>
-        c.ExecuteScalar<long>("INSERT INTO buyer (email, createdAt) VALUES (@email, @now) RETURNING id", new { email, now }, tx);
+        c.ExecuteScalar<long>("INSERT INTO buyer (email, createdAt) VALUES (@email, @now) RETURNING id", Sql.Args(new { email, now }), tx);
 
     /// <summary>その買う人の控えを作り、クッキーに入れるトークンを返す</summary>
     static string NewSession(SqliteConnection c, SqliteTransaction tx, long buyerId, string shopId, long now)
@@ -200,7 +200,7 @@ public sealed class Buyers(Db control)
         var now = Clock.Now();
         return control.Tx((c, tx) =>
         {
-            var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email }, tx).SingleOrDefault()?.Id
+            var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", Sql.Args(new { email }), tx).SingleOrDefault()?.Id
                 ?? NewBuyer(c, tx, email, now);
             return NewSession(c, tx, buyerId, shopId, now);
         });
@@ -217,7 +217,7 @@ public sealed class Buyers(Db control)
         {
             var found = c.Query<IdRow>(
                 "SELECT COALESCE(b.mergedInto, b.id) AS Id FROM buyer_identity i JOIN buyer b ON b.id = i.buyerId WHERE i.issuer = @issuer AND i.subject = @subject",
-                new { issuer, subject }, tx).SingleOrDefault()?.Id;
+                Sql.Args(new { issuer, subject }), tx).SingleOrDefault()?.Id;
             if (found is not { } buyerId)
             {
                 buyerId = NewBuyer(c, tx, null, now);
@@ -245,7 +245,7 @@ public sealed class Buyers(Db control)
         {
             var claimed = c.Execute("UPDATE buyer SET email = @email WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL AND NOT EXISTS (SELECT 1 FROM buyer WHERE email = @email)", new { email, buyerId }, tx);
             if (claimed == 1) return NewSession(c, tx, buyerId, shopId, now);
-            var target = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email AND id != @buyerId", new { email, buyerId }, tx).SingleOrDefault()?.Id;
+            var target = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email AND id != @buyerId", Sql.Args(new { email, buyerId }), tx).SingleOrDefault()?.Id;
             if (target is null) return null;
             var merged = c.Execute("UPDATE buyer SET mergedInto = @target WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL", new { target, buyerId }, tx);
             return merged == 1 ? NewSession(c, tx, target.Value, shopId, now) : null;
@@ -266,9 +266,9 @@ public sealed class Buyers(Db control)
             JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
             WHERE s.tokenHash = @h AND s.kind = 'buyer' AND s.shopId = @shopId AND s.expiresAt > @now
             """,
-            new { h = Hash(token), shopId, now = Clock.Now() });
+            Sql.Args(new { h = Hash(token), shopId, now = Clock.Now() }));
         if (buyer is null) return null;
-        var keys = c.Query<KeyRow>("SELECT key AS Key FROM buyer WHERE id = @id OR mergedInto = @id", new { id = buyer.Id }).Select(k => k.Key).ToList();
+        var keys = c.Query<KeyRow>("SELECT key AS Key FROM buyer WHERE id = @id OR mergedInto = @id", Sql.Args(new { id = buyer.Id })).Select(k => k.Key).ToList();
         return buyer with { Keys = keys };
     }
 
@@ -278,7 +278,7 @@ public sealed class Buyers(Db control)
         if (string.IsNullOrEmpty(token)) return;
         control.Tx((c, tx) =>
         {
-            var authHash = c.ExecuteScalar<string?>("DELETE FROM session WHERE tokenHash = @h AND kind = 'buyer' RETURNING authHash", new { h = Hash(token) }, tx);
+            var authHash = c.ExecuteScalar<string?>("DELETE FROM session WHERE tokenHash = @h AND kind = 'buyer' RETURNING authHash", Sql.Args(new { h = Hash(token) }), tx);
             if (authHash is not null) EndAuth(c, tx, authHash);
         });
     }
@@ -354,7 +354,7 @@ public sealed class Buyers(Db control)
         return control.Tx((c, tx) =>
         {
             if (!string.IsNullOrEmpty(previous)) EndAuth(c, tx, Hash(previous));
-            var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email }, tx).SingleOrDefault()?.Id
+            var buyerId = c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", Sql.Args(new { email }), tx).SingleOrDefault()?.Id
                 ?? NewBuyer(c, tx, email, now);
             return NewAuth(c, tx, buyerId, now);
         });
@@ -375,7 +375,7 @@ public sealed class Buyers(Db control)
         }
         else
         {
-            if (c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email AND id != @buyerId", new { email, buyerId }, tx).SingleOrDefault()?.Id is not { } found) return null;
+            if (c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email AND id != @buyerId", Sql.Args(new { email, buyerId }), tx).SingleOrDefault()?.Id is not { } found) return null;
             if (c.Execute("UPDATE buyer SET mergedInto = @found WHERE id = @buyerId AND email IS NULL AND mergedInto IS NULL", new { found, buyerId }, tx) != 1) return null;
             target = found;
         }
@@ -396,13 +396,13 @@ public sealed class Buyers(Db control)
             if (!string.IsNullOrEmpty(previous)) EndAuth(c, tx, Hash(previous));
             var found = c.Query<IdRow>(
                 "SELECT COALESCE(b.mergedInto, b.id) AS Id FROM buyer_identity i JOIN buyer b ON b.id = i.buyerId WHERE i.issuer = @provider AND i.subject = @subject",
-                new { provider, subject }, tx).SingleOrDefault()?.Id;
+                Sql.Args(new { provider, subject }), tx).SingleOrDefault()?.Id;
             long buyerId;
             if (found is not { } existing)
             {
                 buyerId = linkEmail is null
                     ? NewBuyer(c, tx, null, now)
-                    : c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", new { email = linkEmail }, tx).SingleOrDefault()?.Id ?? NewBuyer(c, tx, linkEmail, now);
+                    : c.Query<IdRow>("SELECT id AS Id FROM buyer WHERE email = @email", Sql.Args(new { email = linkEmail }), tx).SingleOrDefault()?.Id ?? NewBuyer(c, tx, linkEmail, now);
                 c.Execute("INSERT INTO buyer_identity (issuer, subject, buyerId, createdAt) VALUES (@provider, @subject, @buyerId, @now)", new { provider, subject, buyerId, now }, tx);
             }
             else
@@ -429,7 +429,7 @@ public sealed class Buyers(Db control)
                 SELECT b.id AS BuyerId, b.email AS Email, s.expiresAt AS ExpiresAt, s.createdAt AS CreatedAt FROM session s
                 JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
                 WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now
-                """, new { h = Hash(authToken), now }, tx).SingleOrDefault();
+                """, Sql.Args(new { h = Hash(authToken), now }), tx).SingleOrDefault();
             if (row is null || row.BuyerId != linkBuyerId || row.Email is not null || now - row.CreatedAt >= (long)LinkWindow.TotalMilliseconds) return null;
             if (AttachEmail(c, tx, linkBuyerId, email, shopId) is not { } target) return null;
             // 今の控えは AttachEmail が消している (その買う人の控えは全部)。念のため、そこから入った店の控えも消す
@@ -448,7 +448,7 @@ public sealed class Buyers(Db control)
             SELECT b.id AS BuyerId, b.email AS Email, s.expiresAt AS ExpiresAt, s.createdAt AS CreatedAt, {ProviderOf} AS Provider FROM session s
             JOIN buyer o ON o.id = s.buyerId JOIN buyer b ON b.id = COALESCE(o.mergedInto, o.id)
             WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now
-            """, new { h = Hash(token), now = Clock.Now() });
+            """, Sql.Args(new { h = Hash(token), now = Clock.Now() }));
         return row is null ? null : new AuthSession(row.BuyerId, row.Email, Hash(token), row.ExpiresAt, row.CreatedAt, row.Provider);
     }
 
@@ -456,7 +456,7 @@ public sealed class Buyers(Db control)
     public bool HasConsent(long buyerId, string shopId)
     {
         using var c = control.Open();
-        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM buyer_consent WHERE buyerId = @buyerId AND shopId = @shopId", new { buyerId, shopId }) > 0;
+        return c.ExecuteScalar<long>("SELECT COUNT(*) FROM buyer_consent WHERE buyerId = @buyerId AND shopId = @shopId", Sql.Args(new { buyerId, shopId })) > 0;
     }
 
     /// <summary>
@@ -475,7 +475,7 @@ public sealed class Buyers(Db control)
                 """
                 SELECT COUNT(*) FROM session s JOIN buyer o ON o.id = s.buyerId
                 WHERE s.tokenHash = @h AND s.kind = 'auth' AND s.expiresAt > @now AND COALESCE(o.mergedInto, o.id) = @buyerId
-                """, new { h = auth.Hash, now, buyerId = auth.BuyerId }, tx);
+                """, Sql.Args(new { h = auth.Hash, now, buyerId = auth.BuyerId }), tx);
             if (alive == 0) return null;
             if (consent)
                 c.Execute("INSERT INTO buyer_consent (buyerId, shopId, createdAt) VALUES (@buyerId, @shopId, @now) ON CONFLICT DO NOTHING", new { buyerId = auth.BuyerId, shopId, now }, tx);
@@ -500,10 +500,10 @@ public sealed class Buyers(Db control)
         {
             var row = c.Query<TicketRow>(
                 "DELETE FROM login_ticket WHERE tokenHash = @h RETURNING kind AS Kind, shopId AS ShopId, bindHash AS BindHash, userId AS UserId, expiresAt AS ExpiresAt, authHash AS AuthHash",
-                new { h = Hash(ticket) }, tx).SingleOrDefault();
+                Sql.Args(new { h = Hash(ticket) }), tx).SingleOrDefault();
             if (row is null || row.ExpiresAt <= now || row.Kind != TicketKind || row.ShopId != shopId || row.AuthHash is null) return null;
             if (string.IsNullOrEmpty(bind) || !FixedEquals(row.BindHash, Hash(bind))) return null;
-            var authExpires = c.ExecuteScalar<long?>("SELECT expiresAt FROM session WHERE tokenHash = @h AND kind = 'auth' AND expiresAt > @now", new { h = row.AuthHash, now }, tx);
+            var authExpires = c.ExecuteScalar<long?>("SELECT expiresAt FROM session WHERE tokenHash = @h AND kind = 'auth' AND expiresAt > @now", Sql.Args(new { h = row.AuthHash, now }), tx);
             if (authExpires is null) return null;
             var token = Rand.Token();
             c.Execute(

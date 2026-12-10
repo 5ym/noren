@@ -193,6 +193,10 @@ public static class AppHost
 
     static ProcessStartInfo App(string configuration)
     {
+        // NOREN_E2E_APP に Native AOT で publish したアプリ (実行ファイル) を入れると、それを起動する (イメージに入るものと同じものを確かめる)。
+        // 起動するところは実行ファイルのフォルダ (wwwroot と静的ファイルの目録をそこから読む。イメージの WORKDIR と同じ)
+        if (Environment.GetEnvironmentVariable("NOREN_E2E_APP") is { Length: > 0 } exe)
+            return new ProcessStartInfo(Path.GetFullPath(exe)) { WorkingDirectory = Path.GetDirectoryName(Path.GetFullPath(exe))!, UseShellExecute = false };
         var start = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = Root,

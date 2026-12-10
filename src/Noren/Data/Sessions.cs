@@ -50,7 +50,7 @@ public sealed class Sessions(Db db)
         if (string.IsNullOrEmpty(token)) return null;
         using var c = db.Open();
         var row = c.QuerySingleOrDefault<Session>(
-            "SELECT subject AS Subject, name AS Name, role AS Role, expiresAt AS ExpiresAt FROM login WHERE tokenHash = @hash", new { hash = Hash(token) });
+            "SELECT subject AS Subject, name AS Name, role AS Role, expiresAt AS ExpiresAt FROM login WHERE tokenHash = @hash", Sql.Args(new { hash = Hash(token) }));
         if (row is null || row.ExpiresAt <= Clock.Now()) return null;
         return row.Role is "admin" or "staff" ? row : null;
     }

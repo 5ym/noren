@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Authentication;
 using Noren.Data;
 using Noren.Services;
@@ -111,7 +112,7 @@ public static class AuthEndpoints
             {
                 return Text(e.Status, e.Message);
             }
-            return Results.Json(new { ok = true });
+            return Results.Json(new JsonObject { ["ok"] = true }, NorenJson.Default.JsonObject);
         });
     }
 }

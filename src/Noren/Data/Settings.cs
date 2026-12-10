@@ -25,8 +25,6 @@ public sealed partial class Settings(Db db)
         public string Value { get; init; } = "";
     }
 
-    static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-
     Dictionary<string, string> ReadAll()
     {
         using var c = db.Open();
@@ -45,7 +43,7 @@ public sealed partial class Settings(Db db)
         {
             try
             {
-                links = JsonSerializer.Deserialize<List<ShopLink>>(rawLinks, Json) ?? [];
+                links = JsonSerializer.Deserialize(rawLinks, NorenJson.Default.ListShopLink) ?? [];
             }
             catch (JsonException)
             {
@@ -141,7 +139,7 @@ public sealed partial class Settings(Db db)
             ("tagline", Str(form("tagline"), 300, "一言")),
             ("email", email),
             ("owner", Str(form("owner"), 60, "運営者")),
-            ("links", JsonSerializer.Serialize(ParseLinks(form("links") ?? ""), Json)),
+            ("links", JsonSerializer.Serialize(ParseLinks(form("links") ?? ""), NorenJson.Default.ListShopLink)),
             ("aboutHtml", RichText.Sanitize(form("aboutHtml") ?? "")),
         };
         // 所在地と電話番号を公開しない (docs/saas.md の「PR 17b」)。開示の請求の宛先が要るので、問い合わせ先が空なら断る

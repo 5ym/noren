@@ -120,7 +120,7 @@ public static partial class Helpers
 
     /// <summary>
     /// Stripe が付けるのと同じ Stripe-Signature ヘッダ (t=&lt;秒&gt;,v1=&lt;HMAC-SHA256 の 16 進&gt;)。
-    /// アプリは確かめる側を Stripe.net に任せているので、作る側はここで仕様どおりに自前で組む
+    /// 確かめる側 (アプリの StripeSignature) とは別に、作る側はここで仕様どおりに自前で組む
     /// </summary>
     public static string StripeSignature(string payload, string secret)
     {

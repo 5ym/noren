@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -75,7 +76,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
     static State StateOf(long members, long rows) => members > 0 ? State.InUse : rows > 0 ? State.Done : State.Empty;
 
     static long Members(SqliteConnection c, SqliteTransaction? tx, string id) =>
-        c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @id", new { id }, tx);
+        c.ExecuteScalar<long>("SELECT COUNT(*) FROM member WHERE shopId = @id", Sql.Args(new { id }), tx);
 
     static long Rows(SqliteConnection c, SqliteTransaction? tx) =>
         c.ExecuteScalar<long>("SELECT (SELECT COUNT(*) FROM product) + (SELECT COUNT(*) FROM purchase)", null, tx);
@@ -87,7 +88,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
         long members;
         using (var c = shops.Control.Open())
         {
-            id = c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @slug", new { slug })
+            id = c.ExecuteScalar<string?>("SELECT id FROM shop WHERE slug = @slug", Sql.Args(new { slug }))
                 ?? throw new ImportException($"今の正式な slug が {slug} の店はありません");
             members = Members(c, null, id);
         }
@@ -99,7 +100,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
             case State.InUse:
                 throw new ImportException("店にメンバーが居ます (取り込めるのは、作ったまま誰も入っていない店だけです)");
             case State.Done:
-                AuditOnce(id, new { });
+                AuditOnce(id, new JsonObject());
                 return "取り込み済みです (渡した DB は見ていません)";
         }
         // 招待を消す。これでメンバーは 0 人のまま、取り込みの間は誰も店に書かない
@@ -107,7 +108,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
         {
             if (Members(c, tx, id) > 0) throw new ImportException("店にメンバーが居ます (取り込めるのは、作ったまま誰も入っていない店だけです)");
             var deleted = c.Execute("DELETE FROM invite WHERE shopId = @id", new { id }, tx);
-            Admins.Audit(c, tx, id, null, "shop.import.invites", new { deleted });
+            Admins.Audit(c, tx, id, null, "shop.import.invites", new JsonObject { ["deleted"] = deleted });
         });
         output.WriteLine("店の招待を消しました (済んだら app. で owner の招待のリンクを出し直してください)");
 
@@ -125,11 +126,11 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
             var files = CopyProducts(productsDir, old.Products, staged);
             if (!Write(shop, old, staged))
             {
-                AuditOnce(id, new { });
+                AuditOnce(id, new JsonObject());
                 return "取り込み済みです (同時に流れた取り込みが先に書きました)";
             }
             var counts = new { products = old.Products.Count, variants = old.Variants.Count, orders = old.Purchases.Count, items = old.Items.Count, files };
-            AuditOnce(id, counts);
+            AuditOnce(id, new JsonObject { ["products"] = counts.products, ["variants"] = counts.variants, ["orders"] = counts.orders, ["items"] = counts.items, ["files"] = counts.files });
             return $"取り込みました: 商品 {counts.products}・種類 {counts.variants}・注文 {counts.orders}・明細 {counts.items}・ファイル {counts.files}。owner の招待のリンクを app. で出してください";
         }
         finally
@@ -146,9 +147,9 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
     }
 
     /// <summary>shop.import が無ければ書く (やり直しでも 1 つ)</summary>
-    void AuditOnce(string id, object detail) => shops.Control.Tx((c, tx) =>
+    void AuditOnce(string id, JsonObject detail) => shops.Control.Tx((c, tx) =>
     {
-        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM audit WHERE shopId = @id AND action = 'shop.import'", new { id }, tx) == 0)
+        if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM audit WHERE shopId = @id AND action = 'shop.import'", Sql.Args(new { id }), tx) == 0)
             Admins.Audit(c, tx, id, null, "shop.import", detail);
     });
 
@@ -215,7 +216,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
         if (c.ExecuteScalar<long>("SELECT COUNT(*) FROM sqlite_schema WHERE type IN ('trigger', 'view')") > 0) throw new ImportException("DB にトリガーかビューがあります");
         foreach (var t in Tables)
         {
-            if (c.ExecuteScalar<string?>("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = @t", new { t }) is not { } sql
+            if (c.ExecuteScalar<string?>("SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = @t", Sql.Args(new { t })) is not { } sql
                 || sql.TrimStart().StartsWith("CREATE VIRTUAL", StringComparison.OrdinalIgnoreCase))
                 throw new ImportException($"{t} が普通の表ではありません");
         }
