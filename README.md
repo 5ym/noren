@@ -11,7 +11,7 @@
 
 | 領域         | 使用技術                                                                                      |
 | ------------ | --------------------------------------------------------------------------------------------- |
-| ランタイム   | .NET 11 (ASP.NET Core)。イメージは chiseled の `aspnet`(シェル無し)                           |
+| ランタイム   | .NET 11 (ASP.NET Core)。Native AOT で 1 つの実行ファイルにし、イメージは chiseled の `runtime-deps`(シェル無し) |
 | 画面         | RazorSlices(.cshtml をビルドのときにクラスにする)と素の CSS。明暗は OS に合わせる              |
 | 画面の JS    | TypeScript(`src/Noren/Scripts`)。ビルドが TypeScript 7 の tsc で書き出す                      |
 | データベース | SQLite(Microsoft.Data.Sqlite、素の SQL の薄い層 `src/Noren/Data/Sql.cs`)                      |

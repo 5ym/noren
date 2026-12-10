@@ -1,6 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk.Web">
   <PropertyGroup>
     <AssemblyName>Noren</AssemblyName>
+    <!-- Native AOT で publish する (イメージは runtime-deps の chiseled)。ビルドでも AOT とトリムの解析が効き、警告は TreatWarningsAsErrors で落ちる -->
+    <PublishAot>true</PublishAot>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
