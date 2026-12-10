@@ -4,7 +4,8 @@
 #
 # 環境変数・ポート・ボリュームの場所・uid は変えない (docs/dotnet-rewrite.md の「変えないもの」)。
 
-# AOT の SDK (clang と リンカが入っている)。AOT は動かす CPU と同じ CPU で組む (buildx の別 CPU は QEMU で組む)
+# AOT の SDK (clang と リンカが入っている)。AOT は動かす CPU と同じ CPU で組む。CI は amd64 だけ。
+# arm64 を出すなら QEMU では AOT のコンパイルがとても遅いので、arm64 のランナーで組む
 FROM mcr.microsoft.com/dotnet/sdk:11.0.101-resolute-aot AS build
 WORKDIR /src
 COPY global.json Directory.Build.props Noren.slnx ./
@@ -23,7 +24,8 @@ RUN case "$TARGETARCH" in \
 # csproj だけで決まるので、ソースを変えてもこの層は作り直さない。publish は zxing-wasm を出力の zxing/ に入れ、tsc で wwwroot/js/ を作る
 RUN dotnet msbuild src/Noren/Noren.csproj "-t:FetchZxingWasm;FetchTypeScript" -nologo -v:q
 COPY src/Noren/ src/Noren/
-# PublishAot は Noren.csproj。デバッグ情報 (Noren.dbg、50 MB ほど) は出力に置かない。
+# PublishAot は Noren.csproj。デバッグ情報 (Noren.dbg、50 MB ほど) は出力に置かない (クラッシュダンプを読むときは、
+# build の段の src/Noren/bin/Release/net11.0/<RID>/native/Noren.dbg に残るので、docker build --target build で取り出す)。
 # SQLite の libe_sqlite3.so は実行ファイルの隣に出る (SQLitePCLRaw はそこから読む)
 RUN dotnet publish src/Noren/Noren.csproj -c Release --no-restore -r "$(cat /rid)" -p:CopyOutputSymbolsToPublishDirectory=false -o /out/app
 # 配信用のイメージにはシェルが無いので、DB とファイルの置き場もここで作っておく
