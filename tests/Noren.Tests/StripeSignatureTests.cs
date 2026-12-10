@@ -25,6 +25,9 @@ public class StripeSignatureTests
         // 前にも後ろにも 301 秒ずれたら断る (先の時刻の署名も断る)
         await Assert.That(Verify(header, now: T + 301)).IsNotNull();
         await Assert.That(Verify(header, now: T - 301)).IsNotNull();
+        // 極端な t は桁あふれせずに断る
+        await Assert.That(Verify(StripeHeader.Sign(Payload, Secret, long.MinValue))).IsNotNull();
+        await Assert.That(Verify(StripeHeader.Sign(Payload, Secret, long.MaxValue))).IsNotNull();
     }
 
     [Test]

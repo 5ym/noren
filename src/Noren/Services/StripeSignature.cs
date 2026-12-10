@@ -54,7 +54,8 @@ public static class StripeSignature
         foreach (var signature in signatures)
             found |= CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(signature), expected);
         if (!found) return "The expected signature was not found in the Stripe-Signature header.";
-        if (Math.Abs(utcNow - signedAt) > toleranceSeconds)
+        // 引き算で桁があふれないよう、t を許す幅 [now - tolerance, now + tolerance] と比べる
+        if (signedAt < utcNow - toleranceSeconds || signedAt > utcNow + toleranceSeconds)
             return "The current timestamp is outside of the allowed tolerance.";
         return null;
     }
