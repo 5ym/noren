@@ -33,7 +33,7 @@ public sealed partial class ShopImport(Shops shops, TextWriter output)
     [GeneratedRegex("^[A-Za-z0-9_-]{43}$")]
     private static partial Regex TokenShape();
 
-    /// <summary>dotnet Noren.dll import-shop &lt;slug&gt; &lt;noren.db&gt; &lt;PRODUCTS_DIR&gt; [--failed &lt;code,…&gt;]。済めば 0、断れば 1</summary>
+    /// <summary>Noren import-shop &lt;slug&gt; &lt;noren.db&gt; &lt;PRODUCTS_DIR&gt; [--failed &lt;code,…&gt;]。済めば 0、断れば 1</summary>
     public static int RunCommand(string[] args, TextWriter output)
     {
         HashSet<string> failed = new(StringComparer.Ordinal);
