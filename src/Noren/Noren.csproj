@@ -8,6 +8,11 @@
     <PackageReference Include="Microsoft.AspNetCore.Authentication.OpenIdConnect" Version="11.0.1" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.1" />
     <PackageReference Include="Microsoft.IdentityModel.Validators" Version="8.25.0" />
+    <!--
+      Microsoft.IdentityModel.Tokens 8.25.0 が引く Microsoft.Bcl.Cryptography 10.0.2 に GHSA-jhxf-6qff-p2jg (NU1903) があるので、
+      直したものを直接参照する。IdentityModel が 11.0.1 以上を引くようになったら消す
+    -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
     <PackageReference Include="RazorSlices" Version="0.12.2" />
   </ItemGroup>
@@ -24,8 +29,8 @@
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=zxing-wasm -->
-    <ZxingWasmVersion>3.1.8</ZxingWasmVersion>
-    <ZxingWasmIntegrity>sha512-FpxLK7/lfZrlnmqoRUZd+4qpVlYabsuPx6tRxzN7V/E9IwijQ1dOJSlJGHoA2Yc62hkdvzDD8+qjRPGUx+5j+g==</ZxingWasmIntegrity>
+    <ZxingWasmVersion>3.1.9</ZxingWasmVersion>
+    <ZxingWasmIntegrity>sha512-JcAPYEebzxAg739eg3d3x9CQEFFDL/kjeFExjAT976w2ULqdOz5spxSZhi+QC/Ge8vF6Q8jGHhNsjGtoNSeu/Q==</ZxingWasmIntegrity>
     <_ZxingDir>$(BaseIntermediateOutputPath)zxing-wasm/$(ZxingWasmVersion)/</_ZxingDir>
     <_ZxingTarball>$(_ZxingDir)zxing-wasm-$(ZxingWasmVersion).tgz</_ZxingTarball>
     <_ZxingStamp>$(_ZxingDir)verified</_ZxingStamp>
