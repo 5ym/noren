@@ -159,7 +159,7 @@
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=@biomejs/biome -->
-    <BiomeVersion>2.6.10</BiomeVersion>
+    <BiomeVersion>2.6.11</BiomeVersion>
     <BiomeIntegrityLinuxX64>sha512-GcVJ9SJjWBMQUgwn+VQwEzN5mlKk/XQRlK+Bunu25FohZOtr9wtygIKQSS+9ChWoauUbN/4Y/nFTltng5XghRA==</BiomeIntegrityLinuxX64>
     <BiomeIntegrityLinuxArm64>sha512-mgdDObU9esnB4LHDTeHW5rNY97L0cnSBhgz3aVn3xN452kOUJ8aDfEDVdYxzrEL43ifkPFG8IYXvrJS93z9VlQ==</BiomeIntegrityLinuxArm64>
     <BiomeIntegrityWin32X64>sha512-JxmB7xWbMJxYhuEh/3E3GuVyp0aU1Yzw2RZDF6IstobKAlpXvh3FjBx1F6g66sETvqPuBzE6l2CNGWdptIILPA==</BiomeIntegrityWin32X64>
