@@ -24,8 +24,8 @@
     QR の読み取りに使う zxing-wasm の JS と wasm (wwwroot/js/scan.js と qr-worker.js が /vendor/zxing/ から読む)。
     外の CDN に頼らず自分で配るため、ビルドのときに npm の tarball を 1 回だけ取り、下の integrity (npm の dist.integrity と
     同じ sha512) と合うのを確かめてから 2 つのファイルだけを出力の zxing/ に置く。手元・CI・Docker のどれも同じ道を通る。
-    版は Renovate が上げる (renovate.json の customManagers)。integrity は Renovate では上げられないので、版上げの PR は
-    ビルドが落ちる。そのときは README の「版上げ」のとおり ZxingWasmIntegrity を書き換える。
+    版は Renovate が上げる (renovate.json の customManagers)。integrity も同じ PR で Renovate が書き換える
+    (scripts/renovate-post-upgrade.mjs。README の「版上げ」)。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=zxing-wasm -->
@@ -68,8 +68,8 @@
     TypeScript 7 の tsc は Go で書かれた 1 つの実行ファイルなので Node は要らない。npm の typescript は
     @typescript/typescript-<OS>-<CPU> の tarball に実行ファイルと lib.*.d.ts を入れて配っているので、zxing-wasm と同じく
     ビルドのときに今の OS と CPU のものを 1 回だけ取り、下の integrity (npm の dist.integrity) と合うのを確かめてから使う。
-    版は Renovate が上げる。integrity は Renovate では上げられないので、版上げの PR はビルドが落ちる。そのときは
-    README の「版上げ」のとおり TypeScriptIntegrity* を書き換える。
+    版は Renovate が上げ、TypeScriptIntegrity* も同じ PR で書き換える (scripts/renovate-post-upgrade.mjs。
+    README の「版上げ」)。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=typescript -->
@@ -155,7 +155,7 @@
     tsc と同じく 1 回だけ取り、下の integrity と合うのを確かめてから使う。ビルドでは動かさず、次の 2 つで呼ぶ:
       dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck   … 確かめるだけ (CI。lint と整形の差分があれば落ちる)
       dotnet msbuild src/Noren/Noren.csproj -t:BiomeFix     … 直せるものを直して書き戻す
-    版は Renovate が上げる。integrity は README の「版上げ」のとおり書き換える。
+    版は Renovate が上げ、integrity も同じ PR で書き換える (README の「版上げ」)。
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=@biomejs/biome -->
