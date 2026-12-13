@@ -40,18 +40,20 @@
       "automerge": false
     },
     {
-      "description": "TypeScript (tsc) は別の PR にする (落ちてもほかの依存を止めない)",
+      "description": "TypeScript (tsc) は別の PR にする (落ちてもほかの依存を止めない)。自動で入るので公開から 3 日待つ (乗っ取られた版が見つかって消されるのを待つ)",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["typescript"],
       "groupName": "typescript",
-      "groupSlug": "typescript"
+      "groupSlug": "typescript",
+      "minimumReleaseAge": "3 days"
     },
     {
-      "description": "Biome は別の PR にする (新しい規則に引っかかってもほかの依存を止めない)",
+      "description": "Biome は別の PR にする (新しい規則に引っかかってもほかの依存を止めない)。TypeScript と同じく 3 日待つ",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["@biomejs/biome"],
       "groupName": "biome",
-      "groupSlug": "biome"
+      "groupSlug": "biome",
+      "minimumReleaseAge": "3 days"
     }
   ]
 }
