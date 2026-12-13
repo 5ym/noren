@@ -23,27 +23,35 @@
   ],
   "packageRules": [
     {
-      "description": "zxing-wasm の版上げは integrity を Renovate が書き換えられず、ビルドが落ちる (README の「版上げ」)。ほかの依存の自動マージを巻き込まないよう別の PR にし、自動ではマージしない",
+      "description": "Noren.csproj の版を上げたら、同じ枝で *Integrity を新しい版の npm の dist.integrity に書き換える (scripts/renovate-post-upgrade.mjs。README の「版上げ」)",
+      "matchManagers": ["custom.regex"],
+      "matchPackageNames": ["zxing-wasm", "typescript", "@biomejs/biome"],
+      "postUpgradeTasks": {
+        "commands": ["node scripts/renovate-post-upgrade.mjs"],
+        "fileFilters": ["src/Noren/Noren.csproj"],
+        "executionMode": "branch"
+      }
+    },
+    {
+      "description": "zxing-wasm は使っている形 (Scripts/worker/zxing.d.ts) が変わっていないかを見てから入れるので、別の PR にし、自動ではマージしない",
       "matchPackageNames": ["zxing-wasm"],
       "groupName": "zxing-wasm",
       "groupSlug": "zxing-wasm",
       "automerge": false
     },
     {
-      "description": "TypeScript の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、ビルドが落ちる (README の「版上げ」)。別の PR にし、自動ではマージしない",
+      "description": "TypeScript (tsc) は別の PR にする (落ちてもほかの依存を止めない)",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["typescript"],
       "groupName": "typescript",
-      "groupSlug": "typescript",
-      "automerge": false
+      "groupSlug": "typescript"
     },
     {
-      "description": "Biome の版上げも OS と CPU ごとの integrity を Renovate が書き換えられず、CI が落ちる (README の「版上げ」)。別の PR にし、自動ではマージしない",
+      "description": "Biome は別の PR にする (新しい規則に引っかかってもほかの依存を止めない)",
       "matchManagers": ["custom.regex"],
       "matchPackageNames": ["@biomejs/biome"],
       "groupName": "biome",
-      "groupSlug": "biome",
-      "automerge": false
+      "groupSlug": "biome"
     }
   ]
 }

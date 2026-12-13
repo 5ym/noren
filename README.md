@@ -183,16 +183,9 @@ Node を使わないので、ビルドが npm の tarball を 1 回だけ取り�
 
 #### 版上げ
 
-版は Renovate が上げるが、integrity は書き換えられないので版上げの PR は CI で落ちる(どれも別の PR になり、自動ではマージしない)。
-新しい版の `dist.integrity` を `Noren.csproj` に入れて、PR の枝に push する。CI のエラーに出る「取れたもの」の `sha512-…` が linux-x64 の値と同じなのも確かめる。
-
-```shell
-curl -s https://registry.npmjs.org/zxing-wasm/<版> | grep -o '"integrity":"[^"]*"'
-pkg=@typescript/typescript   # Biome なら @biomejs/cli
-for p in linux-x64 linux-arm64 win32-x64 win32-arm64 darwin-x64 darwin-arm64; do
-  echo "$p $(curl -s https://registry.npmjs.org/$pkg-$p/<版> | grep -o '"integrity":"[^"]*"')"
-done
-```
+版は Renovate が上げ、同じ PR の中で `scripts/renovate-post-upgrade.mjs` が `Noren.csproj` の integrity を新しい版の npm の `dist.integrity` に書き換える
+(renovate.json の postUpgradeTasks。Renovate 側の許可は danything/gitops の `deploy/renovate/renovate.yaml` の `RENOVATE_ALLOWED_COMMANDS`)。
+ビルドはその値と tarball の sha512 を照らす。手で直すときも同じスクリプトを動かす(`node scripts/renovate-post-upgrade.mjs`)。
 
 - zxing-wasm: 使っている形が変わっていないかを `Scripts/worker/zxing.d.ts` と見比べる
 - Biome: `biome.jsonc` の `$schema` の版は Renovate が同じ PR で上げる。新しい規則に引っかかったものを直す(`biome migrate` が要ることもある)
