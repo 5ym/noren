@@ -1,7 +1,7 @@
 // 画面のスクリプト (src/Noren/Scripts の TypeScript) と CSS (src/Noren/wwwroot/app.css) の lint と整形。
 // C# は dotnet format。動かし方は README の「npm から取るもの」(Noren.csproj の BiomeCheck・BiomeFix)
 {
-  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "$schema": "https://biomejs.dev/schemas/2.6.11/schema.json",
   "files": {
     "includes": [
       "src/Noren/Scripts/**",

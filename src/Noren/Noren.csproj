@@ -159,13 +159,13 @@
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=@biomejs/biome -->
-    <BiomeVersion>2.6.10</BiomeVersion>
-    <BiomeIntegrityLinuxX64>sha512-GcVJ9SJjWBMQUgwn+VQwEzN5mlKk/XQRlK+Bunu25FohZOtr9wtygIKQSS+9ChWoauUbN/4Y/nFTltng5XghRA==</BiomeIntegrityLinuxX64>
-    <BiomeIntegrityLinuxArm64>sha512-mgdDObU9esnB4LHDTeHW5rNY97L0cnSBhgz3aVn3xN452kOUJ8aDfEDVdYxzrEL43ifkPFG8IYXvrJS93z9VlQ==</BiomeIntegrityLinuxArm64>
-    <BiomeIntegrityWin32X64>sha512-JxmB7xWbMJxYhuEh/3E3GuVyp0aU1Yzw2RZDF6IstobKAlpXvh3FjBx1F6g66sETvqPuBzE6l2CNGWdptIILPA==</BiomeIntegrityWin32X64>
-    <BiomeIntegrityWin32Arm64>sha512-Fmv2JxQbQRmx7qSMFZslzzcQVbQq4wo6wfXmql0w8AP6oa5EFPDDuh131kiGMjdmeXyxpc5l1JGhWT+tEOqgsQ==</BiomeIntegrityWin32Arm64>
-    <BiomeIntegrityDarwinX64>sha512-CbTvsWg1vO4d1Kqtik17RuRdkOkgcqfKvPfdfZa0LzSjexNNr4Jxlqu0T82htFhWwfApNKCmM3BzhJBThY+j5Q==</BiomeIntegrityDarwinX64>
-    <BiomeIntegrityDarwinArm64>sha512-BHQz2DiXPM8V5B+Mj2cp9+Jva1iMXARf3now7eCy78gtKweKWThvoBxGwWnRRaGtChVasZiKbOwKKfsie8tlBA==</BiomeIntegrityDarwinArm64>
+    <BiomeVersion>2.6.11</BiomeVersion>
+    <BiomeIntegrityLinuxX64>sha512-iibg22h3K7L8/QyoKbw+aVR3t4Is/k/n0Ak2Bu+kxqlVhKvhrk10DZkvyAP6xxN7XJXtJi0fG2KPgG8bmsVwmw==</BiomeIntegrityLinuxX64>
+    <BiomeIntegrityLinuxArm64>sha512-0h0khHq1AE5tKHYcDxAE215LAv81pb6ZIvvep6/lzt8oQQIW7VBJ0zdE+JtWUCvEQat+KlOewpdZ+zOgtGMojg==</BiomeIntegrityLinuxArm64>
+    <BiomeIntegrityWin32X64>sha512-437Nx3EftvyX0c6HwOPmtehmgjLR5sROsNEilp7sb+6rUmYPTjItsC6AG+Cuhp/xbgi0deMQ9+lyo1CKvxwHJQ==</BiomeIntegrityWin32X64>
+    <BiomeIntegrityWin32Arm64>sha512-Ihg71B52msrK8ioEQFGtnlRl5h0UFqaJCyJ/sbfzm2WgKVyg9oLQjHvDkKIhy+2okRWhwpWxwi485PbhO5wh0g==</BiomeIntegrityWin32Arm64>
+    <BiomeIntegrityDarwinX64>sha512-Q0WT/oGzn8DOHqdR+mVwkoiFUSHJRYdArczwmJI8Jlegb3wKXGUBUyhggCsIrAaTEGwCd58K5lKiuWJPicyHEw==</BiomeIntegrityDarwinX64>
+    <BiomeIntegrityDarwinArm64>sha512-KV5LzZDTg3ti8L8nWimjpZpPqBLAnJAH5bRJoBJV7NxIsXWqO1c9/eyI69xNwykuyquo1s/7I/6AY1FjY/BiuQ==</BiomeIntegrityDarwinArm64>
 
     <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'linux-x64'">$(BiomeIntegrityLinuxX64)</_BiomeIntegrity>
     <_BiomeIntegrity Condition="'$(_HostPlatform)' == 'linux-arm64'">$(BiomeIntegrityLinuxArm64)</_BiomeIntegrity>
