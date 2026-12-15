@@ -1,12 +1,8 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="MSTest.Sdk">
   <PropertyGroup>
-    <OutputType>Exe</OutputType>
     <IsPackable>false</IsPackable>
     <RootNamespace>Noren.Tests</RootNamespace>
   </PropertyGroup>
-  <ItemGroup>
-    <PackageReference Include="TUnit" Version="1.94.1" />
-  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/Noren/Noren.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

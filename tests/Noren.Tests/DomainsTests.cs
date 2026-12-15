@@ -8,8 +8,11 @@ using Noren.Services;
 namespace Noren.Tests;
 
 /// <summary>店の独自ドメイン (docs/saas.md の「PR 18」)。偽の Cloudflare と偽の DNS over HTTPS で</summary>
+[TestClass]
 public class DomainsTests
 {
+    public TestContext TestContext { get; set; } = null!;
+
     /// <summary>偽の Cloudflare の Custom Hostnames (名前ごとに 1 つ) と DNS over HTTPS の TXT</summary>
     internal sealed class FakeCloudflare : HttpMessageHandler, IHttpClientFactory
     {
@@ -113,62 +116,62 @@ public class DomainsTests
         public void Dispose() => P.Dispose();
     }
 
-    [Test]
-    public async Task 設定は3つそろえば開き_一部だけや本番での偽の向き先は起動しない()
+    [TestMethod]
+    public void 設定は3つそろえば開き_一部だけや本番での偽の向き先は起動しない()
     {
         var saas = new SaasConfig("shop.test", "c.db", "s");
         Func<string, string?> Env(params (string, string)[] values) => n => values.FirstOrDefault(v => v.Item1 == n).Item2;
-        await Assert.That(CustomDomainConfig.From(Env(), saas)).IsNull();
+        Assert.IsNull(CustomDomainConfig.From(Env(), saas));
         var full = CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "shops.saas.test")), saas)!;
-        await Assert.That(full.ApiUrl).IsEqualTo(CustomDomainConfig.DefaultApiUrl);
-        await Assert.That(() => CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t")), saas)).Throws<InvalidOperationException>();
-        await Assert.That(() => CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "https://x")), saas)).Throws<InvalidOperationException>();
-        await Assert.That(() => CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "shops.saas.test"), ("DNS_JSON_URL", "http://fake")), saas)).Throws<InvalidOperationException>();
+        Assert.AreEqual(CustomDomainConfig.DefaultApiUrl, full.ApiUrl);
+        Assert.Throws<InvalidOperationException>(() => CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t")), saas));
+        Assert.Throws<InvalidOperationException>(() => CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "https://x")), saas));
+        Assert.Throws<InvalidOperationException>(() => CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "shops.saas.test"), ("DNS_JSON_URL", "http://fake")), saas));
         var local = new SaasConfig("localhost:4176", "c.db", "s");
-        await Assert.That(CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "shops.saas.test"), ("CLOUDFLARE_API_URL", "http://fake/")), local)!.ApiUrl).IsEqualTo("http://fake");
+        Assert.AreEqual("http://fake", CustomDomainConfig.From(Env(("CLOUDFLARE_API_TOKEN", "t"), ("CLOUDFLARE_ZONE_ID", "z"), ("CUSTOM_DOMAIN_TARGET", "shops.saas.test"), ("CLOUDFLARE_API_URL", "http://fake/")), local)!.ApiUrl);
     }
 
-    [Test]
-    public async Task 名前はASCIIの小文字のhostだけ()
+    [TestMethod]
+    public void 名前はASCIIの小文字のhostだけ()
     {
         foreach (var ok in new[] { "shop.example.com", "a.b", "xn--eckwd4c7c.example.jp", "1shop.example.com" })
-            await Assert.That(Data.Domains.ValidName(ok)).IsTrue().Because(ok);
+            Assert.IsTrue(Data.Domains.ValidName(ok), ok);
         foreach (var bad in new[] { "example", "ショップ.example.jp", "Shop.example.com", "1.2.3.4", "-a.example.com", "a-.example.com", "a..b", "*.example.com", "a.example.com:443", "_x.example.com", new string('a', 64) + ".com", "" })
-            await Assert.That(Data.Domains.ValidName(bad)).IsFalse().Because(bad);
-        await Assert.That(Cloudflare.Unquote("\"abc\" \"def\"")).IsEqualTo("abcdef");
-        await Assert.That(Cloudflare.Unquote("abc")).IsEqualTo("abc");
-        await Assert.That(Cloudflare.Unquote(@"""a\\b\""c""")).IsEqualTo(@"a\b""c");
+            Assert.IsFalse(Data.Domains.ValidName(bad), bad);
+        Assert.AreEqual("abcdef", Cloudflare.Unquote("\"abc\" \"def\""));
+        Assert.AreEqual("abc", Cloudflare.Unquote("abc"));
+        Assert.AreEqual(@"a\b""c", Cloudflare.Unquote(@"""a\\b\""c"""));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 足すと行とCloudflareができ_決まりに合わないものは断る()
     {
         using var w = new World();
-        await Assert.That((await w.Domains.Add(w.Owner, w.P.A, " Shop.Example.com ")).Outcome).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(w.Cf.Hostnames.ContainsKey("shop.example.com")).IsTrue();
-        await Assert.That(w.Cf.Hostnames["shop.example.com"]["ssl"]!.Str("method")).IsEqualTo("http");
-        await Assert.That(w.TokenOf("shop.example.com")).Matches("^[0-9a-f]{32}$");
-        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'domain.add'")).IsEqualTo(1);
+        Assert.AreEqual(Admins.Outcome.Done, (await w.Domains.Add(w.Owner, w.P.A, " Shop.Example.com ")).Outcome);
+        Assert.IsTrue(w.Cf.Hostnames.ContainsKey("shop.example.com"));
+        Assert.AreEqual("http", w.Cf.Hostnames["shop.example.com"]["ssl"]!.Str("method"));
+        Assert.MatchesRegex("^[0-9a-f]{32}$", w.TokenOf("shop.example.com"));
+        Assert.AreEqual(1, w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'domain.add'"));
 
         // owner でない・使えない名前・別の店の行
-        await Assert.That((await w.Domains.Add(w.Staff, w.P.A, "x.example.com")).Outcome).IsEqualTo(Admins.Outcome.Forbidden);
+        Assert.AreEqual(Admins.Outcome.Forbidden, (await w.Domains.Add(w.Staff, w.P.A, "x.example.com")).Outcome);
         foreach (var bad in new[] { "a.shop.test", "shop.test", "x.mail.invalid", "shops.saas.test", "ショップ.jp" })
-            await Assert.That((await w.Domains.Add(w.Owner, w.P.A, bad)).Outcome).IsEqualTo(Admins.Outcome.Invalid).Because(bad);
+            Assert.AreEqual(Admins.Outcome.Invalid, (await w.Domains.Add(w.Owner, w.P.A, bad)).Outcome, bad);
         var bUser = w.P.Admins.SignedIn(AdminLogin.Google, "b-owner", "");
         w.P.Admins.AddMember(w.P.B, bUser, "owner");
         var (other, message) = await w.Domains.Add(w.P.Admins.CreateSession(w.P.B, bUser), w.P.B, "shop.example.com");
-        await Assert.That(other).IsEqualTo(Admins.Outcome.Invalid);
-        await Assert.That(message).Contains("他の店");
+        Assert.AreEqual(Admins.Outcome.Invalid, other);
+        Assert.Contains("他の店", message!);
 
         // 3 つまで。自分の行の足し直しは数えない
         await w.Domains.Add(w.Owner, w.P.A, "two.example.com");
         await w.Domains.Add(w.Owner, w.P.A, "three.example.com");
-        await Assert.That((await w.Domains.Add(w.Owner, w.P.A, "four.example.com")).Outcome).IsEqualTo(Admins.Outcome.Invalid);
-        await Assert.That((await w.Domains.Add(w.Owner, w.P.A, "two.example.com")).Outcome).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM shop_domain")).IsEqualTo(3);
+        Assert.AreEqual(Admins.Outcome.Invalid, (await w.Domains.Add(w.Owner, w.P.A, "four.example.com")).Outcome);
+        Assert.AreEqual(Admins.Outcome.Done, (await w.Domains.Add(w.Owner, w.P.A, "two.example.com")).Outcome);
+        Assert.AreEqual(3, w.P.Scalar("SELECT COUNT(*) FROM shop_domain"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 足し直すとCloudflareに無ければ作り_残ったものは使い_movedはPATCHする()
     {
         using var w = new World();
@@ -176,75 +179,75 @@ public class DomainsTests
         var id = w.Cf.Hostnames["shop.example.com"].Str("id");
         // 残ったもの (同じ名前) はそのまま使う
         await w.Domains.Add(w.Owner, w.P.A, "shop.example.com");
-        await Assert.That(w.Cf.Hostnames["shop.example.com"].Str("id")).IsEqualTo(id);
+        Assert.AreEqual(id, w.Cf.Hostnames["shop.example.com"].Str("id"));
         // moved は PATCH で確かめ直させる (仕事も同じ)
         w.Cf.Set("shop.example.com", "moved");
-        await w.Domains.RefreshAll(default);
-        await Assert.That(w.Cf.Hostnames["shop.example.com"].Str("status")).IsEqualTo("pending");
-        await Assert.That(w.Cf.Calls).Contains($"PATCH /client/v4/zones/zone-1/custom_hostnames/{id}");
+        await w.Domains.RefreshAll(TestContext.CancellationToken);
+        Assert.AreEqual("pending", w.Cf.Hostnames["shop.example.com"].Str("status"));
+        Assert.Contains($"PATCH /client/v4/zones/zone-1/custom_hostnames/{id}", w.Cf.Calls);
         // Cloudflare から消えていれば作り直す
         w.Cf.Hostnames.Clear();
-        await w.Domains.RefreshAll(default);
-        await Assert.That(w.Cf.Hostnames.ContainsKey("shop.example.com")).IsTrue();
+        await w.Domains.RefreshAll(TestContext.CancellationToken);
+        Assert.IsTrue(w.Cf.Hostnames.ContainsKey("shop.example.com"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 正式にするにはCloudflareが有効でTXTが合う()
     {
         using var w = new World();
         w.Cf.NewStatus = "pending";
         await w.Domains.Add(w.Owner, w.P.A, "shop.example.com");
         var (outcome, message) = await w.Domains.MakeCanonical(w.Owner, w.P.A, "shop.example.com");
-        await Assert.That(outcome).IsEqualTo(Admins.Outcome.Invalid);
-        await Assert.That(message).Contains("有効");
+        Assert.AreEqual(Admins.Outcome.Invalid, outcome);
+        Assert.Contains("有効", message!);
 
         w.Cf.Set("shop.example.com", "active");
         w.Cf.Hostnames["shop.example.com"]["ssl"]!["status"] = "active";
         // TXT が無い・違う
         (outcome, message) = await w.Domains.MakeCanonical(w.Owner, w.P.A, "shop.example.com");
-        await Assert.That(message).Contains("_noren.shop.example.com");
+        Assert.Contains("_noren.shop.example.com", message!);
         w.Cf.Txt["_noren.shop.example.com"] = ["\"other\""];
-        await Assert.That((await w.Domains.MakeCanonical(w.Owner, w.P.A, "shop.example.com")).Outcome).IsEqualTo(Admins.Outcome.Invalid);
+        Assert.AreEqual(Admins.Outcome.Invalid, (await w.Domains.MakeCanonical(w.Owner, w.P.A, "shop.example.com")).Outcome);
         // owner でない (正式にしてから)
-        await Assert.That(await w.Canonical("shop.example.com")).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(w.P.Shops.OriginOf(w.P.A)).IsEqualTo("https://shop.example.com");
-        await Assert.That((await w.Domains.MakeCanonical(w.Staff, w.P.A, "shop.example.com")).Outcome).IsEqualTo(Admins.Outcome.Forbidden);
+        Assert.AreEqual(Admins.Outcome.Done, await w.Canonical("shop.example.com"));
+        Assert.AreEqual("https://shop.example.com", w.P.Shops.OriginOf(w.P.A));
+        Assert.AreEqual(Admins.Outcome.Forbidden, (await w.Domains.MakeCanonical(w.Staff, w.P.A, "shop.example.com")).Outcome);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 入口は正式なドメインで店を開き_サブドメインと前のドメインは301_確かめていない行は店にしない()
     {
         using var w = new World();
         await w.Domains.Add(w.Owner, w.P.A, "shop.example.com");
         await w.Domains.Add(w.Owner, w.P.A, "new.example.com");
         // 確かめていない行は店にならない
-        await Assert.That(w.P.Shops.Find("shop.example.com", "/").Shop).IsNull();
-        await Assert.That(w.P.Shops.Find("shop.example.com", "/").RedirectTo).IsNull();
+        Assert.IsNull(w.P.Shops.Find("shop.example.com", "/").Shop);
+        Assert.IsNull(w.P.Shops.Find("shop.example.com", "/").RedirectTo);
 
-        await Assert.That(await w.Canonical("shop.example.com")).IsEqualTo(Admins.Outcome.Done);
+        Assert.AreEqual(Admins.Outcome.Done, await w.Canonical("shop.example.com"));
         var shop = w.P.Shops.Find("Shop.Example.com:443", "/").Shop!;
-        await Assert.That(shop.Id).IsEqualTo(w.P.A);
-        await Assert.That(shop.Origin).IsEqualTo("https://shop.example.com");
-        await Assert.That(w.P.Shops.ForBackground(w.P.A, "test").Origin).IsEqualTo("https://shop.example.com");
-        await Assert.That(w.P.Shops.Find("a.shop.test", "/items/x?y=1").RedirectTo).IsEqualTo("https://shop.example.com/items/x?y=1");
+        Assert.AreEqual(w.P.A, shop.Id);
+        Assert.AreEqual("https://shop.example.com", shop.Origin);
+        Assert.AreEqual("https://shop.example.com", w.P.Shops.ForBackground(w.P.A, "test").Origin);
+        Assert.AreEqual("https://shop.example.com/items/x?y=1", w.P.Shops.Find("a.shop.test", "/items/x?y=1").RedirectTo);
 
         // 替えると前のドメインは新しいドメインへ
-        await Assert.That(await w.Canonical("new.example.com")).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(w.P.Shops.Find("shop.example.com", "/o").RedirectTo).IsEqualTo("https://new.example.com/o");
+        Assert.AreEqual(Admins.Outcome.Done, await w.Canonical("new.example.com"));
+        Assert.AreEqual("https://new.example.com/o", w.P.Shops.Find("shop.example.com", "/o").RedirectTo);
 
         // 外すとサブドメインに戻り、そのドメインは店にならない。古い TXT は次の行に効かない
-        await Assert.That(await w.Domains.Remove(w.Owner, w.P.A, "new.example.com")).IsEqualTo(Admins.Outcome.Done);
-        await Assert.That(w.Cf.Hostnames.ContainsKey("new.example.com")).IsFalse();
-        await Assert.That(w.P.Shops.OriginOf(w.P.A)).IsEqualTo("https://a.shop.test");
-        await Assert.That(w.P.Shops.Find("new.example.com", "/").Shop).IsNull();
-        await Assert.That(w.P.Shops.Find("a.shop.test", "/").Shop?.Id).IsEqualTo(w.P.A);
+        Assert.AreEqual(Admins.Outcome.Done, await w.Domains.Remove(w.Owner, w.P.A, "new.example.com"));
+        Assert.IsFalse(w.Cf.Hostnames.ContainsKey("new.example.com"));
+        Assert.AreEqual("https://a.shop.test", w.P.Shops.OriginOf(w.P.A));
+        Assert.IsNull(w.P.Shops.Find("new.example.com", "/").Shop);
+        Assert.AreEqual(w.P.A, w.P.Shops.Find("a.shop.test", "/").Shop?.Id);
         var old = w.Cf.Txt["_noren.new.example.com"];
         await w.Domains.Add(w.Owner, w.P.A, "new.example.com");
-        await Assert.That(w.Cf.Txt["_noren.new.example.com"]).IsEquivalentTo(old);
-        await Assert.That((await w.Domains.MakeCanonical(w.Owner, w.P.A, "new.example.com")).Outcome).IsEqualTo(Admins.Outcome.Invalid);
+        Assert.AreSequenceEqual(old, w.Cf.Txt["_noren.new.example.com"], SequenceOrder.InAnyOrder);
+        Assert.AreEqual(Admins.Outcome.Invalid, (await w.Domains.MakeCanonical(w.Owner, w.P.A, "new.example.com")).Outcome);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 放すとCloudflareと行を消してサブドメインに戻す()
     {
         using var w = new World();
@@ -254,17 +257,17 @@ public class DomainsTests
         var bind = Rand.Token();
         var token = w.P.Shops.Platform.SignIn(w.P.Shops.Platform.IssueTicket(Sessions.Hash(bind), user), bind).Token!;
 
-        await Assert.That((await w.Domains.Release(null, "shop.example.com")).Outcome).IsEqualTo(Platform.Outcome.Forbidden);
-        await Assert.That(w.Cf.Hostnames.ContainsKey("shop.example.com")).IsTrue();
-        await Assert.That((await w.Domains.Release(token, "nothing.example.com")).Outcome).IsEqualTo(Platform.Outcome.Invalid);
-        await Assert.That((await w.Domains.Release(token, "Shop.Example.com")).Outcome).IsEqualTo(Platform.Outcome.Done);
-        await Assert.That(w.Cf.Hostnames.ContainsKey("shop.example.com")).IsFalse();
-        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM shop_domain")).IsEqualTo(0);
-        await Assert.That(w.P.Shops.OriginOf(w.P.A)).IsEqualTo("https://a.shop.test");
-        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.domain.release'")).IsEqualTo(1);
+        Assert.AreEqual(Platform.Outcome.Forbidden, (await w.Domains.Release(null, "shop.example.com")).Outcome);
+        Assert.IsTrue(w.Cf.Hostnames.ContainsKey("shop.example.com"));
+        Assert.AreEqual(Platform.Outcome.Invalid, (await w.Domains.Release(token, "nothing.example.com")).Outcome);
+        Assert.AreEqual(Platform.Outcome.Done, (await w.Domains.Release(token, "Shop.Example.com")).Outcome);
+        Assert.IsFalse(w.Cf.Hostnames.ContainsKey("shop.example.com"));
+        Assert.AreEqual(0, w.P.Scalar("SELECT COUNT(*) FROM shop_domain"));
+        Assert.AreEqual("https://a.shop.test", w.P.Shops.OriginOf(w.P.A));
+        Assert.AreEqual(1, w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.domain.release'"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 放す間に外されて別の店が同じ名前を足したら_その店の行は消さない()
     {
         using var w = new World();
@@ -280,12 +283,12 @@ public class DomainsTests
             w.P.Exec($"INSERT INTO shop_domain (hostname, shopId, token, createdAt) VALUES ('shop.example.com', '{w.P.B}', 'b-token', 1)");
         };
 
-        await Assert.That((await w.Domains.Release(token, "shop.example.com")).Outcome).IsEqualTo(Platform.Outcome.Invalid);
-        await Assert.That(w.P.Shops.Domains.ShopOf("shop.example.com")).IsEqualTo(w.P.B);
-        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.domain.release'")).IsEqualTo(0);
+        Assert.AreEqual(Platform.Outcome.Invalid, (await w.Domains.Release(token, "shop.example.com")).Outcome);
+        Assert.AreEqual(w.P.B, w.P.Shops.Domains.ShopOf("shop.example.com"));
+        Assert.AreEqual(0, w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'platform.domain.release'"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 確かめないまま期限を過ぎた行は正式にも足し直しもできず_仕事がCloudflareと行を消す()
     {
         using var w = new World();
@@ -294,47 +297,47 @@ public class DomainsTests
         await w.Canonical("kept.example.com");
         await w.Domains.Add(w.Owner, w.P.A, "new.example.com");
         var row = w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "new.example.com");
-        await Assert.That(w.Domains.Expired(row)).IsFalse();
-        await Assert.That(w.Domains.Deadline(row)).IsEqualTo(row.CreatedAt + (long)TimeSpan.FromDays(7).TotalMilliseconds);
+        Assert.IsFalse(w.Domains.Expired(row));
+        Assert.AreEqual(row.CreatedAt + (long)TimeSpan.FromDays(7).TotalMilliseconds, w.Domains.Deadline(row));
         // 7 日より前に足したことにする (確かめた行も)
         w.P.Exec($"UPDATE shop_domain SET createdAt = createdAt - {(long)TimeSpan.FromDays(7).TotalMilliseconds + 1} WHERE hostname IN ('old.example.com', 'kept.example.com')");
         var old = w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "old.example.com");
-        await Assert.That(w.Domains.Expired(old)).IsTrue();
-        await Assert.That(w.Domains.Deadline(w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "kept.example.com"))).IsNull();
+        Assert.IsTrue(w.Domains.Expired(old));
+        Assert.IsNull(w.Domains.Deadline(w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "kept.example.com")));
 
         // 正式にも、足し直し (確かめ直す) もできず、期限は延びない。Cloudflare にも触れない
         w.Cf.Txt[CustomDomains.TxtName("old.example.com")] = [w.TokenOf("old.example.com")];
         var calls = w.Cf.Calls.Count;
         var (outcome, message) = await w.Domains.MakeCanonical(w.Owner, w.P.A, "old.example.com");
-        await Assert.That(outcome).IsEqualTo(Admins.Outcome.Invalid);
-        await Assert.That(message).IsEqualTo(Data.Domains.ExpiredMessage);
+        Assert.AreEqual(Admins.Outcome.Invalid, outcome);
+        Assert.AreEqual(Data.Domains.ExpiredMessage, message);
         (outcome, message) = await w.Domains.Add(w.Owner, w.P.A, "Old.example.com");
-        await Assert.That(outcome).IsEqualTo(Admins.Outcome.Invalid);
-        await Assert.That(message).IsEqualTo(Data.Domains.ExpiredMessage);
-        await Assert.That(w.Cf.Calls.Count).IsEqualTo(calls);
-        await Assert.That(w.Domains.Expired(w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "old.example.com"))).IsTrue();
+        Assert.AreEqual(Admins.Outcome.Invalid, outcome);
+        Assert.AreEqual(Data.Domains.ExpiredMessage, message);
+        Assert.AreEqual(calls, w.Cf.Calls.Count);
+        Assert.IsTrue(w.Domains.Expired(w.P.Shops.Domains.Of(w.P.A).Single(r => r.Hostname == "old.example.com")));
 
         // 仕事は期限切れの行を Cloudflare と行から消し (audit は人無し)、確かめた行と期限の内の行は残す
-        await w.Domains.RefreshAll(default);
-        await Assert.That(w.P.Shops.Domains.Of(w.P.A).Select(r => r.Hostname)).IsEquivalentTo(new[] { "kept.example.com", "new.example.com" });
-        await Assert.That(w.Cf.Hostnames.Keys).IsEquivalentTo(new[] { "kept.example.com", "new.example.com" });
-        await Assert.That(w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'domain.expire' AND userId IS NULL")).IsEqualTo(1);
-        await Assert.That(w.P.Shops.OriginOf(w.P.A)).IsEqualTo("https://kept.example.com");
+        await w.Domains.RefreshAll(TestContext.CancellationToken);
+        Assert.AreSequenceEqual(new[] { "kept.example.com", "new.example.com" }, w.P.Shops.Domains.Of(w.P.A).Select(r => r.Hostname), SequenceOrder.InAnyOrder);
+        Assert.AreSequenceEqual(new[] { "kept.example.com", "new.example.com" }, w.Cf.Hostnames.Keys, SequenceOrder.InAnyOrder);
+        Assert.AreEqual(1, w.P.Scalar("SELECT COUNT(*) FROM audit WHERE action = 'domain.expire' AND userId IS NULL"));
+        Assert.AreEqual("https://kept.example.com", w.P.Shops.OriginOf(w.P.A));
 
         // 足し直すと新しい行 (新しい TXT の値) で続けられる
         var oldToken = w.Cf.Txt[CustomDomains.TxtName("old.example.com")][0];
         await w.Domains.Add(w.Owner, w.P.A, "old.example.com");
-        await Assert.That(w.TokenOf("old.example.com")).IsNotEqualTo(oldToken);
-        await Assert.That(await w.Canonical("old.example.com")).IsEqualTo(Admins.Outcome.Done);
+        Assert.AreNotEqual(oldToken, w.TokenOf("old.example.com"));
+        Assert.AreEqual(Admins.Outcome.Done, await w.Canonical("old.example.com"));
     }
 
-    [Test]
-    public async Task 手元のドメインのoriginはSAAS_BASE_DOMAINのportを付ける()
+    [TestMethod]
+    public void 手元のドメインのoriginはSAAS_BASE_DOMAINのportを付ける()
     {
         var dir = Path.Combine(Path.GetTempPath(), "noren-tests", Guid.NewGuid().ToString("N"));
         var shops = Shops.Open(new SaasConfig("localhost:4176", Path.Combine(dir, "control.db"), Path.Combine(dir, "shops")), NullLogger<Shops>.Instance);
-        await Assert.That(shops.Origin("a", "shop.e2e.test")).IsEqualTo("http://shop.e2e.test:4176");
-        await Assert.That(shops.Origin("a", null)).IsEqualTo("http://a.localhost:4176");
+        Assert.AreEqual("http://shop.e2e.test:4176", shops.Origin("a", "shop.e2e.test"));
+        Assert.AreEqual("http://a.localhost:4176", shops.Origin("a", null));
         Microsoft.Data.Sqlite.SqliteConnection.ClearAllPools();
         Directory.Delete(dir, recursive: true);
     }

@@ -13,6 +13,7 @@ using Noren.Services;
 namespace Noren.Tests;
 
 /// <summary>saas の店の管理者のログイン (docs/saas.md の「PR 10a」)。引換券・控え・auth. の窓口</summary>
+[TestClass]
 public class AdminLoginTests
 {
     const string Base = "shop.test";
@@ -66,21 +67,21 @@ public class AdminLoginTests
 
     // ---- 引換券と控え (DB) ----
 
-    [Test]
-    public async Task 券は1回きりで_合うbindと店のときだけ通る()
+    [TestMethod]
+    public void 券は1回きりで_合うbindと店のときだけ通る()
     {
         using var p = new Platform();
         var user = p.Admins.SignedIn("google", "g-1", "太郎");
         var bind = Rand.Token();
         var ticket = p.Admins.IssueTicket(p.A, Sessions.Hash(bind), user);
         // DB にはハッシュだけ
-        await Assert.That(p.Scalar($"SELECT COUNT(*) FROM login_ticket WHERE tokenHash = '{ticket}'")).IsEqualTo(0);
-        await Assert.That(p.Admins.Redeem(ticket, p.A, bind)).IsEqualTo(user);
-        await Assert.That(p.Admins.Redeem(ticket, p.A, bind)).IsNull();
+        Assert.AreEqual(0, p.Scalar($"SELECT COUNT(*) FROM login_ticket WHERE tokenHash = '{ticket}'"));
+        Assert.AreEqual(user, p.Admins.Redeem(ticket, p.A, bind));
+        Assert.IsNull(p.Admins.Redeem(ticket, p.A, bind));
     }
 
-    [Test]
-    public async Task 外れた券も消える_別の店_別のbind_bind無し_期限切れ()
+    [TestMethod]
+    public void 外れた券も消える_別の店_別のbind_bind無し_期限切れ()
     {
         using var p = new Platform();
         var user = p.Admins.SignedIn("google", "g-1", "太郎");
@@ -88,51 +89,51 @@ public class AdminLoginTests
         foreach (var (shop, given) in new[] { (p.B, bind), (p.A, Rand.Token()), (p.A, (string?)null) })
         {
             var ticket = p.Admins.IssueTicket(p.A, Sessions.Hash(bind), user);
-            await Assert.That(p.Admins.Redeem(ticket, shop, given)).IsNull();
+            Assert.IsNull(p.Admins.Redeem(ticket, shop, given));
             // 外れた券は、そのあと正しく使おうとしても通らない
-            await Assert.That(p.Admins.Redeem(ticket, p.A, bind)).IsNull();
+            Assert.IsNull(p.Admins.Redeem(ticket, p.A, bind));
         }
         var old = p.Admins.IssueTicket(p.A, Sessions.Hash(bind), user);
         p.Exec("UPDATE login_ticket SET expiresAt = 1");
-        await Assert.That(p.Admins.Redeem(old, p.A, bind)).IsNull();
+        Assert.IsNull(p.Admins.Redeem(old, p.A, bind));
     }
 
-    [Test]
-    public async Task 控えは今の店と種類でだけ引け_メンバーから外すとすぐ通らず_足し直しても戻らない()
+    [TestMethod]
+    public void 控えは今の店と種類でだけ引け_メンバーから外すとすぐ通らず_足し直しても戻らない()
     {
         using var p = new Platform();
         var user = p.Admins.SignedIn("google", "g-1", "太郎");
         // メンバーでなければ控えは作らない
-        await Assert.That(p.Admins.CreateSession(p.A, user)).IsNull();
+        Assert.IsNull(p.Admins.CreateSession(p.A, user));
         p.Admins.AddMember(p.A, user, "owner");
         var token = p.Admins.CreateSession(p.A, user)!;
-        await Assert.That(p.Admins.Find(token, p.A)?.Role).IsEqualTo("admin");
-        await Assert.That(p.Admins.Find(token, p.A)?.Name).IsEqualTo("太郎");
-        await Assert.That(p.Admins.Find(token, p.B)).IsNull();
+        Assert.AreEqual("admin", p.Admins.Find(token, p.A)?.Role);
+        Assert.AreEqual("太郎", p.Admins.Find(token, p.A)?.Name);
+        Assert.IsNull(p.Admins.Find(token, p.B));
         // 買う人の控えとしては引けない
         p.Exec("UPDATE session SET kind = 'buyer'");
-        await Assert.That(p.Admins.Find(token, p.A)).IsNull();
+        Assert.IsNull(p.Admins.Find(token, p.A));
         p.Exec("UPDATE session SET kind = 'admin'");
         // 役は毎回 member から
         p.Admins.AddMember(p.A, user, "staff");
-        await Assert.That(p.Admins.Find(token, p.A)?.Role).IsEqualTo("staff");
+        Assert.AreEqual("staff", p.Admins.Find(token, p.A)?.Role);
         p.Admins.RemoveMember(p.A, user);
-        await Assert.That(p.Admins.Find(token, p.A)).IsNull();
+        Assert.IsNull(p.Admins.Find(token, p.A));
         p.Admins.AddMember(p.A, user, "admin");
-        await Assert.That(p.Admins.Find(token, p.A)).IsNull();
+        Assert.IsNull(p.Admins.Find(token, p.A));
         // DB にトークンはそのまま無い
-        await Assert.That(p.Scalar($"SELECT COUNT(*) FROM session WHERE tokenHash = '{token}'")).IsEqualTo(0);
-        await Assert.That(() => p.Admins.AddMember(p.A, user, "root")).Throws<ArgumentException>();
+        Assert.AreEqual(0, p.Scalar($"SELECT COUNT(*) FROM session WHERE tokenHash = '{token}'"));
+        Assert.Throws<ArgumentException>(() => p.Admins.AddMember(p.A, user, "root"));
     }
 
-    [Test]
-    public async Task 同じproviderとsubjectは同じ人で名前は書き替わる()
+    [TestMethod]
+    public void 同じproviderとsubjectは同じ人で名前は書き替わる()
     {
         using var p = new Platform();
         var a = p.Admins.SignedIn("google", "g-1", "太郎");
-        await Assert.That(p.Admins.SignedIn("google", "g-1", "太郎 2")).IsEqualTo(a);
-        await Assert.That(p.Admins.SignedIn("microsoft", "g-1", "太郎")).IsNotEqualTo(a);
-        await Assert.That(p.Scalar($"SELECT COUNT(*) FROM admin_user WHERE name = '太郎 2'")).IsEqualTo(1);
+        Assert.AreEqual(a, p.Admins.SignedIn("google", "g-1", "太郎 2"));
+        Assert.AreNotEqual(a, p.Admins.SignedIn("microsoft", "g-1", "太郎"));
+        Assert.AreEqual(1, p.Scalar($"SELECT COUNT(*) FROM admin_user WHERE name = '太郎 2'"));
     }
 
     // ---- 通しで (偽の Google・auth. の枝・店) ----
@@ -215,7 +216,7 @@ public class AdminLoginTests
         public async Task<string> ToTicket(string shop = "a", string to = "/admin/x", string? provider = null)
         {
             using var callback = await ToCallback(shop, to, provider);
-            await Assert.That((int)callback.StatusCode).IsEqualTo(302);
+            Assert.AreEqual(302, (int)callback.StatusCode);
             return callback.Headers.Location!.ToString();
         }
 
@@ -227,16 +228,16 @@ public class AdminLoginTests
                 r.Headers.Add("Origin", $"https://{shop}.{Base}");
                 r.Content = new FormUrlEncodedContent(provider is null ? [new("to", to)] : [new("to", to), new("provider", provider)]);
             });
-            await Assert.That((int)start.StatusCode).IsEqualTo(303);
+            Assert.AreEqual(303, (int)start.StatusCode);
             var auth = start.Headers.Location!.ToString();
-            await Assert.That(auth).StartsWith($"https://auth.{Base}/start?");
+            Assert.StartsWith($"https://auth.{Base}/start?", auth);
             using var challenge = await Get(auth);
             var idp = provider == AdminLogin.Microsoft ? Ms : Idp;
-            await Assert.That(challenge.Headers.Location!.ToString()).StartsWith($"{idp.Issuer}/authorize?");
-            await Assert.That(challenge.Headers.Location!.ToString()).Contains("prompt=select_account");
+            Assert.StartsWith($"{idp.Issuer}/authorize?", challenge.Headers.Location!.ToString());
+            Assert.Contains("prompt=select_account", challenge.Headers.Location!.ToString());
             using var authorize = await Get(challenge.Headers.Location!.ToString());
             var back = authorize.Headers.Location!.ToString();
-            await Assert.That(back).StartsWith($"https://auth.{Base}/oidc/{provider ?? AdminLogin.Google}?");
+            Assert.StartsWith($"https://auth.{Base}/oidc/{provider ?? AdminLogin.Google}?", back);
             return await Get(back);
         }
 
@@ -260,35 +261,35 @@ public class AdminLoginTests
         return user;
     }
 
-    [Test]
+    [TestMethod]
     public async Task メンバーはGoogleで店に入れて_券は2度使えず_別の店では入っていない()
     {
         await using var app = await App.Start();
         Member(app, app.P.A, "owner");
         var complete = await app.ToTicket();
-        await Assert.That(complete).StartsWith($"https://a.{Base}/login/complete?t=");
+        Assert.StartsWith($"https://a.{Base}/login/complete?t=", complete);
         using var done = await app.Complete(complete);
-        await Assert.That((int)done.StatusCode).IsEqualTo(302);
-        await Assert.That(done.Headers.Location!.ToString()).IsEqualTo("/admin/x");
-        await Assert.That(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_session")).IsTrue();
-        await Assert.That(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_handoff")).IsFalse();
+        Assert.AreEqual(302, (int)done.StatusCode);
+        Assert.AreEqual("/admin/x", done.Headers.Location!.ToString());
+        Assert.IsTrue(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_session"));
+        Assert.IsFalse(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_handoff"));
         using var admin = await app.Get($"https://a.{Base}/admin", r => r.Headers.Accept.ParseAdd("text/html"));
-        await Assert.That(admin.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, admin.StatusCode);
         // auth に控えは無い (IdP の名前を DB に書いた)
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user WHERE name = 'テスト 太郎'")).IsEqualTo(1);
+        Assert.AreEqual(1, app.P.Scalar("SELECT COUNT(*) FROM admin_user WHERE name = 'テスト 太郎'"));
 
         // 同じ券をもう一度
         using var again = await app.Complete(complete);
-        await Assert.That(again.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, again.StatusCode);
 
         // a の控えを b へ持って行っても通らない
         app.Jar[$"b.{Base}"] = new() { ["__Host-noren_session"] = app.Jar[$"a.{Base}"]["__Host-noren_session"] };
         using var other = await app.Get($"https://b.{Base}/admin", r => r.Headers.Accept.ParseAdd("text/html"));
-        await Assert.That((int)other.StatusCode).IsEqualTo(302);
-        await Assert.That(other.Headers.Location!.ToString()).StartsWith("/login?to=");
+        Assert.AreEqual(302, (int)other.StatusCode);
+        Assert.StartsWith("/login?to=", other.Headers.Location!.ToString());
     }
 
-    [Test]
+    [TestMethod]
     public async Task 別の店の券や_クッキーの無いブラウザでは入れない()
     {
         await using var app = await App.Start();
@@ -298,46 +299,46 @@ public class AdminLoginTests
         var complete = await app.ToTicket("a");
         app.Jar[$"b.{Base}"] = new(app.Jar[$"a.{Base}"]);
         using var wrongShop = await app.Complete(complete.Replace($"https://a.{Base}", $"https://b.{Base}", StringComparison.Ordinal));
-        await Assert.That(wrongShop.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, wrongShop.StatusCode);
         // 外れた券は消えている
         using var after = await app.Complete(complete);
-        await Assert.That(after.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, after.StatusCode);
 
         // 別のブラウザ (handoff のクッキーが無い) に券を渡しても入れない (ログインの CSRF)
         var stolen = await app.ToTicket("a");
         app.Jar.Remove($"a.{Base}");
         using var csrf = await app.Complete(stolen);
-        await Assert.That(csrf.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM session")).IsEqualTo(0);
+        Assert.AreEqual(HttpStatusCode.Forbidden, csrf.StatusCode);
+        Assert.AreEqual(0, app.P.Scalar("SELECT COUNT(*) FROM session"));
 
         // 画像などから踏ませても使えない (PR 9 の GET の一覧)
         var embedded = await app.ToTicket("a");
         using var img = await app.Get(embedded, r => r.Headers.Add("Sec-Fetch-Dest", "image"));
-        await Assert.That(img.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, img.StatusCode);
     }
 
-    [Test]
+    [TestMethod]
     public async Task メンバーでない人とスタッフ()
     {
         await using var app = await App.Start();
         using var none = await app.Complete(await app.ToTicket());
-        await Assert.That(none.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        await Assert.That(await none.Content.ReadAsStringAsync()).Contains("メンバーではありません");
+        Assert.AreEqual(HttpStatusCode.Forbidden, none.StatusCode);
+        Assert.Contains("メンバーではありません", await none.Content.ReadAsStringAsync());
 
         Member(app, app.P.A, "staff");
         using var staff = await app.Complete(await app.ToTicket(to: "/"));
-        await Assert.That(staff.Headers.Location!.ToString()).IsEqualTo("/staff");
+        Assert.AreEqual("/staff", staff.Headers.Location!.ToString());
         using var admin = await app.Get($"https://a.{Base}/admin");
-        await Assert.That(admin.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, admin.StatusCode);
         using var staffPage = await app.Get($"https://a.{Base}/staff/x");
-        await Assert.That(staffPage.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, staffPage.StatusCode);
 
         // ログアウトで control の控えが消える
         using var logout = await app.Send(HttpMethod.Post, $"https://a.{Base}/logout", r => r.Headers.Add("Origin", $"https://a.{Base}"));
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM session")).IsEqualTo(0);
+        Assert.AreEqual(0, app.P.Scalar("SELECT COUNT(*) FROM session"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task メンバーでない人のログインでは前の控えは残り_メンバーなら入れ替わる()
     {
         await using var app = await App.Start();
@@ -346,15 +347,15 @@ public class AdminLoginTests
         var before = app.Jar[$"a.{Base}"]["__Host-noren_session"];
         app.Idp.Claims = c => c["sub"] = "someone-else";
         using var refused = await app.Complete(await app.ToTicket(to: "/staff"));
-        await Assert.That(refused.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        await Assert.That(app.P.Admins.Find(before, app.P.A)).IsNotNull();
+        Assert.AreEqual(HttpStatusCode.Forbidden, refused.StatusCode);
+        Assert.IsNotNull(app.P.Admins.Find(before, app.P.A));
         app.Idp.Claims = _ => { };
         using var again = await app.Complete(await app.ToTicket(to: "/staff"));
-        await Assert.That(app.P.Admins.Find(before, app.P.A)).IsNull();
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM session")).IsEqualTo(1);
+        Assert.IsNull(app.P.Admins.Find(before, app.P.A));
+        Assert.AreEqual(1, app.P.Scalar("SELECT COUNT(*) FROM session"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 別の店からのログインの始めは403でクッキーを付けない()
     {
         await using var app = await App.Start();
@@ -363,89 +364,90 @@ public class AdminLoginTests
             r.Headers.Add("Origin", $"https://b.{Base}");
             r.Content = new FormUrlEncodedContent([new("to", "/admin")]);
         });
-        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        await Assert.That(app.Jar.ContainsKey($"a.{Base}")).IsFalse();
+        Assert.AreEqual(HttpStatusCode.Forbidden, res.StatusCode);
+        Assert.IsFalse(app.Jar.ContainsKey($"a.{Base}"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task ASCIIでない戻り先でもログインが終わる()
     {
         await using var app = await App.Start();
         Member(app, app.P.A, "admin");
         var complete = await app.ToTicket(to: "/admin/あ");
         using var done = await app.Complete(complete);
-        await Assert.That((int)done.StatusCode).IsEqualTo(302);
-        await Assert.That(done.Headers.Location!.OriginalString).IsEqualTo("/admin/%E3%81%82");
-        await Assert.That(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_session")).IsTrue();
+        Assert.AreEqual(302, (int)done.StatusCode);
+        Assert.AreEqual("/admin/%E3%81%82", done.Headers.Location!.OriginalString);
+        Assert.IsTrue(app.Jar[$"a.{Base}"].ContainsKey("__Host-noren_session"));
         // 券の URL の to に ASCII でない文字を入れても 500 にならない
         using var raw = await app.Complete((await app.ToTicket()).Replace("&to=%2Fadmin%2Fx", "&to=%2F%E3%81%84", StringComparison.Ordinal));
-        await Assert.That(raw.Headers.Location!.OriginalString).IsEqualTo("/%E3%81%84");
+        Assert.AreEqual("/%E3%81%84", raw.Headers.Location!.OriginalString);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 外への戻り先は使わず_券は店の正式なoriginへ()
     {
         await using var app = await App.Start();
         Member(app, app.P.A, "admin");
         var complete = await app.ToTicket(to: "https://evil.example/x");
-        await Assert.That(complete).StartsWith($"https://a.{Base}/login/complete?");
-        await Assert.That(complete).EndsWith("&to=%2F");
+        Assert.StartsWith($"https://a.{Base}/login/complete?", complete);
+        Assert.EndsWith("&to=%2F", complete);
         // 券の URL の to を書き替えても店の中のパスだけ
         using var done = await app.Complete(complete.Replace("&to=%2F", "&to=%2F%09%2Fevil.example", StringComparison.Ordinal));
-        await Assert.That(done.Headers.Location!.ToString()).IsEqualTo("/admin");
+        Assert.AreEqual("/admin", done.Headers.Location!.ToString());
     }
 
-    [Test]
+    [TestMethod]
     public async Task authのHostは窓口だけで_店のHostのIdPの戻りは404()
     {
         await using var app = await App.Start();
         foreach (var path in new[] { "/", "/admin", "/login", "/oidc", "/api/stripe/webhook" })
         {
             using var res = await app.Get($"https://auth.{Base}{path}");
-            await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            Assert.AreEqual(HttpStatusCode.NotFound, res.StatusCode);
         }
         using var callback = await app.Get($"https://a.{Base}/oidc/google?code=x&state=y");
-        await Assert.That(callback.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+        Assert.AreEqual(HttpStatusCode.NotFound, callback.StatusCode);
         var bind = Sessions.Hash("x");
         using var unknown = await app.Get($"https://auth.{Base}/start?shop=0123456789abcdef0123456789abcdef&bind={bind}");
-        await Assert.That(unknown.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        Assert.AreEqual(HttpStatusCode.BadRequest, unknown.StatusCode);
         using var badBind = await app.Get($"https://auth.{Base}/start?shop={app.P.A}&bind=short");
-        await Assert.That(badBind.StatusCode).IsEqualTo(HttpStatusCode.BadRequest);
+        Assert.AreEqual(HttpStatusCode.BadRequest, badBind.StatusCode);
         using var ok = await app.Get($"https://auth.{Base}/start?shop={app.P.A}&bind={bind}");
-        await Assert.That((int)ok.StatusCode).IsEqualTo(302);
+        Assert.AreEqual(302, (int)ok.StatusCode);
         // ハンドラのクッキーは __Host- で Secure・Path=/
         foreach (var c in ok.Headers.GetValues("Set-Cookie"))
         {
-            await Assert.That(c).StartsWith("__Host-noren_");
-            await Assert.That(c).Contains("secure", StringComparison.OrdinalIgnoreCase);
-            await Assert.That(c).Contains("path=/;", StringComparison.OrdinalIgnoreCase);
+            Assert.StartsWith("__Host-noren_", c);
+            Assert.Contains("secure", c, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("path=/;", c, StringComparison.OrdinalIgnoreCase);
         }
     }
 }
 
 /// <summary>店の管理者の Microsoft (docs/saas.md の「PR 10b」)。Entra ID の common の形の偽の IdP で</summary>
+[TestClass]
 public class MicrosoftLoginTests
 {
     const string Base = "shop.test";
     const string OtherTid = "33333333-3333-3333-3333-333333333333";
 
-    [Test]
+    [TestMethod]
     public async Task Microsoftで入れて_人の鍵はtidとoid_毎回アカウントを選ばせる()
     {
         await using var app = await AdminLoginTests.App.Start();
         var key = $"{OidcLoginTests.FakeIdp.Tid}:{OidcLoginTests.FakeIdp.Oid}";
         app.P.Admins.AddMember(app.P.A, app.P.Admins.SignedIn(AdminLogin.Microsoft, key, ""), "owner");
         using var done = await app.Complete(await app.ToTicket(provider: AdminLogin.Microsoft));
-        await Assert.That((int)done.StatusCode).IsEqualTo(302);
-        await Assert.That(done.Headers.Location!.ToString()).IsEqualTo("/admin/x");
-        await Assert.That(app.Ms.Prompt).IsEqualTo("select_account");
-        await Assert.That(app.Ms.RedirectUri).IsEqualTo($"https://auth.{Base}/oidc/microsoft");
-        await Assert.That(app.P.Scalar($"SELECT COUNT(*) FROM admin_user WHERE provider = 'microsoft' AND subject = '{key}' AND name = 'テスト 太郎'")).IsEqualTo(1);
+        Assert.AreEqual(302, (int)done.StatusCode);
+        Assert.AreEqual("/admin/x", done.Headers.Location!.ToString());
+        Assert.AreEqual("select_account", app.Ms.Prompt);
+        Assert.AreEqual($"https://auth.{Base}/oidc/microsoft", app.Ms.RedirectUri);
+        Assert.AreEqual(1, app.P.Scalar($"SELECT COUNT(*) FROM admin_user WHERE provider = 'microsoft' AND subject = '{key}' AND name = 'テスト 太郎'"));
         // Google の同じ sub の人とは別 (アドレスでもつながない)
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user WHERE subject = 'user-1'")).IsEqualTo(0);
+        Assert.AreEqual(0, app.P.Scalar("SELECT COUNT(*) FROM admin_user WHERE subject = 'user-1'"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 同じoidでも別のテナントは別の人()
     {
         await using var app = await AdminLoginTests.App.Start();
@@ -456,9 +458,9 @@ public class MicrosoftLoginTests
             c["iss"] = app.Ms.TenantIssuer(OtherTid);
         };
         using var other = await app.Complete(await app.ToTicket(provider: AdminLogin.Microsoft));
-        await Assert.That(other.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Forbidden);
-        await Assert.That(await other.Content.ReadAsStringAsync()).Contains("メンバーではありません");
-        await Assert.That(app.P.Scalar($"SELECT COUNT(*) FROM admin_user WHERE subject = '{OtherTid}:{OidcLoginTests.FakeIdp.Oid}'")).IsEqualTo(1);
+        Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, other.StatusCode);
+        Assert.Contains("メンバーではありません", await other.Content.ReadAsStringAsync());
+        Assert.AreEqual(1, app.P.Scalar($"SELECT COUNT(*) FROM admin_user WHERE subject = '{OtherTid}:{OidcLoginTests.FakeIdp.Oid}'"));
     }
 
     static void Edit(string name, OidcLoginTests.FakeIdp idp, Dictionary<string, object> c)
@@ -489,34 +491,34 @@ public class MicrosoftLoginTests
         }
     }
 
-    [Test]
-    [Arguments("iss のテナントと tid が違う")]
-    [Arguments("tid が無い")]
-    [Arguments("oid が無い")]
-    [Arguments("oid が空")]
-    [Arguments("v1 の発行元")]
-    [Arguments("common のままの発行元")]
+    [TestMethod]
+    [DataRow("iss のテナントと tid が違う")]
+    [DataRow("tid が無い")]
+    [DataRow("oid が無い")]
+    [DataRow("oid が空")]
+    [DataRow("v1 の発行元")]
+    [DataRow("common のままの発行元")]
     public async Task 断るトークン(string name)
     {
         await using var app = await AdminLoginTests.App.Start();
         app.Ms.Claims = c => Edit(name, app.Ms, c);
         using var res = await app.ToCallback(provider: AdminLogin.Microsoft);
-        await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Forbidden).Because(name);
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM login_ticket")).IsEqualTo(0);
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user")).IsEqualTo(0);
+        Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, res.StatusCode, name);
+        Assert.AreEqual(0, app.P.Scalar("SELECT COUNT(*) FROM login_ticket"));
+        Assert.AreEqual(0, app.P.Scalar("SELECT COUNT(*) FROM admin_user"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task jwksの鍵が別のテナントのものなら断る()
     {
         await using var app = await AdminLoginTests.App.Start();
         app.Ms.KeyIssuer = app.Ms.TenantIssuer(OtherTid);
         using var res = await app.ToCallback(provider: AdminLogin.Microsoft);
-        await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.Forbidden);
-        await Assert.That(app.P.Scalar("SELECT COUNT(*) FROM admin_user")).IsEqualTo(0);
+        Assert.AreEqual(System.Net.HttpStatusCode.Forbidden, res.StatusCode);
+        Assert.AreEqual(0, app.P.Scalar("SELECT COUNT(*) FROM admin_user"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task providerは設定のあるものだけで_無ければGoogle()
     {
         // Microsoft だけ: provider の無いボタン (Google) と知らない値は 400 で、Microsoft では入れる
@@ -528,44 +530,45 @@ public class MicrosoftLoginTests
                 r.Headers.Add("Origin", $"https://a.{Base}");
                 r.Content = new FormUrlEncodedContent(provider is null ? [new("to", "/admin")] : [new("to", "/admin"), new("provider", provider)]);
             });
-            await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.BadRequest).Because(provider ?? "(無し)");
-            await Assert.That(ms.Jar.ContainsKey($"a.{Base}")).IsFalse();
+            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, res.StatusCode, provider ?? "(無し)");
+            Assert.IsFalse(ms.Jar.ContainsKey($"a.{Base}"));
         }
         var bind = Sessions.Hash("x");
         foreach (var provider in new[] { "", "&provider=google", "&provider=apple" })
         {
             using var res = await ms.Get($"https://auth.{Base}/start?shop={ms.P.A}&bind={bind}{provider}");
-            await Assert.That(res.StatusCode).IsEqualTo(System.Net.HttpStatusCode.BadRequest).Because(provider);
+            Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, res.StatusCode, provider);
         }
-        await Assert.That((int)(await ms.ToCallback(provider: AdminLogin.Microsoft)).StatusCode).IsEqualTo(302);
+        Assert.AreEqual(302, (int)(await ms.ToCallback(provider: AdminLogin.Microsoft)).StatusCode);
 
         // Google だけ: microsoft は 400、provider が無ければ Google
         await using var google = await AdminLoginTests.App.Start(microsoft: false);
         using var refused = await google.Get($"https://auth.{Base}/start?shop={google.P.A}&bind={bind}&provider=microsoft");
-        await Assert.That(refused.StatusCode).IsEqualTo(System.Net.HttpStatusCode.BadRequest);
-        await Assert.That((int)(await google.ToCallback()).StatusCode).IsEqualTo(302);
+        Assert.AreEqual(System.Net.HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.AreEqual(302, (int)(await google.ToCallback()).StatusCode);
         // 店の Host の /oidc/microsoft は 404
         using var callback = await google.Get($"https://a.{Base}/oidc/microsoft?code=x&state=y");
-        await Assert.That(callback.StatusCode).IsEqualTo(System.Net.HttpStatusCode.NotFound);
+        Assert.AreEqual(System.Net.HttpStatusCode.NotFound, callback.StatusCode);
     }
 }
 
+[TestClass]
 public class AdminIdpTests
 {
-    [Test]
-    [Arguments("GOOGLE")]
-    [Arguments("MICROSOFT")]
-    public async Task 偽の発行元はlocalhostのときだけ受ける(string prefix)
+    [TestMethod]
+    [DataRow("GOOGLE")]
+    [DataRow("MICROSOFT")]
+    public void 偽の発行元はlocalhostのときだけ受ける(string prefix)
     {
         Func<string, string?> Env(string? issuer) => n => n == $"{prefix}_CLIENT_ID" ? "id" : n == $"{prefix}_CLIENT_SECRET" ? "secret" : n == $"{prefix}_ISSUER" ? issuer : null;
         Func<Func<string, string?>, SaasConfig, AdminIdp?> from = prefix == "GOOGLE" ? AdminIdp.Google : AdminIdp.Microsoft;
         var real = prefix == "GOOGLE" ? AdminIdp.GoogleIssuer : AdminIdp.MicrosoftIssuer;
         var prod = new SaasConfig("shop.example", "c.db", "shops");
         var local = new SaasConfig("localhost:4176", "c.db", "shops");
-        await Assert.That(from(Env(null), prod)!.Issuer).IsEqualTo(real);
-        await Assert.That(from(Env(null), prod)!.Provider).IsEqualTo(prefix.ToLowerInvariant());
-        await Assert.That(from(Env("http://127.0.0.1:1/idp"), local)!.Issuer).IsEqualTo("http://127.0.0.1:1/idp");
-        await Assert.That(() => from(Env("http://127.0.0.1:1/idp"), prod)).Throws<InvalidOperationException>();
-        await Assert.That(from(_ => null, prod)).IsNull();
+        Assert.AreEqual(real, from(Env(null), prod)!.Issuer);
+        Assert.AreEqual(prefix.ToLowerInvariant(), from(Env(null), prod)!.Provider);
+        Assert.AreEqual("http://127.0.0.1:1/idp", from(Env("http://127.0.0.1:1/idp"), local)!.Issuer);
+        Assert.Throws<InvalidOperationException>(() => from(Env("http://127.0.0.1:1/idp"), prod));
+        Assert.IsNull(from(_ => null, prod));
     }
 }

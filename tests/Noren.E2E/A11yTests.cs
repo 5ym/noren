@@ -22,7 +22,7 @@ public abstract class A11yTests : E2ETest
         var result = await Page.RunAxe(Wcag);
         var found = result.Violations.Select(v =>
             $"{v.Id} ({v.Impact}): {v.Help} @ {string.Join(" | ", v.Nodes.Take(5).Select(n => n.Target.ToString()))}").ToList();
-        await Assert.That(found).IsEmpty().Because($"{path} の axe の指摘");
+        Assert.IsEmpty(found, $"{path} の axe の指摘");
     }
 
     /// <summary>当日払いで予約して、その注文ページ (QR が出る) の道を返す</summary>
@@ -32,8 +32,7 @@ public abstract class A11yTests : E2ETest
         return new Uri(Page.Url).AbsolutePath;
     }
 
-    [Test]
-    [DisplayName("公開側")]
+    [TestMethod(DisplayName = "公開側")]
     public async Task PublicPages()
     {
         foreach (var path in new[] { "/", "/items/sample-guide", "/items/sample-tshirt", "/items/sample-ticket", "/about", "/tokushoho" })
@@ -44,8 +43,7 @@ public abstract class A11yTests : E2ETest
         await Check(await Reserved());
     }
 
-    [Test]
-    [DisplayName("管理とスタッフ")]
+    [TestMethod(DisplayName = "管理とスタッフ")]
     public async Task AdminAndStaff()
     {
         var order = await Reserved();
@@ -62,18 +60,16 @@ public abstract class A11yTests : E2ETest
 }
 
 /// <summary>アクセシビリティ (light)</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
-[InheritsTests]
 public class A11yLightTests : A11yTests
 {
     protected override ColorScheme Scheme => ColorScheme.Light;
 }
 
 /// <summary>アクセシビリティ (dark)</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
-[InheritsTests]
 public class A11yDarkTests : A11yTests
 {
     protected override ColorScheme Scheme => ColorScheme.Dark;

@@ -5,12 +5,11 @@ using static Microsoft.Playwright.Assertions;
 namespace Noren.E2E;
 
 /// <summary>公開ページ</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public class PublicTests : E2ETest
 {
-    [Test]
-    [DisplayName("トップ: 店名と、最初の起動で入った見本の商品と、購入の流れが出る")]
+    [TestMethod(DisplayName = "トップ: 店名と、最初の起動で入った見本の商品と、購入の流れが出る")]
     public async Task Top()
     {
         await Page.GotoAsync("/");
@@ -22,8 +21,7 @@ public class PublicTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "ご購入の流れ" })).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("商品ページ: 物販は種類ごとの数量と当日払いの予約、ダウンロードは購入だけ")]
+    [TestMethod(DisplayName = "商品ページ: 物販は種類ごとの数量と当日払いの予約、ダウンロードは購入だけ")]
     public async Task ItemPages()
     {
         await Page.GotoAsync("/items/sample-tshirt");
@@ -42,8 +40,7 @@ public class PublicTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Link, new() { NameRegex = new Regex("見本のダウンロード商品") })).ToHaveCountAsync(0);
     }
 
-    [Test]
-    [DisplayName("数量を 1 つも選ばずに買おうとすると、その場で断る")]
+    [TestMethod(DisplayName = "数量を 1 つも選ばずに買おうとすると、その場で断る")]
     public async Task NoQuantity()
     {
         await Page.GotoAsync("/items/sample-tshirt");
@@ -51,8 +48,7 @@ public class PublicTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("数量を選んでください");
     }
 
-    [Test]
-    [DisplayName("特定商取引法の表と、お店について")]
+    [TestMethod(DisplayName = "特定商取引法の表と、お店について")]
     public async Task Tokushoho()
     {
         await Page.GotoAsync("/tokushoho");
@@ -65,8 +61,7 @@ public class PublicTests : E2ETest
         await Expect(Page.Locator("main").GetByRole(AriaRole.Link, new() { Name = "特定商取引法に基づく表記" })).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("フォーム: 名前の無い POST・画面に無いフォームの名前・トークンの無い POST・フォームでない本文は 400、通れば絶対 URL の 302")]
+    [TestMethod(DisplayName = "フォーム: 名前の無い POST・画面に無いフォームの名前・トークンの無い POST・フォームでない本文は 400、通れば絶対 URL の 302")]
     public async Task FormRules()
     {
         await Page.GotoAsync("/items/sample-ticket");
@@ -81,37 +76,36 @@ public class PublicTests : E2ETest
         }
         var order = new[] { (qty, "1"), ("act", "reserve"), ("email", "form-rules@example.test"), ("name", "フォーム 太郎") };
 
-        await Assert.That((await Post([("__RequestVerificationToken", token), .. order])).Status).IsEqualTo(400).Because("_handler が無い");
-        await Assert.That((await Post([("_handler", "code"), ("__RequestVerificationToken", token), .. order])).Status).IsEqualTo(400).Because("この画面に無いフォーム");
-        await Assert.That((await Post([("_handler", "buy"), .. order])).Status).IsEqualTo(400).Because("トークンが無い");
-        await Assert.That((await Post([("_handler", "buy"), ("_handler", "buy"), ("__RequestVerificationToken", token), .. order])).Status).IsEqualTo(400).Because("_handler が 2 つ");
+        Assert.AreEqual(400, (await Post([("__RequestVerificationToken", token), .. order])).Status, "_handler が無い");
+        Assert.AreEqual(400, (await Post([("_handler", "code"), ("__RequestVerificationToken", token), .. order])).Status, "この画面に無いフォーム");
+        Assert.AreEqual(400, (await Post([("_handler", "buy"), .. order])).Status, "トークンが無い");
+        Assert.AreEqual(400, (await Post([("_handler", "buy"), ("_handler", "buy"), ("__RequestVerificationToken", token), .. order])).Status, "_handler が 2 つ");
         var json = await Page.APIRequest.PostAsync("/items/sample-ticket", new() { DataString = "{}", Headers = new Dictionary<string, string> { ["content-type"] = "application/json" }, MaxRedirects = 0 });
-        await Assert.That(json.Status).IsEqualTo(400).Because("フォームでない本文");
+        Assert.AreEqual(400, json.Status, "フォームでない本文");
 
         var ok = await Post([("_handler", "buy"), ("__RequestVerificationToken", token), .. order]);
-        await Assert.That(ok.Status).IsEqualTo(302);
-        await Assert.That(ok.Headers["location"]).Matches(new Regex(@"^http://127\.0\.0\.1:\d+/orders/[A-Za-z0-9_-]{43}\?new=1$"));
+        Assert.AreEqual(302, ok.Status);
+        Assert.MatchesRegex(new Regex(@"^http://127\.0\.0\.1:\d+/orders/[A-Za-z0-9_-]{43}\?new=1$"), ok.Headers["location"]);
     }
 
-    [Test]
-    [DisplayName("非公開・存在しない商品と注文は 404、管理とスタッフの画面は未ログインだとログインへ")]
+    [TestMethod(DisplayName = "非公開・存在しない商品と注文は 404、管理とスタッフの画面は未ログインだとログインへ")]
     public async Task NotFoundAndLoginGate()
     {
-        await Assert.That((await Request.GetAsync("/items/nope")).Status).IsEqualTo(404);
-        await Assert.That((await Request.GetAsync("/orders/nope")).Status).IsEqualTo(404);
-        await Assert.That((await Request.GetAsync("/dl/nope/x/y")).Status).IsEqualTo(404);
+        Assert.AreEqual(404, (await Request.GetAsync("/items/nope")).Status);
+        Assert.AreEqual(404, (await Request.GetAsync("/orders/nope")).Status);
+        Assert.AreEqual(404, (await Request.GetAsync("/dl/nope/x/y")).Status);
         // fetch (HTML を要求しない) は 401。画面の読み込みだけログインへ送る
         // 大文字で書いても同じ (ルーティングは大文字小文字を区別しない)
         foreach (var path in new[] { "/admin", "/staff", "/staff/o/ABCDEFGHJKLM", "/ADMIN", "/Staff/List" })
         {
             var res = await Request.GetAsync(path, new() { Headers = new Dictionary<string, string> { ["accept"] = "application/json" } });
-            await Assert.That(res.Status).IsEqualTo(401).Because(path);
+            Assert.AreEqual(401, res.Status, path);
         }
         // ファイルの書き込みも、ログインが無ければ 401 (大文字で書いても)
         foreach (var path in new[] { "/admin/sample-guide/files/x.txt", "/ADMIN/sample-guide/files/x.txt" })
-            await Assert.That((await Request.PutAsync(path, new() { DataString = "x" })).Status).IsEqualTo(401).Because(path);
+            Assert.AreEqual(401, (await Request.PutAsync(path, new() { DataString = "x" })).Status, path);
         var scan = await Request.GetAsync("/staff/scan", new() { Headers = new Dictionary<string, string> { ["accept"] = "text/html" }, MaxRedirects = 0 });
-        await Assert.That(scan.Status).IsEqualTo(302);
-        await Assert.That(scan.Headers["location"]).IsEqualTo("/login?to=%2Fstaff%2Fscan");
+        Assert.AreEqual(302, scan.Status);
+        Assert.AreEqual("/login?to=%2Fstaff%2Fscan", scan.Headers["location"]);
     }
 }

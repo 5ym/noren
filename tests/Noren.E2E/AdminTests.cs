@@ -5,12 +5,11 @@ using static Microsoft.Playwright.Assertions;
 namespace Noren.E2E;
 
 /// <summary>管理画面</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public class AdminTests : E2ETest
 {
-    [Test]
-    [DisplayName("ダウンロード商品を作り、公開ページの形のまま編集し、公開側に反映される")]
+    [TestMethod(DisplayName = "ダウンロード商品を作り、公開ページの形のまま編集し、公開側に反映される")]
     public async Task EditDownloadProduct()
     {
         await Helpers.CreateProduct(Page, "e2e-book", "E2E 商品", 1200);
@@ -68,8 +67,7 @@ public class AdminTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "準備中" })).ToBeDisabledAsync();
     }
 
-    [Test]
-    [DisplayName("送るファイル: MIME を持たない .iso も入り、入ると買える")]
+    [TestMethod(DisplayName = "送るファイル: MIME を持たない .iso も入り、入ると買える")]
     public async Task UploadIso()
     {
         await Helpers.CreateProduct(Page, "e2e-iso", "ISO 商品");
@@ -85,14 +83,13 @@ public class AdminTests : E2ETest
         await Expect(Page.GetByText("準備中 (ファイル無し)")).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("物販: 種類(サイズ)を足して並べ替え、当日払いの予約を受ける。公開側に数量の欄が出る")]
+    [TestMethod(DisplayName = "物販: 種類(サイズ)を足して並べ替え、当日払いの予約を受ける。公開側に数量の欄が出る")]
     public async Task GoodsVariants()
     {
         await Helpers.CreateProduct(Page, "e2e-shirt", "E2E シャツ", 3000, "goods");
         await Expect(Page.GetByText("送るファイル")).ToHaveCountAsync(0);
         await Helpers.AddVariants(Page, "S", "M", "L");
-        await Assert.That(string.Join(",", await Helpers.VariantNames(Page))).IsEqualTo("S,M,L");
+        Assert.AreEqual("S,M,L", string.Join(",", await Helpers.VariantNames(Page)));
         await Page.GetByRole(AriaRole.Button, new() { Name = "L を前へ" }).ClickAsync();
         await Helpers.Eventually(async () => (await Helpers.VariantNames(Page)).SequenceEqual(["S", "L", "M"]), "S, L, M の順");
         await Page.GetByRole(AriaRole.Button, new() { Name = "S を削除" }).ClickAsync();
@@ -112,8 +109,7 @@ public class AdminTests : E2ETest
         await Expect(Page.GetByText("当日払いで予約する(会場で現金)")).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("チケット: 種類の無いチケットは数量だけを選ぶ")]
+    [TestMethod(DisplayName = "チケット: 種類の無いチケットは数量だけを選ぶ")]
     public async Task TicketWithoutVariants()
     {
         await Helpers.CreateProduct(Page, "e2e-ticket", "E2E 入場券", 1500, "ticket");
@@ -123,8 +119,7 @@ public class AdminTests : E2ETest
         await Expect(Page.GetByText("受付で、メールの注文ページの QR")).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("画像: 複数入れて、代表を入れ替え、外す。公開側はメイン + サムネイル")]
+    [TestMethod(DisplayName = "画像: 複数入れて、代表を入れ替え、外す。公開側はメイン + サムネイル")]
     public async Task Images()
     {
         await Helpers.CreateProduct(Page, "e2e-img", "画像商品");
@@ -144,8 +139,8 @@ public class AdminTests : E2ETest
         await thumbs.Nth(1).GetByTitle("前へ").ClickAsync();
         await Expect(thumbs.Nth(0).GetByText("代表")).ToBeVisibleAsync();
         var srcAfter = await thumbs.Nth(0).Locator("img").GetAttributeAsync("src");
-        await Assert.That(srcAfter?.Split('?')[0]).IsEqualTo("/products/e2e-img/images/01.png");
-        await Assert.That(srcBefore?.Split('?')[0]).IsEqualTo("/products/e2e-img/images/02.png");
+        Assert.AreEqual("/products/e2e-img/images/01.png", srcAfter?.Split('?')[0]);
+        Assert.AreEqual("/products/e2e-img/images/02.png", srcBefore?.Split('?')[0]);
 
         // 公開側: メイン画像とサムネイル 2 つ。拡大して Esc で閉じる
         await Page.GotoAsync("/items/e2e-img");
@@ -164,15 +159,14 @@ public class AdminTests : E2ETest
         await Expect(thumbs).ToHaveCountAsync(1);
     }
 
-    [Test]
-    [DisplayName("非公開にすると一覧からも URL からも消え、削除は slug を打たないと効かない")]
+    [TestMethod(DisplayName = "非公開にすると一覧からも URL からも消え、削除は slug を打たないと効かない")]
     public async Task HideAndDelete()
     {
         await Helpers.CreateProduct(Page, "e2e-hide", "隠す商品");
         await Page.GetByText("公開中").ClickAsync();
         await Page.GetByRole(AriaRole.Button, new() { Name = "保存", Exact = true }).ClickAsync();
         await Expect(Page.GetByText("保存しました")).ToBeVisibleAsync();
-        await Assert.That((await Page.APIRequest.GetAsync("/items/e2e-hide")).Status).IsEqualTo(404);
+        Assert.AreEqual(404, (await Page.APIRequest.GetAsync("/items/e2e-hide")).Status);
         await Page.GotoAsync("/");
         await Expect(Page.GetByRole(AriaRole.Link, new() { NameRegex = new Regex("隠す商品") })).ToHaveCountAsync(0);
 
@@ -191,14 +185,13 @@ public class AdminTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "隠す商品" })).ToHaveCountAsync(0);
     }
 
-    [Test]
-    [DisplayName("お店の設定: 店の名前・問い合わせ先・お店について・特定商取引法の表記が公開側に出る")]
+    [TestMethod(DisplayName = "お店の設定: 店の名前・問い合わせ先・お店について・特定商取引法の表記が公開側に出る")]
     public async Task ShopSettings()
     {
         await Helpers.Login(Page);
         // single に決済の画面 (saas の連結アカウント) は無く、タブも無い (docs/saas.md の「PR 14」)
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "決済", Exact = true })).ToHaveCountAsync(0);
-        await Assert.That((await Page.GotoAsync("/admin/payments"))!.Status).IsEqualTo(404);
+        Assert.AreEqual(404, (await Page.GotoAsync("/admin/payments"))!.Status);
         await Page.GotoAsync("/admin");
         await Page.GetByRole(AriaRole.Link, new() { Name = "お店の設定" }).ClickAsync();
         await Page.GetByLabel(new Regex("^店の名前")).FillAsync("E2E の店");
@@ -234,12 +227,11 @@ public class AdminTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Alert)).ToContainTextAsync("リンクは");
     }
 
-    [Test]
-    [DisplayName("ロール: スタッフは管理画面を開けず、ロールの無い人はログインできない")]
+    [TestMethod(DisplayName = "ロール: スタッフは管理画面を開けず、ロールの無い人はログインできない")]
     public async Task Roles()
     {
         await Helpers.Login(Page, "staff");
-        await Assert.That((await Page.APIRequest.GetAsync("/admin")).Status).IsEqualTo(403);
+        Assert.AreEqual(403, (await Page.APIRequest.GetAsync("/admin")).Status);
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "管理", Exact = true })).ToHaveCountAsync(0);
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "スタッフ", Exact = true })).ToBeVisibleAsync();
 
@@ -248,7 +240,7 @@ public class AdminTests : E2ETest
         try
         {
             var res = await Page.GotoAsync("/login?to=/staff");
-            await Assert.That(res?.Status).IsEqualTo(403);
+            Assert.AreEqual(403, res?.Status);
             await Expect(Page.GetByText(new Regex("ロール admin も staff も持っていません"))).ToBeVisibleAsync();
         }
         finally

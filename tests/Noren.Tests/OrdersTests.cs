@@ -4,6 +4,7 @@ using Noren.Domain;
 namespace Noren.Tests;
 
 /// <summary>注文の作り方と、会場での受け渡し。Webhook・メールは別のテスト。</summary>
+[TestClass]
 public class OrdersTests
 {
     static Func<string, string?> Form(Dictionary<string, string>? fields = null) =>
@@ -28,35 +29,35 @@ public class OrdersTests
         return f;
     }
 
-    [Test]
+    [TestMethod]
     public async Task ダウンロード商品は1点_種類の無い物販はqty_種類ごとはqty_id()
     {
         using var f = await Shop();
         var view = f.Products.Get;
         var dl = Selection.FromProductForm(Form(new() { ["qty"] = "5" }), view("o-dl")!);
-        await Assert.That(dl.Count).IsEqualTo(1);
-        await Assert.That(dl[0]).IsEqualTo(new Orders.NewItem("o-dl", "資料", Kind.Download, null, null, 800, 1));
-        await Assert.That(Selection.FromProductForm(Form(), view("o-pin")!)[0].Count).IsEqualTo(1);
+        Assert.AreEqual(1, dl.Count);
+        Assert.AreEqual(new Orders.NewItem("o-dl", "資料", Kind.Download, null, null, 800, 1), dl[0]);
+        Assert.AreEqual(1, Selection.FromProductForm(Form(), view("o-pin")!)[0].Count);
         var pin = Selection.FromProductForm(Form(new() { ["qty"] = "3" }), view("o-pin")!);
-        await Assert.That(pin[0].Count).IsEqualTo(3);
-        await Assert.That(pin[0].VariantId).IsNull();
+        Assert.AreEqual(3, pin[0].Count);
+        Assert.IsNull(pin[0].VariantId);
         var s = view("o-shirt")!.Variants[0];
         var m = view("o-shirt")!.Variants[1];
         var shirt = Selection.FromProductForm(Form(new() { [$"qty-{s.Id}"] = "0", [$"qty-{m.Id}"] = "2" }), view("o-shirt")!);
-        await Assert.That(shirt.Count).IsEqualTo(1);
-        await Assert.That(shirt[0].VariantId).IsEqualTo(m.Id);
-        await Assert.That(shirt[0].VariantName).IsEqualTo("M");
-        await Assert.That(shirt[0].Count).IsEqualTo(2);
+        Assert.AreEqual(1, shirt.Count);
+        Assert.AreEqual(m.Id, shirt[0].VariantId);
+        Assert.AreEqual("M", shirt[0].VariantName);
+        Assert.AreEqual(2, shirt[0].Count);
         foreach (var bad in new Dictionary<string, string>[]
                  {
                      new(), new() { [$"qty-{s.Id}"] = "-1" }, new() { [$"qty-{s.Id}"] = "1.5" }, new() { [$"qty-{s.Id}"] = "100" },
                  })
         {
-            await Assert.That(() => Selection.FromProductForm(Form(bad), view("o-shirt")!)).Throws<SelectionException>();
+            Assert.Throws<SelectionException>(() => Selection.FromProductForm(Form(bad), view("o-shirt")!));
         }
     }
 
-    [Test]
+    [TestMethod]
     public async Task 当日販売はまとめて読み_ダウンロード商品は売らない()
     {
         using var f = await Shop();
@@ -64,35 +65,34 @@ public class OrdersTests
         var items = Selection.FromCounterForm(
             Form(new() { [$"q:o-shirt:{s.Id}"] = "2", ["q:o-pin"] = "1", ["q:o-dl"] = "1" }),
             [f.Products.Get("o-shirt")!, f.Products.Get("o-pin")!, f.Products.Get("o-dl")!]);
-        await Assert.That(Join.Of(items.Select(i => $"{i.ProductSlug}:{i.Count}"))).IsEqualTo("o-shirt:2,o-pin:1");
-        await Assert.That(() => Selection.FromCounterForm(Form(), [f.Products.Get("o-pin")!]))
-            .Throws<SelectionException>().WithMessageContaining("1 つ以上");
+        Assert.AreEqual("o-shirt:2,o-pin:1", Join.Of(items.Select(i => $"{i.ProductSlug}:{i.Count}")));
+        Assert.Contains("1 つ以上", Assert.Throws<SelectionException>(() => Selection.FromCounterForm(Form(), [f.Products.Get("o-pin")!])).Message);
     }
 
-    [Test]
-    public async Task 予約の連絡先はメールと名前が要る()
+    [TestMethod]
+    public void 予約の連絡先はメールと名前が要る()
     {
-        await Assert.That(Selection.Contact(Form(new() { ["email"] = "a@b.cd", ["name"] = " 山田 " }))).IsEqualTo(("a@b.cd", "山田"));
-        await Assert.That(() => Selection.Contact(Form(new() { ["email"] = "nope", ["name"] = "x" }))).Throws<SelectionException>();
-        await Assert.That(() => Selection.Contact(Form(new() { ["email"] = "a@b.cd", ["name"] = "" }))).Throws<SelectionException>();
+        Assert.AreEqual(("a@b.cd", "山田"), Selection.Contact(Form(new() { ["email"] = "a@b.cd", ["name"] = " 山田 " })));
+        Assert.Throws<SelectionException>(() => Selection.Contact(Form(new() { ["email"] = "nope", ["name"] = "x" })));
+        Assert.Throws<SelectionException>(() => Selection.Contact(Form(new() { ["email"] = "a@b.cd", ["name"] = "" })));
     }
 
-    [Test]
-    public async Task QRの番号は読み違えやすい文字を含まない12文字_URLからも取り出せる()
+    [TestMethod]
+    public void QRの番号は読み違えやすい文字を含まない12文字_URLからも取り出せる()
     {
-        for (var i = 0; i < 200; i++) await Assert.That(OrderCode.IsCode(Rand.Code())).IsTrue();
+        for (var i = 0; i < 200; i++) Assert.IsTrue(OrderCode.IsCode(Rand.Code()));
         var code = Rand.Code();
-        await Assert.That(OrderCode.FromScan(code)).IsEqualTo(code);
-        await Assert.That(OrderCode.FromScan($" {code}\n")).IsEqualTo(code);
-        await Assert.That(OrderCode.FromScan($"https://other.example/staff/o/{code}")).IsEqualTo(code);
-        await Assert.That(OrderCode.FromScan($"https://x.example/orders/{code}")).IsNull();
-        await Assert.That(OrderCode.FromScan("O0O0O0O0O0O0")).IsNull();
-        await Assert.That(OrderCode.FromScan("hello")).IsNull();
+        Assert.AreEqual(code, OrderCode.FromScan(code));
+        Assert.AreEqual(code, OrderCode.FromScan($" {code}\n"));
+        Assert.AreEqual(code, OrderCode.FromScan($"https://other.example/staff/o/{code}"));
+        Assert.IsNull(OrderCode.FromScan($"https://x.example/orders/{code}"));
+        Assert.IsNull(OrderCode.FromScan("O0O0O0O0O0O0"));
+        Assert.IsNull(OrderCode.FromScan("hello"));
         // 注文ページの鍵は 32 バイトの base64url
-        await Assert.That(Rand.Token().Length).IsEqualTo(43);
+        Assert.AreEqual(43, Rand.Token().Length);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 支払い済みは1回だけ渡せる_取り消すと戻る()
     {
         using var f = await Shop();
@@ -104,22 +104,22 @@ public class OrdersTests
             Email = "a@example.test",
             Items = Selection.FromProductForm(Form(), f.Products.Get("o-pin")!),
         });
-        await Assert.That(o.NeedsHanding).IsTrue();
-        await Assert.That(o.HandWord).IsEqualTo("受け取り");
-        await Assert.That(o.PaidAt).IsNotNull();
-        await Assert.That(f.Orders.AwaitingHand(Kind.Goods).Any(x => x.Id == o.Id)).IsTrue();
-        await Assert.That(f.Orders.Hand(o.Id, "スタッフ A", collect: true)).IsFalse(); // 当日払いではない
-        await Assert.That(f.Orders.Hand(o.Id, "スタッフ A")).IsTrue();
-        await Assert.That(f.Orders.Hand(o.Id, "スタッフ B")).IsFalse();
-        await Assert.That(f.Orders.ById(o.Id)!.HandedBy).IsEqualTo("スタッフ A");
-        await Assert.That(f.Orders.AwaitingHand(Kind.Goods).Any(x => x.Id == o.Id)).IsFalse();
-        await Assert.That(f.Orders.RecentlyHanded(Kind.Goods).Any(x => x.Id == o.Id)).IsTrue();
-        await Assert.That(f.Orders.Unhand(o.Id)).IsTrue();
-        await Assert.That(f.Orders.Unhand(o.Id)).IsFalse();
-        await Assert.That(f.Orders.ById(o.Id)!.HandedAt).IsNull();
+        Assert.IsTrue(o.NeedsHanding);
+        Assert.AreEqual("受け取り", o.HandWord);
+        Assert.IsNotNull(o.PaidAt);
+        Assert.IsTrue(f.Orders.AwaitingHand(Kind.Goods).Any(x => x.Id == o.Id));
+        Assert.IsFalse(f.Orders.Hand(o.Id, "スタッフ A", collect: true)); // 当日払いではない
+        Assert.IsTrue(f.Orders.Hand(o.Id, "スタッフ A"));
+        Assert.IsFalse(f.Orders.Hand(o.Id, "スタッフ B"));
+        Assert.AreEqual("スタッフ A", f.Orders.ById(o.Id)!.HandedBy);
+        Assert.IsFalse(f.Orders.AwaitingHand(Kind.Goods).Any(x => x.Id == o.Id));
+        Assert.IsTrue(f.Orders.RecentlyHanded(Kind.Goods).Any(x => x.Id == o.Id));
+        Assert.IsTrue(f.Orders.Unhand(o.Id));
+        Assert.IsFalse(f.Orders.Unhand(o.Id));
+        Assert.IsNull(f.Orders.ById(o.Id)!.HandedAt);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 当日払いの未払いは_代金を受けたときに支払い済み_入場済みになる()
     {
         using var f = await Shop();
@@ -131,17 +131,17 @@ public class OrdersTests
             Email = "b@example.test",
             Items = Selection.FromProductForm(Form(new() { ["qty"] = "2" }), f.Products.Get("o-ticket")!),
         });
-        await Assert.That(o.HandWord).IsEqualTo("入場");
-        await Assert.That(o.Amount).IsEqualTo(2000);
-        await Assert.That(f.Orders.Hand(o.Id, "受付")).IsFalse();
-        await Assert.That(f.Orders.Hand(o.Id, "受付", collect: true)).IsTrue();
+        Assert.AreEqual("入場", o.HandWord);
+        Assert.AreEqual(2000, o.Amount);
+        Assert.IsFalse(f.Orders.Hand(o.Id, "受付"));
+        Assert.IsTrue(f.Orders.Hand(o.Id, "受付", collect: true));
         var after = f.Orders.ById(o.Id)!;
-        await Assert.That(after.Status).IsEqualTo(Status.Paid);
-        await Assert.That(after.HandedBy).IsEqualTo("受付");
-        await Assert.That(after.PaidAt).IsNotNull();
+        Assert.AreEqual(Status.Paid, after.Status);
+        Assert.AreEqual("受付", after.HandedBy);
+        Assert.IsNotNull(after.PaidAt);
     }
 
-    [Test]
+    [TestMethod]
     public async Task Squareの当日販売は会計待ちから_戻ってきたときに済む()
     {
         using var f = await Shop();
@@ -154,15 +154,15 @@ public class OrdersTests
         });
         // 店の入金待ち (オンライン) には数えない
         var before = f.Orders.CountPending();
-        await Assert.That(f.Orders.SettleSquare(o.Id, "レジ")).IsTrue();
-        await Assert.That(f.Orders.SettleSquare(o.Id, "レジ")).IsFalse();
+        Assert.IsTrue(f.Orders.SettleSquare(o.Id, "レジ"));
+        Assert.IsFalse(f.Orders.SettleSquare(o.Id, "レジ"));
         var after = f.Orders.ById(o.Id)!;
-        await Assert.That(after.Status).IsEqualTo(Status.Paid);
-        await Assert.That(after.HandedBy).IsEqualTo("レジ");
-        await Assert.That(f.Orders.CountPending()).IsEqualTo(before);
+        Assert.AreEqual(Status.Paid, after.Status);
+        Assert.AreEqual("レジ", after.HandedBy);
+        Assert.AreEqual(before, f.Orders.CountPending());
     }
 
-    [Test]
+    [TestMethod]
     public async Task Squareの戻りは1回きりの値が合うときだけ済む()
     {
         using var f = await Shop();
@@ -177,29 +177,29 @@ public class OrdersTests
         var o = f.Orders.Create(Square("right"));
         // 値は DB にハッシュだけ
         using (var c = f.Db.Open())
-            await Assert.That(c.ExecuteScalar<string>("SELECT squareNonce FROM purchase WHERE id = @id", Sql.Args(new { id = o.Id }))).IsNotEqualTo("right");
+            Assert.AreNotEqual("right", c.ExecuteScalar<string>("SELECT squareNonce FROM purchase WHERE id = @id", Sql.Args(new { id = o.Id })));
         foreach (var metadata in new[] { null, "", o.Code, $"{o.Code}.", $"{o.Code}.wrong", ".right", "bad.right" })
-            await Assert.That(f.Orders.SquareReturn(metadata, "レジ")).IsNull().Because(metadata ?? "null");
-        await Assert.That(f.Orders.ById(o.Id)!.Status).IsEqualTo(Status.Pending);
+            Assert.IsNull(f.Orders.SquareReturn(metadata, "レジ"), metadata ?? "null");
+        Assert.AreEqual(Status.Pending, f.Orders.ById(o.Id)!.Status);
 
         var settled = f.Orders.SquareReturn($"{o.Code}.right", "レジ");
-        await Assert.That(settled!.Status).IsEqualTo(Status.Paid);
-        await Assert.That(settled.HandedBy).IsEqualTo("レジ");
+        Assert.AreEqual(Status.Paid, settled!.Status);
+        Assert.AreEqual("レジ", settled.HandedBy);
         // 再読み込みは済んだと出すだけ
-        await Assert.That(f.Orders.SquareReturn($"{o.Code}.right", "別の人")!.HandedBy).IsEqualTo("レジ");
+        Assert.AreEqual("レジ", f.Orders.SquareReturn($"{o.Code}.right", "別の人")!.HandedBy);
 
         // 取り消し・期限切れになった注文は、値が合っても済まず、渡してよいとも出さない
         var expired = f.Orders.Create(Square("late"));
         f.Orders.MarkUnpaid(expired.Id, Status.Expired);
-        await Assert.That(f.Orders.SquareReturn($"{expired.Code}.late", "レジ")).IsNull();
-        await Assert.That(f.Orders.ById(expired.Id)!.Status).IsEqualTo(Status.Expired);
+        Assert.IsNull(f.Orders.SquareReturn($"{expired.Code}.late", "レジ"));
+        Assert.AreEqual(Status.Expired, f.Orders.ById(expired.Id)!.Status);
 
         // 値の無い (上げる前の) 会計待ちは戻りで済まない
         var old = f.Orders.Create(Square(null));
-        await Assert.That(f.Orders.SquareReturn($"{old.Code}.x", "レジ")).IsNull();
+        Assert.IsNull(f.Orders.SquareReturn($"{old.Code}.x", "レジ"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 決済の結果は支払い済みを入金待ちに戻さない()
     {
         using var f = await Shop();
@@ -211,29 +211,29 @@ public class OrdersTests
             Items = Selection.FromProductForm(Form(), f.Products.Get("o-dl")!),
         });
         f.Orders.AttachSession(o.Id, "cs_test_1");
-        await Assert.That(f.Orders.BySession("cs_test_1")!.Id).IsEqualTo(o.Id);
+        Assert.AreEqual(o.Id, f.Orders.BySession("cs_test_1")!.Id);
         // 決済画面を開いただけの注文は一覧に出さない
-        await Assert.That(f.Orders.List().Any(x => x.Id == o.Id)).IsFalse();
+        Assert.IsFalse(f.Orders.List().Any(x => x.Id == o.Id));
         f.Orders.CompleteCheckout(o.Id, "c@example.test", null, "konbini", Status.Pending, 123);
-        await Assert.That(f.Orders.CountPending()).IsEqualTo(1);
-        await Assert.That(f.Orders.List()[0].Id).IsEqualTo(o.Id);
+        Assert.AreEqual(1, f.Orders.CountPending());
+        Assert.AreEqual(o.Id, f.Orders.List()[0].Id);
         f.Orders.CompleteCheckout(o.Id, "c@example.test", null, null, Status.Paid);
         var paid = f.Orders.ById(o.Id)!;
-        await Assert.That(paid.Status).IsEqualTo(Status.Paid);
-        await Assert.That(paid.Method).IsEqualTo("konbini");
-        await Assert.That(paid.ExpiresAt).IsEqualTo(123);
-        await Assert.That(paid.PaidAt).IsNotNull();
+        Assert.AreEqual(Status.Paid, paid.Status);
+        Assert.AreEqual("konbini", paid.Method);
+        Assert.AreEqual(123, paid.ExpiresAt);
+        Assert.IsNotNull(paid.PaidAt);
         f.Orders.CompleteCheckout(o.Id, "c@example.test", null, null, Status.Pending);
-        await Assert.That(f.Orders.ById(o.Id)!.Status).IsEqualTo(Status.Paid);
-        await Assert.That(f.Orders.MarkUnpaid(o.Id, Status.Failed)).IsFalse();
+        Assert.AreEqual(Status.Paid, f.Orders.ById(o.Id)!.Status);
+        Assert.IsFalse(f.Orders.MarkUnpaid(o.Id, Status.Failed));
 
-        await Assert.That(f.Orders.ClaimMail(o.Id)).IsTrue();
-        await Assert.That(f.Orders.ClaimMail(o.Id)).IsFalse();
+        Assert.IsTrue(f.Orders.ClaimMail(o.Id));
+        Assert.IsFalse(f.Orders.ClaimMail(o.Id));
         f.Orders.ReleaseMail(o.Id);
-        await Assert.That(f.Orders.ClaimMail(o.Id)).IsTrue();
+        Assert.IsTrue(f.Orders.ClaimMail(o.Id));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 同じアドレスの予約を数える_大文字小文字は区別しない()
     {
         using var f = await Shop();
@@ -248,8 +248,7 @@ public class OrdersTests
                 Items = Selection.FromProductForm(Form(), f.Products.Get("o-pin")!),
             });
         }
-        await Assert.That(f.Orders.RecentReservations("r@EXAMPLE.test", 3_600_000)).IsEqualTo(3);
-        await Assert.That(() => f.Orders.Create(new() { Channel = Channel.Online, Method = "cash", Status = Status.Unpaid, Items = [] }))
-            .Throws<InvalidOperationException>();
+        Assert.AreEqual(3, f.Orders.RecentReservations("r@EXAMPLE.test", 3_600_000));
+        Assert.Throws<InvalidOperationException>(() => f.Orders.Create(new() { Channel = Channel.Online, Method = "cash", Status = Status.Unpaid, Items = [] }));
     }
 }

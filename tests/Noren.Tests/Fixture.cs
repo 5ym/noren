@@ -1,5 +1,8 @@
 using Noren.Data;
 
+// TUnit のときと同じく、テストどうしを並べて流す (Fixture でテストごとに DB とフォルダを分けている)。環境変数を変えるものは [DoNotParallelize]
+[assembly: Parallelize(Scope = ExecutionScope.MethodLevel)]
+
 namespace Noren.Tests;
 
 /// <summary>テストごとの一時フォルダと DB。テストどうしで商品や注文が混ざらないように、毎回作る。</summary>
@@ -50,10 +53,11 @@ public static class Join
 }
 
 /// <summary>環境変数はプロセスで 1 つなので、テストの前に 1 回だけ決める (テストの中では変えない)。</summary>
+[TestClass]
 public static class TestEnvironment
 {
-    [Before(HookType.TestSession)]
-    public static void Set()
+    [AssemblyInitialize]
+    public static void Set(TestContext _)
     {
         System.Environment.SetEnvironmentVariable("STRIPE_WEBHOOK_SECRET", "whsec_test_secret");
         // Stripe の API は偽の HttpMessageHandler で受ける (StripeApiTests)。本物には向けない

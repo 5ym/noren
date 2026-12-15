@@ -65,12 +65,11 @@ public static class SaasSeed
 }
 
 /// <summary>saas: Host から店を決め、店をまたいで見えない</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public class SaasTests : E2ETest
 {
-    [Test]
-    [DisplayName("saas: 店ごとに自分の商品だけが出て、別の店の商品のページと画像は 404")]
+    [TestMethod(DisplayName = "saas: 店ごとに自分の商品だけが出て、別の店の商品のページと画像は 404")]
     public async Task ShopsAreSeparate()
     {
         foreach (var (mine, other) in new[] { ("a", "b"), ("b", "a") })
@@ -80,15 +79,14 @@ public class SaasTests : E2ETest
             await Expect(Page.GetByRole(AriaRole.Link, new() { NameRegex = new(mine.ToUpperInvariant() + " だけの商品") })).ToBeVisibleAsync();
             await Expect(Page.GetByText(other.ToUpperInvariant() + " だけの商品")).ToHaveCountAsync(0);
             await Expect(Page.GetByText("見本の")).ToHaveCountAsync(0);
-            await Assert.That((await Page.GotoAsync($"{origin}/items/only-{mine}"))!.Status).IsEqualTo(200);
-            await Assert.That((await Page.GotoAsync($"{origin}/products/only-{mine}/images/01.png"))!.Status).IsEqualTo(200);
-            await Assert.That((await Page.GotoAsync($"{origin}/items/only-{other}"))!.Status).IsEqualTo(404);
-            await Assert.That((await Page.GotoAsync($"{origin}/products/only-{other}/images/01.png"))!.Status).IsEqualTo(404);
+            Assert.AreEqual(200, (await Page.GotoAsync($"{origin}/items/only-{mine}"))!.Status);
+            Assert.AreEqual(200, (await Page.GotoAsync($"{origin}/products/only-{mine}/images/01.png"))!.Status);
+            Assert.AreEqual(404, (await Page.GotoAsync($"{origin}/items/only-{other}"))!.Status);
+            Assert.AreEqual(404, (await Page.GotoAsync($"{origin}/products/only-{other}/images/01.png"))!.Status);
         }
     }
 
-    [Test]
-    [DisplayName("saas: 古い slug は新しい slug へ 301、店にならない Host は 404、店の /me/link は無い")]
+    [TestMethod(DisplayName = "saas: 古い slug は新しい slug へ 301、店にならない Host は 404、店の /me/link は無い")]
     public async Task Hosts()
     {
         // .NET の HttpClient は 127.0.0.1 につなぎ、Host ヘッダを付ける
@@ -102,8 +100,8 @@ public class SaasTests : E2ETest
 
         using (var moved = await Get($"c-old.{AppHost.SaasBase}", "/items/x?q=1"))
         {
-            await Assert.That(moved.StatusCode).IsEqualTo(HttpStatusCode.MovedPermanently);
-            await Assert.That(moved.Headers.Location!.OriginalString).IsEqualTo($"{AppHost.SaasShop("c")}/items/x?q=1");
+            Assert.AreEqual(HttpStatusCode.MovedPermanently, moved.StatusCode);
+            Assert.AreEqual($"{AppHost.SaasShop("c")}/items/x?q=1", moved.Headers.Location!.OriginalString);
         }
         await Page.GotoAsync($"{AppHost.SaasShop("c-old")}/about");
         await Expect(Page).ToHaveURLAsync($"{AppHost.SaasShop("c")}/about");
@@ -111,33 +109,32 @@ public class SaasTests : E2ETest
         foreach (var host in new[] { $"nobody.{AppHost.SaasBase}", AppHost.SaasBase, $"auth.{AppHost.SaasBase}" })
         {
             using var res = await Get(host, "/");
-            await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.NotFound).Because(host);
+            Assert.AreEqual(HttpStatusCode.NotFound, res.StatusCode, host);
             using var health = await Get(host, "/api/health");
-            await Assert.That(health.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(host);
+            Assert.AreEqual(HttpStatusCode.OK, health.StatusCode, host);
         }
         // メールのリンクは auth. の /buyer/link (docs/saas.md の「PR 11a」)
-        await Assert.That((await Page.GotoAsync(AppHost.SaasShop("a") + "/me/link?t=x"))!.Status).IsEqualTo(404);
+        Assert.AreEqual(404, (await Page.GotoAsync(AppHost.SaasShop("a") + "/me/link?t=x"))!.Status);
     }
 
-    [Test]
-    [DisplayName("saas: フォームは __Host- の Secure のクッキーで通り、別の店からの POST は 403、枠に入れさせない")]
+    [TestMethod(DisplayName = "saas: フォームは __Host- の Secure のクッキーで通り、別の店からの POST は 403、枠に入れさせない")]
     public async Task CookiesAndCsrf()
     {
         var origin = AppHost.SaasShop("a");
         var page = await Page.GotoAsync(origin + "/items/free-a");
-        await Assert.That(await page!.HeaderValueAsync("x-frame-options")).IsEqualTo("DENY");
-        await Assert.That(await page.HeaderValueAsync("content-security-policy")).IsEqualTo("frame-ancestors 'none'");
+        Assert.AreEqual("DENY", await page!.HeaderValueAsync("x-frame-options"));
+        Assert.AreEqual("frame-ancestors 'none'", await page.HeaderValueAsync("content-security-policy"));
         // ログインしていなければ申し込めない (確かめていないアドレスにメールを送らない。docs/saas.md の「PR 16」)
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "ログインして申し込む" })).ToBeVisibleAsync();
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "申し込む" })).ToHaveCountAsync(0);
-        await Assert.That(await page.HeaderValueAsync("cache-control")).Contains("no-store");
+        Assert.Contains("no-store", (await page.HeaderValueAsync("cache-control"))!);
 
         var cookies = await Page.Context.CookiesAsync([origin]);
-        await Assert.That(cookies.Count).IsGreaterThan(0);
+        Assert.IsGreaterThan(0, cookies.Count);
         foreach (var c in cookies)
         {
-            await Assert.That(c.Name).StartsWith("__Host-");
-            await Assert.That(c.Secure).IsTrue().Because(c.Name);
+            Assert.StartsWith("__Host-", c.Name);
+            Assert.IsTrue(c.Secure, c.Name);
         }
 
         // 兄弟の店のページから送られた POST (同じ site なので Lax のクッキーは付く)
@@ -146,10 +143,9 @@ public class SaasTests : E2ETest
         req.Headers.Host = $"a.{AppHost.SaasBase}";
         req.Headers.Add("Origin", AppHost.SaasShop("b"));
         using var res = await http.SendAsync(req);
-        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, res.StatusCode);
     }
-    [Test]
-    [DisplayName("saas: 店 a のメンバーは auth. と偽の Google で a の管理画面に入れ、b には入っていない。使った券は 403")]
+    [TestMethod(DisplayName = "saas: 店 a のメンバーは auth. と偽の Google で a の管理画面に入れ、b には入っていない。使った券は 403")]
     public async Task AdminLogin()
     {
         Side.NextRole = "admin";
@@ -165,7 +161,7 @@ public class SaasTests : E2ETest
         await Expect(Page).ToHaveURLAsync(a + "/admin");
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "管理" })).ToBeVisibleAsync();
         foreach (var c in await Page.Context.CookiesAsync([a]))
-            await Assert.That(c.Name).StartsWith("__Host-");
+            Assert.StartsWith("__Host-", c.Name);
 
         // 同じブラウザでも b ではログインの画面のまま (a のメンバーだけ)
         var b = AppHost.SaasShop("b");
@@ -173,12 +169,11 @@ public class SaasTests : E2ETest
         await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(b) + "/login[?]to="));
 
         // 使った券はもう使えない
-        await Assert.That(ticketUrl).IsNotNull();
-        await Assert.That((await Page.GotoAsync(ticketUrl!))!.Status).IsEqualTo(403);
+        Assert.IsNotNull(ticketUrl);
+        Assert.AreEqual(403, (await Page.GotoAsync(ticketUrl!))!.Status);
     }
 
-    [Test]
-    [DisplayName("saas: 店 a のメンバーは偽の Microsoft (common) でも a の管理画面に入れる")]
+    [TestMethod(DisplayName = "saas: 店 a のメンバーは偽の Microsoft (common) でも a の管理画面に入れる")]
     public async Task AdminLoginMicrosoft()
     {
         var a = AppHost.SaasShop("a");
@@ -190,8 +185,7 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Link, new() { Name = "管理" })).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("saas: a のオーナーが staff を招待し、別のブラウザの人は承認待ちになり、照合の番号を見て承認すると /staff を開ける")]
+    [TestMethod(DisplayName = "saas: a のオーナーが staff を招待し、別のブラウザの人は承認待ちになり、照合の番号を見て承認すると /staff を開ける")]
     public async Task Invite()
     {
         var a = AppHost.SaasShop("a");
@@ -206,7 +200,7 @@ public class SaasTests : E2ETest
         await Page.GetByRole(AriaRole.Button, new() { Name = "招待を作る" }).ClickAsync();
         await Expect(Page.GetByText("招待を作りました")).ToBeVisibleAsync();
         var link = await Page.GetByLabel("招待のリンク").InputValueAsync();
-        await Assert.That(link).StartsWith(a + "/invite?t=");
+        Assert.StartsWith(a + "/invite?t=", link);
 
         // 別のブラウザで招待を受ける (偽の Google の e2e-staff。アドレスは載せない)
         await using var other = await NewContext();
@@ -243,8 +237,7 @@ public class SaasTests : E2ETest
         await Expect(guest).ToHaveURLAsync(new Regex("^" + Regex.Escape(a) + "/login[?]to="));
     }
 
-    [Test]
-    [DisplayName("saas: 買う人は auth. でメールのコードで a に入り、b は確かめてから入る")]
+    [TestMethod(DisplayName = "saas: 買う人は auth. でメールのコードで a に入り、b は確かめてから入る")]
     public async Task BuyerLogin()
     {
         await FakeTurnstile();
@@ -263,12 +256,12 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByText("saas-buyer@example.test でログインしています")).ToBeVisibleAsync();
         foreach (var c in await Page.Context.CookiesAsync([a, auth]))
         {
-            await Assert.That(c.Name).StartsWith("__Host-");
-            await Assert.That(c.Secure).IsTrue().Because(c.Name);
+            Assert.StartsWith("__Host-", c.Name);
+            Assert.IsTrue(c.Secure, c.Name);
         }
         // ログインのメールは送信のサブドメインから (docs/saas.md の「PR 16」)
         var login = Side.Mails().Last(m => m.To.Contains("saas-buyer@example.test"));
-        await Assert.That(login.From).IsEqualTo($"noreply@login.{AppHost.SaasMailDomain}");
+        Assert.AreEqual($"noreply@login.{AppHost.SaasMailDomain}", login.From);
 
         // ログインすると申し込め、控えは確かめたアドレスへ、店の名前 (via サービスの名前) から届く。Reply-To は店の問い合わせ先
         await Page.GotoAsync(a + "/items/free-a");
@@ -277,11 +270,11 @@ public class SaasTests : E2ETest
         await Page.GetByRole(AriaRole.Button, new() { Name = "申し込む" }).ClickAsync();
         await Expect(Page).ToHaveURLAsync(new Regex("^" + Regex.Escape(a) + "/orders/"));
         var copy = Side.Mails().Last(m => m.To.Contains("saas-buyer@example.test"));
-        await Assert.That(copy.From).IsEqualTo($"noreply@{AppHost.SaasMailDomain}");
-        await Assert.That(copy.Raw).Contains("Reply-To: <contact-a@example.test>");
-        await Assert.That(copy.Raw).Contains($"From: =?UTF-8?B?{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("店 A (via Noren E2E)"))}?=");
+        Assert.AreEqual($"noreply@{AppHost.SaasMailDomain}", copy.From);
+        Assert.Contains("Reply-To: <contact-a@example.test>", copy.Raw);
+        Assert.Contains($"From: =?UTF-8?B?{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("店 A (via Noren E2E)"))}?=", copy.Raw);
         // 店への控えは送らない
-        await Assert.That(Side.Mails().Any(m => m.To.Contains("contact-a@example.test"))).IsFalse();
+        Assert.IsFalse(Side.Mails().Any(m => m.To.Contains("contact-a@example.test")));
 
         // b は初めての店: 確かめてから入る
         var b = AppHost.SaasShop("b");
@@ -299,8 +292,7 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Button, new() { Name = "ログイン" })).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("saas: 買う人は auth. の Microsoft で入ってアドレスをつなぎ、Google の gmail でも入れる")]
+    [TestMethod(DisplayName = "saas: 買う人は auth. の Microsoft で入ってアドレスをつなぎ、Google の gmail でも入れる")]
     public async Task BuyerLoginIdp()
     {
         await FakeTurnstile();
@@ -357,8 +349,7 @@ public class SaasTests : E2ETest
         }));
     }
 
-    [Test]
-    [DisplayName("saas: app. のプラットフォームの管理者が店を作り、別のブラウザの人が最初の owner の招待のリンクで owner になる")]
+    [TestMethod(DisplayName = "saas: app. のプラットフォームの管理者が店を作り、別のブラウザの人が最初の owner の招待のリンクで owner になる")]
     public async Task PlatformCreatesShop()
     {
         var app = AppHost.SaasShop("app");
@@ -368,14 +359,14 @@ public class SaasTests : E2ETest
         await Page.GetByRole(AriaRole.Button, new() { Name = "Google でログイン" }).ClickAsync();
         await Expect(Page).ToHaveURLAsync(app + "/");
         foreach (var c in await Page.Context.CookiesAsync([app]))
-            await Assert.That(c.Name).StartsWith("__Host-");
+            Assert.StartsWith("__Host-", c.Name);
         // 再実行でも重ならない slug
         var slug = "d" + Guid.NewGuid().ToString("N")[..8];
         await Page.GetByLabel("slug", new() { Exact = true }).FillAsync(slug);
         await Page.GetByRole(AriaRole.Button, new() { Name = "店を作って最初の owner を招く" }).ClickAsync();
         var link = await Page.GetByLabel("招待のリンク").InputValueAsync();
         var shop = AppHost.SaasShop(slug);
-        await Assert.That(link).StartsWith(shop + "/invite?t=");
+        Assert.StartsWith(shop + "/invite?t=", link);
 
         // 別のブラウザの別の人 (偽の Google の e2e-founder) が受けると、すぐ owner
         await using var other = await NewContext();
@@ -400,8 +391,7 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByText("この招待は使えません")).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("saas: 店の足元から auth. の口で報告すると app. に出て、店を止めると公開の画面が 503 (注文と表記は開く)、戻すと開く")]
+    [TestMethod(DisplayName = "saas: 店の足元から auth. の口で報告すると app. に出て、店を止めると公開の画面が 503 (注文と表記は開く)、戻すと開く")]
     public async Task ReportAndPause()
     {
         var app = AppHost.SaasShop("app");
@@ -439,24 +429,23 @@ public class SaasTests : E2ETest
         await Page.GetByRole(AriaRole.Button, new() { Name = "止める", Exact = true }).ClickAsync();
         await Expect(Page.GetByText($"{slug} を止めました")).ToBeVisibleAsync();
         var top = await buyer.GotoAsync(shop + "/");
-        await Assert.That(top!.Status).IsEqualTo(503);
+        Assert.AreEqual(503, top!.Status);
         await Expect(buyer.GetByRole(AriaRole.Heading, new() { Name = "この店は今、止まっています" })).ToBeVisibleAsync();
         await Expect(buyer.GetByRole(AriaRole.Link, new() { Name = "この店について運営に知らせる・問い合わせる" })).ToBeVisibleAsync();
         var law = await buyer.GotoAsync(shop + "/tokushoho");
-        await Assert.That(law!.Status).IsEqualTo(200);
+        Assert.AreEqual(200, law!.Status);
         var css = await buyer.EvaluateAsync<int>("async () => (await fetch(document.querySelector('link[rel=stylesheet]').href)).status");
-        await Assert.That(css).IsEqualTo(200);
+        Assert.AreEqual(200, css);
 
         // 戻すと開く
         await Page.GetByLabel("止める・戻す店の slug").FillAsync(slug);
         await Page.GetByRole(AriaRole.Button, new() { Name = "戻す", Exact = true }).ClickAsync();
         await Expect(Page.GetByText($"{slug} を戻しました")).ToBeVisibleAsync();
         var back = await buyer.GotoAsync(shop + "/");
-        await Assert.That(back!.Status).IsEqualTo(200);
+        Assert.AreEqual(200, back!.Status);
     }
 
-    [Test]
-    [DisplayName("saas: 特商法の表記を埋めていない店は売らず、埋めた店はボタンの直前に支払・引渡し・返品と表記へのリンクを出す")]
+    [TestMethod(DisplayName = "saas: 特商法の表記を埋めていない店は売らず、埋めた店はボタンの直前に支払・引渡し・返品と表記へのリンクを出す")]
     public async Task TokushohoGate()
     {
         await Page.GotoAsync(AppHost.SaasShop("draft") + "/items/only-draft");
@@ -470,16 +459,15 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByText("店 Aのseller")).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("saas: 店の連結アカウントで買い、api. の thin のイベントで支払い済みになる。別の店からは Session を引けない。全額の返金で手数料も返る")]
+    [TestMethod(DisplayName = "saas: 店の連結アカウントで買い、api. の thin のイベントで支払い済みになる。別の店からは Session を引けない。全額の返金で手数料も返る")]
     public async Task ConnectCheckout()
     {
         var shop = AppHost.SaasShop("a");
         await Page.GotoAsync($"{shop}/items/only-a");
         var session = await Helpers.StartCheckout(Page);
         // 店 a の連結アカウントで、手数料 (500 円の 10%) つき
-        await Assert.That(session["account"]!.GetValue<string>()).IsEqualTo("acct_e2e_a");
-        await Assert.That(session["application_fee_amount"]!.GetValue<long>()).IsEqualTo(50L);
+        Assert.AreEqual("acct_e2e_a", session["account"]!.GetValue<string>());
+        Assert.AreEqual(50L, session["application_fee_amount"]!.GetValue<long>());
         var id = Helpers.Id(session);
         var pi = "pi_e2e_" + Guid.NewGuid().ToString("N")[..8];
         Side.PatchSession(id, new System.Text.Json.Nodes.JsonObject
@@ -495,27 +483,26 @@ public class SaasTests : E2ETest
         await Expect(Page.GetByText("お支払いの確認が取れ次第")).ToBeVisibleAsync();
 
         // 別の店のアカウントのイベントでは進まない (Session をそのアカウントで読めず、Stripe が再送する)
-        await Assert.That((await Helpers.ThinWebhook("v1.checkout.session.completed", "acct_e2e_b", id)).Status).IsEqualTo(HttpStatusCode.InternalServerError);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, (await Helpers.ThinWebhook("v1.checkout.session.completed", "acct_e2e_b", id)).Status);
         var (status, body) = await Helpers.ThinWebhook("v1.checkout.session.completed", "acct_e2e_a", id);
-        await Assert.That((status, body)).IsEqualTo((HttpStatusCode.OK, "delivered"));
+        Assert.AreEqual((HttpStatusCode.OK, "delivered"), (status, body));
 
         await Page.GotoAsync($"{shop}/thanks?session_id={id}");
         await Page.GetByRole(AriaRole.Link, new() { Name = "注文ページを開く" }).ClickAsync();
         await Expect(Page).ToHaveURLAsync(new Regex($"^{Regex.Escape(shop)}/orders/"));
         // 別の店の /thanks では、その Session の注文は無い
-        await Assert.That((await Page.GotoAsync($"{AppHost.SaasShop("b")}/thanks?session_id={id}"))!.Status).IsEqualTo(404);
+        Assert.AreEqual(404, (await Page.GotoAsync($"{AppHost.SaasShop("b")}/thanks?session_id={id}"))!.Status);
 
         // 店が全額を返すと、注文が止まり、プラットフォームの手数料も返る (docs/saas.md の「PR 15」)
         var charge = "ch_e2e_" + Guid.NewGuid().ToString("N")[..8];
         var fee = "fee_e2e_" + Guid.NewGuid().ToString("N")[..8];
         Side.PutObject($"/v1/charges/{charge}", new System.Text.Json.Nodes.JsonObject { ["id"] = charge, ["object"] = "charge", ["payment_intent"] = pi, ["amount"] = 500, ["amount_refunded"] = 500, ["refunded"] = true, ["application_fee"] = fee });
         Side.PutObject($"/v1/application_fees/{fee}", new System.Text.Json.Nodes.JsonObject { ["id"] = fee, ["object"] = "application_fee", ["account"] = "acct_e2e_a", ["amount"] = 50, ["amount_refunded"] = 0, ["refunded"] = false });
-        await Assert.That(await Helpers.ThinWebhook("v1.charge.refunded", "acct_e2e_a", charge)).IsEqualTo((HttpStatusCode.OK, "refunded"));
-        await Assert.That(Side.GetObject($"/v1/application_fees/{fee}")["refunded"]!.GetValue<bool>()).IsTrue();
+        Assert.AreEqual((HttpStatusCode.OK, "refunded"), await Helpers.ThinWebhook("v1.charge.refunded", "acct_e2e_a", charge));
+        Assert.IsTrue(Side.GetObject($"/v1/application_fees/{fee}")["refunded"]!.GetValue<bool>());
     }
 
-    [Test]
-    [DisplayName("saas: 店の決済の画面に、手数料の請求書と返還の請求書の PDF のリンクが出る")]
+    [TestMethod(DisplayName = "saas: 店の決済の画面に、手数料の請求書と返還の請求書の PDF のリンクが出る")]
     public async Task FeeInvoices()
     {
         var shop = AppHost.SaasShop("a");
@@ -555,8 +542,7 @@ public class SaasTests : E2ETest
         await Expect(section.GetByText("9,999")).ToHaveCountAsync(0);
     }
 
-    [Test]
-    [DisplayName("saas: オーナーが決済の画面で Stripe のアカウントを作り、登録が済むまでは購入できず、済むと購入が決済画面へ進む")]
+    [TestMethod(DisplayName = "saas: オーナーが決済の画面で Stripe のアカウントを作り、登録が済むまでは購入できず、済むと購入が決済画面へ進む")]
     public async Task ConnectOnboarding()
     {
         var shop = AppHost.SaasShop("pay");
@@ -591,11 +577,10 @@ public class SaasTests : E2ETest
 
         await Page.GotoAsync($"{shop}/items/only-pay");
         var session = await Helpers.StartCheckout(Page);
-        await Assert.That(session["account"]!.GetValue<string>()).StartsWith("acct_e2e_new_");
+        Assert.StartsWith("acct_e2e_new_", session["account"]!.GetValue<string>());
     }
 
-    [Test]
-    [DisplayName("saas: owner が独自ドメインを足して TXT で確かめて正式にすると、そのドメインで店とログインが動き、サブドメインから 301")]
+    [TestMethod(DisplayName = "saas: owner が独自ドメインを足して TXT で確かめて正式にすると、そのドメインで店とログインが動き、サブドメインから 301")]
     public async Task CustomDomain()
     {
         var shop = AppHost.SaasShop("dom");
@@ -627,8 +612,8 @@ public class SaasTests : E2ETest
         using var req = new HttpRequestMessage(HttpMethod.Get, "http://127.0.0.1:4176/about?x=1");
         req.Headers.Host = $"dom.{AppHost.SaasBase}";
         using var res = await http.SendAsync(req);
-        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.MovedPermanently);
-        await Assert.That(res.Headers.Location?.ToString()).IsEqualTo(AppHost.CustomOrigin + "/about?x=1");
+        Assert.AreEqual(HttpStatusCode.MovedPermanently, res.StatusCode);
+        Assert.AreEqual(AppHost.CustomOrigin + "/about?x=1", res.Headers.Location?.ToString());
 
         // 外すとサブドメインに戻る
         await Page.GetByRole(AriaRole.Button, new() { Name = "外す" }).ClickAsync();

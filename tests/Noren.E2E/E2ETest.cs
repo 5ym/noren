@@ -1,16 +1,17 @@
 using Microsoft.Playwright;
 
+// テストは 1 つずつ流す: 商品テーブルもメールの箱も 1 つを共有しているので、並列にするとテスト同士が見合ってしまう
+[assembly: DoNotParallelize]
+
 namespace Noren.E2E;
 
 /// <summary>
 /// e2e のテストの土台。テストごとに新しいブラウザのコンテキスト (Cookie が空) と、それとは別の API の口 (request) を作る。
-///
-/// テストは 1 つずつ流す (NotInParallel): 商品テーブルもメールの箱も 1 つを共有しているので、並列にするとテスト同士が見合ってしまう。
-/// 各クラスに [NotInParallel(E2ETest.Serial)] と [RetryOnCi] を付ける。
+/// 各クラスに [TestClass] と [RetryOnCi] を付ける。
 /// </summary>
 public abstract class E2ETest
 {
-    public const string Serial = "e2e";
+    public TestContext TestContext { get; set; } = null!;
 
     /// <summary>ブラウザの画面。ログインの Cookie はこのコンテキストに載る</summary>
     protected IPage Page { get; private set; } = null!;
@@ -36,7 +37,7 @@ public abstract class E2ETest
         return await AppHost.Browser.NewContextAsync(desktop);
     }
 
-    [Before(Test)]
+    [TestInitialize]
     public async Task Open()
     {
         context = await NewContext(Scheme);
@@ -44,15 +45,15 @@ public abstract class E2ETest
         Request = await AppHost.Playwright.APIRequest.NewContextAsync(new() { BaseURL = AppHost.Url, ExtraHTTPHeaders = Forwarded });
     }
 
-    [After(Test)]
-    public async Task Close(TestContext test)
+    [TestCleanup]
+    public async Task Close()
     {
         // 落ちたときは、その時の画面を test-results/ に残す (CI は artifact で上げる)
-        if (test.Execution.Result?.State is TestState.Failed && Page is not null)
+        if (TestContext.CurrentTestOutcome is UnitTestOutcome.Failed && Page is not null)
         {
             var dir = Path.Combine(AppHost.Root, "test-results");
             Directory.CreateDirectory(dir);
-            var name = string.Concat(test.Metadata.TestName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
+            var name = string.Concat(TestContext.TestName!.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c));
             await Page.ScreenshotAsync(new() { Path = Path.Combine(dir, $"{name}.png"), FullPage = true });
         }
         // Open が途中で落ちたときも、元の失敗を隠さないように null を許す
@@ -61,9 +62,18 @@ public abstract class E2ETest
     }
 }
 
+// RetryContext と RetryResult は MSTest で試用の API (MSTESTEXP)。変わったら直す
+#pragma warning disable MSTESTEXP
 /// <summary>CI でだけ、落ちたテストを 1 回やり直す (前の Playwright の設定の retries と同じ)。手元では一度で落とす</summary>
-public sealed class RetryOnCiAttribute() : RetryAttribute(1)
+public sealed class RetryOnCiAttribute : RetryBaseAttribute
 {
-    public override Task<bool> ShouldRetry(TestContext context, Exception exception, int currentRetryCount) =>
-        Task.FromResult(Environment.GetEnvironmentVariable("CI") is { Length: > 0 });
+    protected override async Task<RetryResult> ExecuteAsync(RetryContext retryContext)
+    {
+        var result = new RetryResult();
+        result.AddResult(Environment.GetEnvironmentVariable("CI") is { Length: > 0 }
+            ? await retryContext.ExecuteTaskGetter()
+            : retryContext.FirstRunResults);
+        return result;
+    }
 }
+#pragma warning restore MSTESTEXP

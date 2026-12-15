@@ -23,7 +23,7 @@ jobs:
       - run: dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck -nologo
       # ビルド (警告もエラー。zxing-wasm の tarball もここで取って integrity を確かめる)
       - run: dotnet build Noren.slnx --no-restore
-      # 単体のテスト (TUnit)
+      # 単体のテスト (MSTest)
       - run: dotnet run --project tests/Noren.Tests --no-build
       # e2e。アプリを偽の IdP・Stripe・SMTP と一緒に上げてブラウザから触る (tests/Noren.E2E)
       - run: pwsh tests/Noren.E2E/bin/Debug/net11.0/playwright.ps1 install --with-deps chromium
@@ -37,7 +37,7 @@ jobs:
           name: screens
           path: screens
           retention-days: 30
-      # 落ちたときの画面と、TUnit の報告
+      # 落ちたときの画面と、MSTest の報告
       - uses: actions/upload-artifact@v7
         if: failure()
         with:

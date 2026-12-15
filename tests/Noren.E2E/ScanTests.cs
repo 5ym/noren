@@ -7,12 +7,11 @@ namespace Noren.E2E;
 /// e2e のブラウザ (Linux の Chromium) には BarcodeDetector もカメラも無い。
 /// そこで注文ページの QR を絵にして、scan.ts (wwwroot/js/scan.js) が使う Worker (data-worker の URL。zxing-wasm、自分のサーバの wasm) に直接読ませる。
 /// </summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public class ScanTests : E2ETest
 {
-    [Test]
-    [DisplayName("QR の読み取り: zxing-wasm の Worker が、自分のサーバから配った wasm で注文の QR を読む")]
+    [TestMethod(DisplayName = "QR の読み取り: zxing-wasm の Worker が、自分のサーバから配った wasm で注文の QR を読む")]
     public async Task ReadsQrWithZxingWorker()
     {
         await Helpers.Reserve(Page, "scan@example.test", "読取 太郎");
@@ -44,12 +43,11 @@ public class ScanTests : E2ETest
               });
             }
             """, svg);
-        await Assert.That(text).Matches(new Regex($"/staff/o/{code}$"));
-        await Assert.That((await wasm).Status).IsEqualTo(200);
+        Assert.MatchesRegex(new Regex($"/staff/o/{code}$"), text);
+        Assert.AreEqual(200, (await wasm).Status);
     }
 
-    [Test]
-    [DisplayName("QR の読み取り: zxing-wasm の置き場の外の URL を渡すと、Worker は読み込まずに error を出す")]
+    [TestMethod(DisplayName = "QR の読み取り: zxing-wasm の置き場の外の URL を渡すと、Worker は読み込まずに error を出す")]
     public async Task WorkerRejectsOutsideVendor()
     {
         await Helpers.Login(Page, "staff");
@@ -67,6 +65,6 @@ public class ScanTests : E2ETest
               });
             }
             """);
-        await Assert.That(message).Contains("の下にありません");
+        Assert.Contains("の下にありません", message);
     }
 }

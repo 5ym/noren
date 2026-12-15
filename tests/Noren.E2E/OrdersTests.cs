@@ -6,12 +6,12 @@ using static Microsoft.Playwright.Assertions;
 namespace Noren.E2E;
 
 /// <summary>Checkout から注文ページまで</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public partial class OrdersTests : E2ETest
 {
-    [Before(Class)]
-    public static async Task PaidProduct()
+    [ClassInitialize]
+    public static async Task PaidProduct(TestContext _)
     {
         await using var context = await NewContext();
         var page = await context.NewPageAsync();
@@ -19,52 +19,50 @@ public partial class OrdersTests : E2ETest
         await Helpers.UploadFile(page, "data.zip", "zip bytes");
     }
 
-    [Before(Test)]
+    [TestInitialize]
     public void ClearBoxes()
     {
         Side.ClearMails();
         Side.ClearPosts();
     }
 
-    [Test]
-    [DisplayName("署名が無い・合わないものは 400 で、何も送らない")]
+    [TestMethod(DisplayName = "署名が無い・合わないものは 400 で、何も送らない")]
     public async Task BadSignature()
     {
         var bad = await Helpers.Webhook(Request, new JsonObject { ["id"] = "cs_test_bad" }, secret: "whsec_other");
-        await Assert.That(bad.Status).IsEqualTo(400);
+        Assert.AreEqual(400, bad.Status);
         var none = await Request.PostAsync("/api/stripe/webhook", new()
         {
             DataString = "{}",
             Headers = new Dictionary<string, string> { ["content-type"] = "application/json" },
         });
-        await Assert.That(none.Status).IsEqualTo(400);
-        await Assert.That(Side.Mails()).IsEmpty();
+        Assert.AreEqual(400, none.Status);
+        Assert.IsEmpty(Side.Mails());
     }
 
-    [Test]
-    [DisplayName("ダウンロード: 購入する → 決済 → ファイル添付のメール、リンクと注文ページから落とせる、二度目は送らない")]
+    [TestMethod(DisplayName = "ダウンロード: 購入する → 決済 → ファイル添付のメール、リンクと注文ページから落とせる、二度目は送らない")]
     public async Task Download()
     {
         await Page.GotoAsync("/items/e2e-paid");
         var session = await Helpers.StartCheckout(Page);
-        await Assert.That(session["amount_total"]!.GetValue<long>()).IsEqualTo(500);
+        Assert.AreEqual(500, session["amount_total"]!.GetValue<long>());
         var paid = await Helpers.PayByCard(Request, session);
 
         var sent = Side.Mails();
-        await Assert.That(sent).Count().IsEqualTo(2);
+        Assert.HasCount(2, sent);
         var mail = sent.FirstOrDefault(m => m.To.Contains(Helpers.Buyer.Email));
         var shop = sent.FirstOrDefault(m => m.To.Contains("shop@example.test"));
-        await Assert.That(mail?.Subject).Contains("納品テスト をお送りします");
-        await Assert.That(mail?.Raw).Contains("filename=\"data.zip\"");
-        await Assert.That(shop?.Text).Contains(Helpers.Buyer.Email);
+        Assert.Contains("納品テスト をお送りします", mail?.Subject!);
+        Assert.Contains("filename=\"data.zip\"", mail?.Raw!);
+        Assert.Contains(Helpers.Buyer.Email, shop?.Text!);
 
         // メールのリンクは実ファイルに解決する
         var link = DownloadLink().Match(mail?.Text ?? "").Value;
-        await Assert.That(link).IsNotEmpty();
+        Assert.IsNotEmpty(link);
         var dl = await Request.GetAsync(link);
-        await Assert.That(dl.Status).IsEqualTo(200);
-        await Assert.That(await dl.TextAsync()).IsEqualTo("zip bytes");
-        await Assert.That((await Request.GetAsync($"{link}x")).Status).IsEqualTo(404);
+        Assert.AreEqual(200, dl.Status);
+        Assert.AreEqual("zip bytes", await dl.TextAsync());
+        Assert.AreEqual(404, (await Request.GetAsync($"{link}x")).Status);
 
         // 決済のあと Stripe が戻す先 (thanks) から注文ページへ
         await Page.GotoAsync(Helpers.SuccessUrl(session));
@@ -76,35 +74,34 @@ public partial class OrdersTests : E2ETest
         // ダウンロード商品だけなら QR は出さない
         await Expect(Page.GetByRole(AriaRole.Img, new() { NameRegex = new Regex("QR コード") })).ToHaveCountAsync(0);
         var fromPage = await Page.GetByRole(AriaRole.Link, new() { Name = "data.zip" }).GetAttributeAsync("href");
-        await Assert.That(await (await Request.GetAsync(fromPage!)).TextAsync()).IsEqualTo("zip bytes");
+        Assert.AreEqual("zip bytes", await (await Request.GetAsync(fromPage!)).TextAsync());
 
         // Stripe は同じイベントを何度でも送ってくる
         var again = await Helpers.Webhook(Request, paid);
-        await Assert.That(await again.TextAsync()).IsEqualTo("already delivered");
-        await Assert.That(Side.Mails()).Count().IsEqualTo(2);
-        await Assert.That(Side.Posts().Any(p => p.StartsWith("💴", StringComparison.Ordinal))).IsTrue();
+        Assert.AreEqual("already delivered", await again.TextAsync());
+        Assert.HasCount(2, Side.Mails());
+        Assert.IsTrue(Side.Posts().Any(p => p.StartsWith("💴", StringComparison.Ordinal)));
     }
 
-    [Test]
-    [DisplayName("物販: サイズと数量を選んで買い、メールの注文ページの QR をスタッフが読んで受け渡す")]
+    [TestMethod(DisplayName = "物販: サイズと数量を選んで買い、メールの注文ページの QR をスタッフが読んで受け渡す")]
     public async Task Goods()
     {
         await Page.GotoAsync("/items/sample-tshirt");
         await Page.GetByLabel("M", new() { Exact = true }).FillAsync("2");
         await Page.GetByLabel("L", new() { Exact = true }).FillAsync("1");
         var session = await Helpers.StartCheckout(Page);
-        await Assert.That(session["amount_total"]!.GetValue<long>()).IsEqualTo(7500);
+        Assert.AreEqual(7500, session["amount_total"]!.GetValue<long>());
         await Helpers.PayByCard(Request, session);
 
         var mail = Helpers.LastMailTo(Helpers.Buyer.Email);
-        await Assert.That(mail?.Subject).Contains("ご注文を承りました");
-        await Assert.That(mail?.Text).Contains("見本の T シャツ(M) × 2");
-        await Assert.That(mail?.Text).Contains("QR コード");
+        Assert.Contains("ご注文を承りました", mail?.Subject!);
+        Assert.Contains("見本の T シャツ(M) × 2", mail?.Text!);
+        Assert.Contains("QR コード", mail?.Text!);
         await Page.GotoAsync(Helpers.OrderPath(mail));
         await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "受け取り用の QR コード" })).ToBeVisibleAsync();
         await Expect(Page.GetByRole(AriaRole.Img, new() { Name = "受け取り用の QR コード" })).ToBeVisibleAsync();
         var code = await Helpers.CodeOn(Page);
-        await Assert.That(code).Matches(new Regex("^[A-Za-z0-9]{12}$"));
+        Assert.MatchesRegex(new Regex("^[A-Za-z0-9]{12}$"), code);
 
         // スタッフ: 番号で開いて受け渡し。二度目は断る
         await Helpers.Login(Page, "staff");
@@ -130,8 +127,7 @@ public partial class OrdersTests : E2ETest
         await Expect(Page.GetByText("受け取り済み").First).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("チケット: コンビニ払いは入金待ち → 入金で注文ページのメール → 受付で入場。期限切れは終了")]
+    [TestMethod(DisplayName = "チケット: コンビニ払いは入金待ち → 入金で注文ページのメール → 受付で入場。期限切れは終了")]
     public async Task TicketKonbini()
     {
         await Page.GotoAsync("/items/sample-ticket");
@@ -144,8 +140,8 @@ public partial class OrdersTests : E2ETest
             ["payment_intent"] = "pi_e2e_konbini",
             ["customer_details"] = Helpers.Customer(Helpers.Buyer),
         });
-        await Assert.That(await (await Helpers.Webhook(Request, unpaid)).TextAsync()).IsEqualTo("not paid yet");
-        await Assert.That(Side.Mails()).IsEmpty();
+        Assert.AreEqual("not paid yet", await (await Helpers.Webhook(Request, unpaid)).TextAsync());
+        Assert.IsEmpty(Side.Mails());
 
         // 入金待ちは thanks で「確認が取れ次第」と言う
         await Page.GotoAsync(Helpers.SuccessUrl(session));
@@ -161,9 +157,9 @@ public partial class OrdersTests : E2ETest
 
         // 入金 → 支払い済みになり、メールが届く
         var paid = Side.PatchSession(Helpers.Id(session), new JsonObject { ["payment_status"] = "paid" });
-        await Assert.That(await (await Helpers.Webhook(Request, paid, "checkout.session.async_payment_succeeded")).TextAsync()).IsEqualTo("delivered");
+        Assert.AreEqual("delivered", await (await Helpers.Webhook(Request, paid, "checkout.session.async_payment_succeeded")).TextAsync());
         var mail = Helpers.LastMailTo(Helpers.Buyer.Email);
-        await Assert.That(mail?.Text).Contains("見本の入場チケット(一般) × 2");
+        Assert.Contains("見本の入場チケット(一般) × 2", mail?.Text!);
         await Page.GotoAsync(Helpers.OrderPath(mail));
         await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "入場用の QR コード" })).ToBeVisibleAsync();
         var code = await Helpers.CodeOn(Page);
@@ -193,13 +189,12 @@ public partial class OrdersTests : E2ETest
         await Helpers.Login(Page);
         await Page.GotoAsync("/admin/orders");
         await Expect(Page.Locator("li.order", new() { HasText = "bank@example.test" })).ToContainTextAsync("未入金で終了");
-        await Assert.That(Side.Mails()).IsEmpty();
+        Assert.IsEmpty(Side.Mails());
         await Page.GotoAsync("/admin");
         await Expect(Page.GetByText(new Regex(@"入金待ち \d"))).ToHaveCountAsync(0);
     }
 
-    [Test]
-    [DisplayName("当日払いの予約: メールとお名前だけで予約し、会場で代金を受けて渡す")]
+    [TestMethod(DisplayName = "当日払いの予約: メールとお名前だけで予約し、会場で代金を受けて渡す")]
     public async Task PayAtVenue()
     {
         await Page.GotoAsync("/items/sample-tshirt");
@@ -215,8 +210,8 @@ public partial class OrdersTests : E2ETest
         var code = await Helpers.CodeOn(Page);
 
         var mail = Helpers.LastMailTo("reserve@example.test");
-        await Assert.That(mail?.Subject).Contains("ご予約を承りました");
-        await Assert.That(Page.Url).Contains(Helpers.OrderPath(mail));
+        Assert.Contains("ご予約を承りました", mail?.Subject!);
+        Assert.Contains(Helpers.OrderPath(mail), Page.Url);
 
         await Helpers.Login(Page, "staff");
         await Page.GotoAsync("/staff/list?kind=goods");
@@ -230,8 +225,7 @@ public partial class OrdersTests : E2ETest
         await Expect(Page.GetByText("支払い済み")).ToBeVisibleAsync();
     }
 
-    [Test]
-    [DisplayName("返金: ダッシュボードで全額を返すと、注文は返金済みになり、ダウンロードできなくなる")]
+    [TestMethod(DisplayName = "返金: ダッシュボードで全額を返すと、注文は返金済みになり、ダウンロードできなくなる")]
     public async Task Refund()
     {
         await Page.GotoAsync("/items/e2e-paid");
@@ -243,10 +237,10 @@ public partial class OrdersTests : E2ETest
             ["payment_intent"] = "pi_e2e_refund",
             ["customer_details"] = Helpers.Customer(Helpers.Buyer),
         });
-        await Assert.That(await (await Helpers.Webhook(Request, paid)).TextAsync()).IsEqualTo("delivered");
+        Assert.AreEqual("delivered", await (await Helpers.Webhook(Request, paid)).TextAsync());
         var mail = Helpers.LastMailTo(Helpers.Buyer.Email);
         var link = DownloadLink().Match(mail?.Text ?? "").Value;
-        await Assert.That((await Request.GetAsync(link)).Status).IsEqualTo(200);
+        Assert.AreEqual(200, (await Request.GetAsync(link)).Status);
 
         var charge = new JsonObject
         {
@@ -259,15 +253,14 @@ public partial class OrdersTests : E2ETest
         };
         Side.PutObject("/v1/charges/ch_e2e_refund", charge);
         var res = await Helpers.Webhook(Request, charge, type: "charge.refunded");
-        await Assert.That(await res.TextAsync()).IsEqualTo("refunded");
-        await Assert.That((await Request.GetAsync(link)).Status).IsEqualTo(404);
+        Assert.AreEqual("refunded", await res.TextAsync());
+        Assert.AreEqual(404, (await Request.GetAsync(link)).Status);
         await Page.GotoAsync(Helpers.OrderPath(mail));
         await Expect(Page.GetByText("返金済み")).ToBeVisibleAsync();
-        await Assert.That(Side.Posts().Any(p => p.StartsWith("↩️", StringComparison.Ordinal))).IsTrue();
+        Assert.IsTrue(Side.Posts().Any(p => p.StartsWith("↩️", StringComparison.Ordinal)));
     }
 
-    [Test]
-    [DisplayName("知らない注文の決済は 200 で止め、店に知らせる")]
+    [TestMethod(DisplayName = "知らない注文の決済は 200 で止め、店に知らせる")]
     public async Task UnknownOrder()
     {
         var res = await Helpers.Webhook(Request, new JsonObject
@@ -277,10 +270,10 @@ public partial class OrdersTests : E2ETest
             ["customer_details"] = Helpers.Customer(Helpers.Buyer),
             ["metadata"] = new JsonObject { ["order"] = "999999" },
         });
-        await Assert.That(res.Status).IsEqualTo(200);
-        await Assert.That(await res.TextAsync()).IsEqualTo("unresolvable session");
-        await Assert.That(Side.Mails()).IsEmpty();
-        await Assert.That(Side.Posts().Any(p => p.StartsWith("🚨", StringComparison.Ordinal))).IsTrue();
+        Assert.AreEqual(200, res.Status);
+        Assert.AreEqual("unresolvable session", await res.TextAsync());
+        Assert.IsEmpty(Side.Mails());
+        Assert.IsTrue(Side.Posts().Any(p => p.StartsWith("🚨", StringComparison.Ordinal)));
     }
 
     [GeneratedRegex(@"http://127\.0\.0\.1:4173/dl/[^\s""<>]+")]
@@ -288,12 +281,11 @@ public partial class OrdersTests : E2ETest
 }
 
 /// <summary>当日販売 (スタッフ)</summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public class SellTests : E2ETest
 {
-    [Test]
-    [DisplayName("現金: まとめて選んで記録すると、支払い済み・受け渡し済みの注文になる")]
+    [TestMethod(DisplayName = "現金: まとめて選んで記録すると、支払い済み・受け渡し済みの注文になる")]
     public async Task Cash()
     {
         await Helpers.Login(Page, "staff");
@@ -316,8 +308,7 @@ public class SellTests : E2ETest
         await Expect(Page.Locator("li.order", new() { HasText = "会場で販売" }).First).ToContainTextAsync("¥4,500");
     }
 
-    [Test]
-    [DisplayName("Square: 会計待ちで Square POS の URL を出し、戻ってきたら済ませる")]
+    [TestMethod(DisplayName = "Square: 会計待ちで Square POS の URL を出し、戻ってきたら済ませる")]
     public async Task Square()
     {
         await Helpers.Login(Page, "staff");
@@ -328,8 +319,8 @@ public class SellTests : E2ETest
         var open = Page.GetByRole(AriaRole.Link, new() { Name = "Square POS を開く" });
         await Expect(open).ToBeVisibleAsync();
         var href = await open.GetAttributeAsync("href") ?? "";
-        await Assert.That(href).Contains("i.com.squareup.pos.TOTAL_AMOUNT=1000;");
-        await Assert.That(href).Contains("S.com.squareup.pos.CLIENT_ID=sq0idp-e2e;");
+        Assert.Contains("i.com.squareup.pos.TOTAL_AMOUNT=1000;", href);
+        Assert.Contains("S.com.squareup.pos.CLIENT_ID=sq0idp-e2e;", href);
         // 「番号.1 回きりの値」。番号だけでは済まない (docs/saas.md の「PR 9」)
         var metadata = Regex.Match(href, @"REQUEST_METADATA=([\w-]+\.[\w-]+);").Groups[1].Value;
         var code = metadata.Split('.')[0];

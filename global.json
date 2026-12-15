@@ -2,5 +2,8 @@
   "sdk": {
     "version": "11.0.101",
     "rollForward": "latestFeature"
+  },
+  "msbuild-sdks": {
+    "MSTest.Sdk": "4.5.3"
   }
 }

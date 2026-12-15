@@ -7,7 +7,7 @@ namespace Noren.E2E;
 /// スマホの幅 (明るい) で撮り、screens/ に置く。CI は artifact で上げる。
 /// 何かを確かめるテストではないので、撮れれば通る。
 /// </summary>
-[NotInParallel(Serial)]
+[TestClass]
 [RetryOnCi]
 public class ScreensTests : E2ETest
 {
@@ -22,6 +22,8 @@ public class ScreensTests : E2ETest
     {
         foreach (var s in Sizes)
         {
+            // [Timeout] の 3 分を過ぎたら、次の画面に進まず止める
+            TestContext.CancellationToken.ThrowIfCancellationRequested();
             await Page.SetViewportSizeAsync(s.Width, s.Height);
             await Page.EmulateMediaAsync(new() { ColorScheme = s.Scheme });
             await Page.GotoAsync(path);
@@ -29,10 +31,9 @@ public class ScreensTests : E2ETest
         }
     }
 
-    [Test]
+    [TestMethod(DisplayName = "画面の写し")]
     [Timeout(180_000)]
-    [DisplayName("画面の写し")]
-    public async Task Screens(CancellationToken cancellationToken)
+    public async Task Screens()
     {
         // 注文ページ (QR が出る) を作る
         await Helpers.Reserve(Page, "screens@example.test", "見本 太郎");

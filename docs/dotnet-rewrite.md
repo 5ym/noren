@@ -36,7 +36,7 @@ SvelteKit + Bun のアプリを .NET 11 (ASP.NET Core) に書き換えました 
 | HtmlSanitizer                                         | 使わない         | DB の説明は自前の sanitizer の出力の形。同じものを移して出力を 1 文字も変えない。許可するものが増えたら移す                                               |
 | 説明のエディタ (Tiptap・Quill・Trix・Blazor の部品など) | 使わない         | contenteditable と execCommand の自前。今の HTML (`p`・`h2`・`u` など) をそのまま保てる。Blazor の部品はどれも Static SSR で動かない。execCommand が使えなくなったら Squire に移す |
 | zxing-wasm                                            | 使う             | BarcodeDetector は iOS の Safari・Firefox・デスクトップの Chrome に無い。無い端末だけ zxing-wasm を Worker で動かし、自分のサーバから配る。polyfill (barcode-detector) は同じ中身に層を足すだけなので使わない |
-| TUnit・Playwright for .NET・Deque.AxeCore.Playwright  | テストだけ       | 配るイメージには入らない                                                                                                                                  |
+| MSTest・Playwright for .NET・Deque.AxeCore.Playwright | テストだけ       | 配るイメージには入らない                                                                                                                                  |
 
 ICU は使いません (`InvariantGlobalization`。日付は日本時間に固定して自前で書式を組む)。publish は Native AOT で、AOT とトリムの警告は 0 (ビルドでも解析が効き、警告はエラーになる)。数字は 5ym/noren#200。
 

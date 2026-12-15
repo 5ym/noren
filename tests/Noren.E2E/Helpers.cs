@@ -196,7 +196,7 @@ public static partial class Helpers
             ["customer_details"] = Customer(Buyer),
         });
         var res = await Webhook(request, paid);
-        await Assert.That(await res.TextAsync()).IsEqualTo("delivered");
+        Assert.AreEqual("delivered", await res.TextAsync());
         return paid;
     }
 
