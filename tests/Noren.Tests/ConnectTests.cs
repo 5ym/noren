@@ -15,6 +15,7 @@ using Noren.Services;
 namespace Noren.Tests;
 
 /// <summary>saas の Stripe Connect の決済 (docs/saas.md の「PR 13」)。連結アカウントの呼び出し・手数料・api. の thin のイベント</summary>
+[TestClass]
 public class ConnectTests
 {
     const string Base = "shop.test";
@@ -182,61 +183,61 @@ public class ConnectTests
 
     // ---- 設定と呼び出しの型 ----
 
-    [Test]
-    public async Task 手数料の百分率は浮動小数を通さず万分率にする()
+    [TestMethod]
+    public void 手数料の百分率は浮動小数を通さず万分率にする()
     {
-        await Assert.That(SaasConfig.ParseFeePercent("12.34")).IsEqualTo(1234L);
-        await Assert.That(SaasConfig.ParseFeePercent("12.5")).IsEqualTo(1250L);
-        await Assert.That(SaasConfig.ParseFeePercent("0")).IsEqualTo(0L);
-        await Assert.That(SaasConfig.ParseFeePercent("99.99")).IsEqualTo(9999L);
+        Assert.AreEqual(1234L, SaasConfig.ParseFeePercent("12.34"));
+        Assert.AreEqual(1250L, SaasConfig.ParseFeePercent("12.5"));
+        Assert.AreEqual(0L, SaasConfig.ParseFeePercent("0"));
+        Assert.AreEqual(9999L, SaasConfig.ParseFeePercent("99.99"));
         foreach (var bad in new[] { null, "", "100", "-1", "1.234", "01", "1.", ".5", "1e2", " 1", "1,5" })
-            await Assert.That(SaasConfig.ParseFeePercent(bad)).IsNull().Because(bad ?? "null");
+            Assert.IsNull(SaasConfig.ParseFeePercent(bad), bad ?? "null");
     }
 
-    [Test]
-    public async Task saasでキーを入れるなら手数料が要る()
+    [TestMethod]
+    public void saasでキーを入れるなら手数料が要る()
     {
         static Func<string, string?> Env(params (string Key, string Value)[] values) =>
             name => values.FirstOrDefault(v => v.Key == name).Value ?? SaasTests.MailEnv(name);
 
         (string, string) saas = ("NOREN_MODE", "saas"), domain = ("SAAS_BASE_DOMAIN", Base);
-        await Assert.That(SaasConfig.From(Env(saas, domain))!.FeeBp).IsNull();
-        await Assert.That(() => SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x")))).Throws<InvalidOperationException>();
-        await Assert.That(() => SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x"), ("PLATFORM_FEE_PERCENT", "100")))).Throws<InvalidOperationException>();
-        await Assert.That(() => SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x"), ("PLATFORM_FEE_PERCENT", "1.234")))).Throws<InvalidOperationException>();
+        Assert.IsNull(SaasConfig.From(Env(saas, domain))!.FeeBp);
+        Assert.Throws<InvalidOperationException>(() => SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x"))));
+        Assert.Throws<InvalidOperationException>(() => SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x"), ("PLATFORM_FEE_PERCENT", "100"))));
+        Assert.Throws<InvalidOperationException>(() => SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x"), ("PLATFORM_FEE_PERCENT", "1.234"))));
         var ok = SaasConfig.From(Env(saas, domain, ("STRIPE_SECRET_KEY", "sk_test_x"), ("STRIPE_WEBHOOK_SECRET", "whsec_x"), ("PLATFORM_FEE_PERCENT", "3.6")))!;
-        await Assert.That(ok.FeeBp).IsEqualTo(360L);
+        Assert.AreEqual(360L, ok.FeeBp);
     }
 
-    [Test]
+    [TestMethod]
     public async Task saasの呼び出しは連結アカウントが無ければ例外で_あればStripe_Accountを付ける()
     {
         var fake = new Fake().On("acct_a", "/v1/checkout/sessions/cs_test_x", World.Session("cs_test_x", 1, null));
         var root = new StripeApi(fake, connected: true);
-        await Assert.That(() => root.GetCheckoutSession("cs_test_x")).Throws<InvalidOperationException>();
-        await Assert.That(() => root.For(null)).Throws<InvalidOperationException>();
-        await Assert.That(() => root.For("")).Throws<InvalidOperationException>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => root.GetCheckoutSession("cs_test_x"));
+        Assert.Throws<InvalidOperationException>(() => root.For(null));
+        Assert.Throws<InvalidOperationException>(() => root.For(""));
         await root.For("acct_a").GetCheckoutSession("cs_test_x");
         // single は今のまま付けない
-        await Assert.That(fake.Requests.Count).IsEqualTo(1);
-        await Assert.That(fake.Requests[0].Account).IsEqualTo("acct_a");
+        Assert.AreEqual(1, fake.Requests.Count);
+        Assert.AreEqual("acct_a", fake.Requests[0].Account);
         var single = new Fake().On(null, "/v1/checkout/sessions/cs_test_x", World.Session("cs_test_x", 1, null));
         await new StripeApi(single).GetCheckoutSession("cs_test_x");
-        await Assert.That(single.Requests[0].Account).IsNull();
+        Assert.IsNull(single.Requests[0].Account);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 店の今のアカウントは一番新しい行で_古いアカウントからも店を引ける()
     {
         await using var w = new World();
-        await Assert.That(w.Shops.StripeAccountOf(w.A)).IsEqualTo("acct_a");
+        Assert.AreEqual("acct_a", w.Shops.StripeAccountOf(w.A));
         w.Shops.AddStripeAccount(w.A, "acct_a2");
-        await Assert.That(w.Shops.StripeAccountOf(w.A)).IsEqualTo("acct_a2");
-        await Assert.That(w.Shops.ShopOfStripeAccount("acct_a")).IsEqualTo(w.A);
-        await Assert.That(w.Shops.ShopOfStripeAccount("acct_a2")).IsEqualTo(w.A);
-        await Assert.That(w.Shops.ShopOfStripeAccount("acct_nobody")).IsNull();
+        Assert.AreEqual("acct_a2", w.Shops.StripeAccountOf(w.A));
+        Assert.AreEqual(w.A, w.Shops.ShopOfStripeAccount("acct_a"));
+        Assert.AreEqual(w.A, w.Shops.ShopOfStripeAccount("acct_a2"));
+        Assert.IsNull(w.Shops.ShopOfStripeAccount("acct_nobody"));
         var c = w.Shops.Create("c");
-        await Assert.That(w.Shops.StripeAccountOf(c)).IsNull();
+        Assert.IsNull(w.Shops.StripeAccountOf(c));
     }
 
     // ---- Checkout ----
@@ -251,7 +252,7 @@ public class ConnectTests
         return new Checkout(new Orders(shop.Db), pay, settings, new Deliverer(settings, products, mail), notifier, NullLogger<Checkout>.Instance);
     }
 
-    [Test]
+    [TestMethod]
     public async Task saasのCheckoutは連結アカウントで作り_手数料を切り捨てで送って注文に書き_originは送らない()
     {
         await using var w = new World();
@@ -260,20 +261,20 @@ public class ConnectTests
         var pay = new ShopStripe(new StripeApi(w.Stripe, connected: true).For("acct_a"), saas: true, feeBp: 1000);
         var product = new Products(shop.Db, shop.ProductsDir).Get("shirt")!;
         var url = await NewCheckout(w, shop, pay).Start(product, [new Orders.NewItem("shirt", "シャツ", Kind.Goods, null, null, 1234, 1)], "https://a.shop.test");
-        await Assert.That(url).IsEqualTo("https://checkout.stripe.test/x");
+        Assert.AreEqual("https://checkout.stripe.test/x", url);
         var sent = w.Stripe.Requests.Single();
-        await Assert.That(sent.Account).IsEqualTo("acct_a");
+        Assert.AreEqual("acct_a", sent.Account);
         var form = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(sent.Body);
         // 1234 × 10% = 123.4 → 123
-        await Assert.That(form["payment_intent_data[application_fee_amount]"].ToString()).IsEqualTo("123");
-        await Assert.That(form.ContainsKey("metadata[origin]")).IsFalse();
+        Assert.AreEqual("123", form["payment_intent_data[application_fee_amount]"].ToString());
+        Assert.IsFalse(form.ContainsKey("metadata[origin]"));
         // 最後のボタンのある Stripe の決済画面にも特商法の表記 (docs/saas.md の「PR 17b」)
-        await Assert.That(form["custom_text[submit][message]"].ToString()).IsEqualTo("特定商取引法に基づく表記: https://a.shop.test/tokushoho");
+        Assert.AreEqual("特定商取引法に基づく表記: https://a.shop.test/tokushoho", form["custom_text[submit][message]"].ToString());
         var order = new Orders(shop.Db).BySession("cs_test_new")!;
-        await Assert.That(order.FeeAmount).IsEqualTo(123L);
+        Assert.AreEqual(123L, order.FeeAmount);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 手数料が0なら送らずに0を書く()
     {
         await using var w = new World();
@@ -283,25 +284,24 @@ public class ConnectTests
         var product = new Products(shop.Db, shop.ProductsDir).Get("shirt")!;
         await NewCheckout(w, shop, pay).Start(product, [new Orders.NewItem("shirt", "シャツ", Kind.Goods, null, null, 1234, 1)], "https://a.shop.test");
         var form = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(w.Stripe.Requests.Single().Body);
-        await Assert.That(form.ContainsKey("payment_intent_data[application_fee_amount]")).IsFalse();
-        await Assert.That(new Orders(shop.Db).BySession("cs_test_zero")!.FeeAmount).IsEqualTo(0L);
+        Assert.IsFalse(form.ContainsKey("payment_intent_data[application_fee_amount]"));
+        Assert.AreEqual(0L, new Orders(shop.Db).BySession("cs_test_zero")!.FeeAmount);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 連結アカウントの無い店はボタンを出さずCheckoutも作らない()
     {
         await using var w = new World();
         var shop = w.ShopA;
         var pay = new ShopStripe(null, saas: true, feeBp: 1000);
-        await Assert.That(pay.Available).IsFalse();
+        Assert.IsFalse(pay.Available);
         var product = new Products(shop.Db, shop.ProductsDir).Get("shirt")!;
-        await Assert.That(() => NewCheckout(w, shop, pay).Start(product, [new Orders.NewItem("shirt", "シャツ", Kind.Goods, null, null, 1234, 1)], "https://a.shop.test"))
-            .Throws<SelectionException>();
-        await Assert.That(w.Stripe.Requests).IsEmpty();
-        await Assert.That(new Orders(shop.Db).List().Count).IsEqualTo(0);
+        await Assert.ThrowsAsync<SelectionException>(() => NewCheckout(w, shop, pay).Start(product, [new Orders.NewItem("shirt", "シャツ", Kind.Goods, null, null, 1234, 1)], "https://a.shop.test"));
+        Assert.IsEmpty(w.Stripe.Requests);
+        Assert.AreEqual(0, new Orders(shop.Db).List().Count);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 特商法の表記が欠けたsaasの店は購入も申し込みも断り何も作らない()
     {
         await using var w = new World();
@@ -312,149 +312,148 @@ public class ConnectTests
         products.Create("free", "無料の品", "0", Kind.Goods);
         var item = new Orders.NewItem("shirt", "シャツ", Kind.Goods, null, null, 1234, 1);
         var unready = NewCheckout(w, shop, pay, tokushoho: false);
-        await Assert.That(() => unready.Start(products.Get("shirt")!, [item], "https://a.shop.test")).Throws<SelectionException>();
-        await Assert.That(() => unready.Reserve(products.Get("free")!, [new Orders.NewItem("free", "無料の品", Kind.Goods, null, null, 0, 1)], ("x@example.test", "X"), "https://a.shop.test"))
-            .Throws<SelectionException>();
-        await Assert.That(w.Stripe.Requests).IsEmpty();
-        await Assert.That(new Orders(shop.Db).List().Count).IsEqualTo(0);
+        await Assert.ThrowsAsync<SelectionException>(() => unready.Start(products.Get("shirt")!, [item], "https://a.shop.test"));
+        await Assert.ThrowsAsync<SelectionException>(() => unready.Reserve(products.Get("free")!, [new Orders.NewItem("free", "無料の品", Kind.Goods, null, null, 0, 1)], ("x@example.test", "X"), "https://a.shop.test"));
+        Assert.IsEmpty(w.Stripe.Requests);
+        Assert.AreEqual(0, new Orders(shop.Db).List().Count);
         // 埋めると買える
         await NewCheckout(w, shop, pay).Start(products.Get("shirt")!, [item], "https://a.shop.test");
-        await Assert.That(w.Stripe.Requests.Count).IsEqualTo(1);
+        Assert.AreEqual(1, w.Stripe.Requests.Count);
     }
 
     // ---- api. の thin のイベント ----
 
-    [Test]
+    [TestMethod]
     public async Task 払い済みのイベントでcontextの店の注文だけが進み_取り直したSessionで決まる()
     {
         await using var w = await Started();
         // 同じ Session ID の注文を 2 つの店に作る (起きないが、店は context だけで決まることを見る)
         var a = w.Open(w.ShopA, "acct_a", "cs_test_same");
         var b = w.Open(w.ShopB, "acct_b", "cs_test_same");
-        await Assert.That(await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_same")).IsEqualTo((HttpStatusCode.OK, "delivered"));
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Paid);
-        await Assert.That(w.Get(w.ShopA, a.Id).PaymentIntentId).IsEqualTo("pi_1");
-        await Assert.That(w.Get(w.ShopB, b.Id).Status).IsEqualTo(Status.Open);
+        Assert.AreEqual((HttpStatusCode.OK, "delivered"), await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_same"));
+        Assert.AreEqual(Status.Paid, w.Get(w.ShopA, a.Id).Status);
+        Assert.AreEqual("pi_1", w.Get(w.ShopA, a.Id).PaymentIntentId);
+        Assert.AreEqual(Status.Open, w.Get(w.ShopB, b.Id).Status);
         // Stripe への呼び出しはみな context のアカウント
-        await Assert.That(w.Stripe.Requests.All(r => r.Account == "acct_a")).IsTrue();
+        Assert.IsTrue(w.Stripe.Requests.All(r => r.Account == "acct_a"));
         // 納品のリンクは店の正式な origin (Session の metadata[origin] は店が書き換えられるので読まない)
         var mail = w.Mail.Sent.Single(m => m.To == "buyer@example.test");
-        await Assert.That(mail.Text).Contains($"https://a.shop.test/orders/{a.Token}");
-        await Assert.That(mail.Text).DoesNotContain("evil.example");
+        Assert.Contains($"https://a.shop.test/orders/{a.Token}", mail.Text);
+        Assert.DoesNotContain("evil.example", mail.Text);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 知らないcontext_livemode違い_知らないtypeは200で何もしない()
     {
         await using var w = await Started();
         var a = w.Open(w.ShopA, "acct_a", "cs_test_a");
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_nobody", "cs_test_a")).Body).IsEqualTo("unknown account");
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", livemode: true)).Body).IsEqualTo("livemode mismatch");
-        await Assert.That((await w.Send("v1.customer.created", "acct_a", "cs_test_a")).Body).IsEqualTo("ignored");
+        Assert.AreEqual("unknown account", (await w.Send("v1.checkout.session.completed", "acct_nobody", "cs_test_a")).Body);
+        Assert.AreEqual("livemode mismatch", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", livemode: true)).Body);
+        Assert.AreEqual("ignored", (await w.Send("v1.customer.created", "acct_a", "cs_test_a")).Body);
         // v1. の無い (スナップショットの) 名前は thin の送り先では扱わない
-        await Assert.That((await w.Send("checkout.session.completed", "acct_a", "cs_test_a")).Body).IsEqualTo("ignored");
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Open);
-        await Assert.That(w.Stripe.Requests).IsEmpty();
+        Assert.AreEqual("ignored", (await w.Send("checkout.session.completed", "acct_a", "cs_test_a")).Body);
+        Assert.AreEqual(Status.Open, w.Get(w.ShopA, a.Id).Status);
+        Assert.IsEmpty(w.Stripe.Requests);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 署名違いは400で_ほかの口とGETは404で_店のHostのWebhookは404で何もしない()
     {
         await using var w = await Started();
         var a = w.Open(w.ShopA, "acct_a", "cs_test_a");
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", secret: "whsec_other")).Status).IsEqualTo(HttpStatusCode.BadRequest);
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", path: "/api/stripe/webhook")).Status).IsEqualTo(HttpStatusCode.NotFound);
+        Assert.AreEqual(HttpStatusCode.BadRequest, (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", secret: "whsec_other")).Status);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", path: "/api/stripe/webhook")).Status);
         using (var get = new HttpRequestMessage(HttpMethod.Get, "/stripe/webhook"))
         {
             get.Headers.Host = "api.shop.test";
-            await Assert.That((await w.Client.SendAsync(get)).StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            Assert.AreEqual(HttpStatusCode.NotFound, (await w.Client.SendAsync(get)).StatusCode);
         }
         using (var health = new HttpRequestMessage(HttpMethod.Get, "/api/health"))
         {
             health.Headers.Host = "api.shop.test";
-            await Assert.That((await w.Client.SendAsync(health)).StatusCode).IsEqualTo(HttpStatusCode.OK);
+            Assert.AreEqual(HttpStatusCode.OK, (await w.Client.SendAsync(health)).StatusCode);
         }
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", host: "a.shop.test", path: "/api/stripe/webhook")).Status).IsEqualTo(HttpStatusCode.NotFound);
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Open);
+        Assert.AreEqual(HttpStatusCode.NotFound, (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a", host: "a.shop.test", path: "/api/stripe/webhook")).Status);
+        Assert.AreEqual(Status.Open, w.Get(w.ShopA, a.Id).Status);
     }
 
-    [Test]
+    [TestMethod]
     public async Task Sessionを取り直せなければ500で_再送で進む()
     {
         await using var w = await Started();
         var a = w.Open(w.ShopA, "acct_a", "cs_test_a");
         w.Stripe.On("acct_a", "/v1/checkout/sessions/cs_test_a", """{"error":{"message":"down"}}""", HttpStatusCode.BadGateway);
-        await Assert.That(await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a")).IsEqualTo((HttpStatusCode.InternalServerError, "lookup failed"));
+        Assert.AreEqual((HttpStatusCode.InternalServerError, "lookup failed"), await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a"));
         w.Stripe.On("acct_a", "/v1/checkout/sessions/cs_test_a", World.Session("cs_test_a", a.Amount, "pi_1"));
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a")).Body).IsEqualTo("delivered");
+        Assert.AreEqual("delivered", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a")).Body);
     }
 
-    [Test]
+    [TestMethod]
     public async Task PaymentIntentを取れなければ500で_再送で納品する()
     {
         await using var w = await Started();
         var a = w.Open(w.ShopA, "acct_a", "cs_test_a");
         w.Stripe.On("acct_a", "/v1/payment_intents/pi_1", """{"error":{"message":"down"}}""", HttpStatusCode.ServiceUnavailable);
-        await Assert.That(await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a")).IsEqualTo((HttpStatusCode.InternalServerError, "lookup failed"));
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Open);
+        Assert.AreEqual((HttpStatusCode.InternalServerError, "lookup failed"), await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a"));
+        Assert.AreEqual(Status.Open, w.Get(w.ShopA, a.Id).Status);
         w.Stripe.On("acct_a", "/v1/payment_intents/pi_1", new { id = "pi_1", application_fee_amount = 123 });
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a")).Body).IsEqualTo("delivered");
+        Assert.AreEqual("delivered", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_a")).Body);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 手数料が注文と違えば納品しない_0円の手数料で無いのは通る()
     {
         await using var w = await Started();
         var bad = w.Open(w.ShopA, "acct_a", "cs_test_bad", fee: 123, paymentIntent: "pi_bad", stripeFee: 1);
-        await Assert.That(await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_bad")).IsEqualTo((HttpStatusCode.OK, "fee mismatch"));
-        await Assert.That(w.Get(w.ShopA, bad.Id).Status).IsEqualTo(Status.Open);
+        Assert.AreEqual((HttpStatusCode.OK, "fee mismatch"), await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_bad"));
+        Assert.AreEqual(Status.Open, w.Get(w.ShopA, bad.Id).Status);
         var missing = w.Open(w.ShopA, "acct_a", "cs_test_missing", fee: 123, paymentIntent: "pi_missing", stripeFee: null);
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_missing")).Body).IsEqualTo("fee mismatch");
-        await Assert.That(w.Get(w.ShopA, missing.Id).Status).IsEqualTo(Status.Open);
+        Assert.AreEqual("fee mismatch", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_missing")).Body);
+        Assert.AreEqual(Status.Open, w.Get(w.ShopA, missing.Id).Status);
         var zero = w.Open(w.ShopA, "acct_a", "cs_test_zero", fee: 0, paymentIntent: "pi_zero", stripeFee: null);
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_zero")).Body).IsEqualTo("delivered");
-        await Assert.That(w.Get(w.ShopA, zero.Id).Status).IsEqualTo(Status.Paid);
+        Assert.AreEqual("delivered", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_zero")).Body);
+        Assert.AreEqual(Status.Paid, w.Get(w.ShopA, zero.Id).Status);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 店が自分で作ったCheckoutは200で捨てる()
     {
         await using var w = await Started();
         w.Stripe.On("acct_a", "/v1/checkout/sessions/cs_test_own", World.Session("cs_test_own", 1, "pi_own"));
-        await Assert.That(await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_own")).IsEqualTo((HttpStatusCode.OK, "unknown session"));
+        Assert.AreEqual((HttpStatusCode.OK, "unknown session"), await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_own"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 古いアカウントのイベントでも店を引ける()
     {
         await using var w = await Started();
         var a = w.Open(w.ShopA, "acct_a", "cs_test_old");
         w.Shops.AddStripeAccount(w.A, "acct_a2");
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_old")).Body).IsEqualTo("delivered");
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Paid);
+        Assert.AreEqual("delivered", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_old")).Body);
+        Assert.AreEqual(Status.Paid, w.Get(w.ShopA, a.Id).Status);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 全額の返金で止まり_refund_updatedはrefundからchargeを引いて評価し直す()
     {
         await using var w = await Started();
         var a = w.Open(w.ShopA, "acct_a", "cs_test_r");
-        await Assert.That((await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_r")).Body).IsEqualTo("delivered");
+        Assert.AreEqual("delivered", (await w.Send("v1.checkout.session.completed", "acct_a", "cs_test_r")).Body);
         w.Stripe.On("acct_a", "/v1/charges/ch_1", new { id = "ch_1", @object = "charge", payment_intent = "pi_1", amount = a.Amount, amount_refunded = a.Amount, refunded = true });
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Refunded);
+        Assert.AreEqual(Status.Refunded, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
+        Assert.AreEqual(Status.Refunded, w.Get(w.ShopA, a.Id).Status);
         // 返金が取り消された: refund から charge を引き、Session を取り直して評価し直す
         w.Stripe.On("acct_a", "/v1/refunds/re_1", new { id = "re_1", @object = "refund", charge = "ch_1", status = "canceled" });
         w.Stripe.On("acct_a", "/v1/charges/ch_1", new { id = "ch_1", @object = "charge", payment_intent = "pi_1", amount = a.Amount, amount_refunded = 0, refunded = false });
         w.Stripe.On("acct_a", "/v1/checkout/sessions?payment_intent=pi_1&limit=1", new { data = new[] { World.Session("cs_test_r", a.Amount, "pi_1") } });
         var (status, body) = await w.Send("v1.refund.updated", "acct_a", "re_1");
-        await Assert.That(status).IsEqualTo(HttpStatusCode.OK);
-        await Assert.That(body).StartsWith("unrefunded");
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Paid);
-        await Assert.That(w.Stripe.Requests.All(r => r.Account == "acct_a")).IsTrue();
+        Assert.AreEqual(HttpStatusCode.OK, status);
+        Assert.StartsWith("unrefunded", body);
+        Assert.AreEqual(Status.Paid, w.Get(w.ShopA, a.Id).Status);
+        Assert.IsTrue(w.Stripe.Requests.All(r => r.Account == "acct_a"));
         // charge の無い refund は捨てる
         w.Stripe.On("acct_a", "/v1/refunds/re_2", new { id = "re_2", @object = "refund" });
-        await Assert.That(await w.Send("v1.refund.updated", "acct_a", "re_2")).IsEqualTo((HttpStatusCode.OK, "ignored"));
+        Assert.AreEqual((HttpStatusCode.OK, "ignored"), await w.Send("v1.refund.updated", "acct_a", "re_2"));
     }
 
     // ---- 全額の返金で手数料を返す (docs/saas.md の「PR 15」) ----
@@ -472,7 +471,7 @@ public class ConnectTests
     static object Fee(string account = "acct_a", bool refunded = false) =>
         new { id = "fee_1", @object = "application_fee", account, amount = 123, amount_refunded = refunded ? 123 : 0, refunded };
 
-    [Test]
+    [TestMethod]
     public async Task 全額の返金で手数料をプラットフォームとして鍵つきで返し_返したあとは呼ばない()
     {
         await using var w = await Started();
@@ -480,95 +479,95 @@ public class ConnectTests
         w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
         w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1", @object = "fee_refund" });
 
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        Assert.AreEqual(Status.Refunded, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
         var refund = w.Stripe.Requests.Single(r => r.Path == "/v1/application_fees/fee_1/refunds");
-        await Assert.That(refund.Method).IsEqualTo("POST");
-        await Assert.That(refund.Account).IsNull();
-        await Assert.That(refund.Idempotency).IsEqualTo("noren-fee-refund-fee_1");
+        Assert.AreEqual("POST", refund.Method);
+        Assert.IsNull(refund.Account);
+        Assert.AreEqual("noren-fee-refund-fee_1", refund.Idempotency);
         // 額を付けない (残りを全部)
-        await Assert.That(refund.Body).IsEqualTo("");
-        await Assert.That(w.Stripe.Requests.Single(r => r.Path == "/v1/application_fees/fee_1").Account).IsNull();
+        Assert.AreEqual("", refund.Body);
+        Assert.IsNull(w.Stripe.Requests.Single(r => r.Path == "/v1/application_fees/fee_1").Account);
 
         // 二度目のイベント: Stripe が返したと言うので、もう返さない
         w.Stripe.On(null, "/v1/application_fees/fee_1", Fee(refunded: true));
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo("already refunded");
-        await Assert.That(w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsEqualTo(1);
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Refunded);
+        Assert.AreEqual("already refunded", (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
+        Assert.AreEqual(1, w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds"));
+        Assert.AreEqual(Status.Refunded, w.Get(w.ShopA, a.Id).Status);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 一部の返金_手数料0の注文_手数料の無いchargeでは手数料を返さない()
     {
         await using var w = await Started();
         await Paid(w, "cs_test_p", 100);
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo("not fully refunded");
+        Assert.AreEqual("not fully refunded", (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
         await using var w2 = await Started();
         await Paid(w2, "cs_test_z", 1234, feeAmount: 0);
-        await Assert.That((await w2.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
+        Assert.AreEqual(Status.Refunded, (await w2.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
         await using var w3 = await Started();
         await Paid(w3, "cs_test_n", 1234, fee: null);
-        await Assert.That((await w3.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
-        await Assert.That(w.Stripe.Requests.Concat(w2.Stripe.Requests).Concat(w3.Stripe.Requests)
-            .Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal) || r.Path.StartsWith("/v1/refunds?", StringComparison.Ordinal))).IsFalse();
+        Assert.AreEqual(Status.Refunded, (await w3.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
+        Assert.IsFalse(w.Stripe.Requests.Concat(w2.Stripe.Requests).Concat(w3.Stripe.Requests)
+            .Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal) || r.Path.StartsWith("/v1/refunds?", StringComparison.Ordinal)));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 返金が決まるまでは手数料を返さず200で_succeededのrefund_updatedで返す()
     {
         await using var w = await Started();
         await Paid(w, "cs_test_k", 1234, refundStatus: "requires_action");
         w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
         w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1" });
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
-        await Assert.That(w.Stripe.Requests.Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal))).IsFalse();
-        await Assert.That(w.Stripe.Requests.Single(r => r.Path.StartsWith("/v1/refunds?", StringComparison.Ordinal)).Account).IsEqualTo("acct_a");
+        Assert.AreEqual(Status.Refunded, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
+        Assert.IsFalse(w.Stripe.Requests.Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal)));
+        Assert.AreEqual("acct_a", w.Stripe.Requests.Single(r => r.Path.StartsWith("/v1/refunds?", StringComparison.Ordinal)).Account);
         // 返金が決まった
         w.Stripe.On("acct_a", "/v1/refunds/re_1", new { id = "re_1", @object = "refund", charge = "ch_1", status = "succeeded" });
         w.Stripe.On("acct_a", "/v1/refunds?charge=ch_1&limit=100", new { data = new[] { new { id = "re_1", status = "succeeded" } } });
-        await Assert.That((await w.Send("v1.refund.updated", "acct_a", "re_1")).Body).IsEqualTo("already refunded");
-        await Assert.That(w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsEqualTo(1);
+        Assert.AreEqual("already refunded", (await w.Send("v1.refund.updated", "acct_a", "re_1")).Body);
+        Assert.AreEqual(1, w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 手数料がこのプラットフォームに無ければ返さず200()
     {
         await using var w = await Started();
         await Paid(w, "cs_test_x", 1234);
         // 偽の Stripe は知らない手数料に 404
-        await Assert.That(await w.Send("v1.charge.refunded", "acct_a", "ch_1")).IsEqualTo((HttpStatusCode.OK, Status.Refunded));
-        await Assert.That(w.Stripe.Requests.Any(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsFalse();
+        Assert.AreEqual((HttpStatusCode.OK, Status.Refunded), await w.Send("v1.charge.refunded", "acct_a", "ch_1"));
+        Assert.IsFalse(w.Stripe.Requests.Any(r => r.Path == "/v1/application_fees/fee_1/refunds"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 別のアカウントの手数料は返さない()
     {
         await using var w = await Started();
         await Paid(w, "cs_test_o", 1234);
         w.Stripe.On(null, "/v1/application_fees/fee_1", Fee(account: "acct_b"));
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
-        await Assert.That(w.Stripe.Requests.Any(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsFalse();
+        Assert.AreEqual(Status.Refunded, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
+        Assert.IsFalse(w.Stripe.Requests.Any(r => r.Path == "/v1/application_fees/fee_1/refunds"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 手数料を取れない_返せないときは500で_注文は返金済みのまま再送で返す()
     {
         await using var w = await Started();
         var a = await Paid(w, "cs_test_e", 1234);
         // 取れない
         w.Stripe.On(null, "/v1/application_fees/fee_1", new { error = new { message = "down" } }, HttpStatusCode.ServiceUnavailable);
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Status).IsEqualTo(HttpStatusCode.InternalServerError);
-        await Assert.That(w.Get(w.ShopA, a.Id).Status).IsEqualTo(Status.Refunded);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Status);
+        Assert.AreEqual(Status.Refunded, w.Get(w.ShopA, a.Id).Status);
         // 返せない
         w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
         w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { error = new { message = "down" } }, HttpStatusCode.ServiceUnavailable);
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Status).IsEqualTo(HttpStatusCode.InternalServerError);
+        Assert.AreEqual(HttpStatusCode.InternalServerError, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Status);
         // 再送で返す
         w.Stripe.On(null, "/v1/application_fees/fee_1/refunds", new { id = "fr_1" });
-        await Assert.That(await w.Send("v1.charge.refunded", "acct_a", "ch_1")).IsEqualTo((HttpStatusCode.OK, "already refunded"));
-        await Assert.That(w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds")).IsEqualTo(2);
+        Assert.AreEqual((HttpStatusCode.OK, "already refunded"), await w.Send("v1.charge.refunded", "acct_a", "ch_1"));
+        Assert.AreEqual(2, w.Stripe.Requests.Count(r => r.Path == "/v1/application_fees/fee_1/refunds"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 返金が取り消されても返した手数料には触れない()
     {
         await using var w = await Started();
@@ -580,18 +579,18 @@ public class ConnectTests
         w.Stripe.On("acct_a", "/v1/refunds/re_1", new { id = "re_1", @object = "refund", charge = "ch_1", status = "canceled" });
         w.Stripe.On("acct_a", "/v1/charges/ch_1", new { id = "ch_1", @object = "charge", payment_intent = "pi_1", amount = a.Amount, amount_refunded = 0, refunded = false, application_fee = "fee_1" });
         w.Stripe.On("acct_a", "/v1/checkout/sessions?payment_intent=pi_1&limit=1", new { data = new[] { World.Session("cs_test_c", a.Amount, "pi_1") } });
-        await Assert.That((await w.Send("v1.refund.updated", "acct_a", "re_1")).Body).StartsWith("unrefunded");
-        await Assert.That(w.Stripe.Requests.Count(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal))).IsEqualTo(before);
+        Assert.StartsWith("unrefunded", (await w.Send("v1.refund.updated", "acct_a", "re_1")).Body);
+        Assert.AreEqual(before, w.Stripe.Requests.Count(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal)));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 返金の一覧に続きがあれば決まっていないとみなして返さない()
     {
         await using var w = await Started();
         await Paid(w, "cs_test_m", 1234);
         w.Stripe.On("acct_a", "/v1/refunds?charge=ch_1&limit=100", new { data = new[] { new { id = "re_1", status = "succeeded" } }, has_more = true });
         w.Stripe.On(null, "/v1/application_fees/fee_1", Fee());
-        await Assert.That((await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body).IsEqualTo(Status.Refunded);
-        await Assert.That(w.Stripe.Requests.Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal))).IsFalse();
+        Assert.AreEqual(Status.Refunded, (await w.Send("v1.charge.refunded", "acct_a", "ch_1")).Body);
+        Assert.IsFalse(w.Stripe.Requests.Any(r => r.Path.StartsWith("/v1/application_fees", StringComparison.Ordinal)));
     }
 }

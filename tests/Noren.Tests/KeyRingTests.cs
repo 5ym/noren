@@ -7,6 +7,7 @@ using Noren.Services;
 namespace Noren.Tests;
 
 /// <summary>DataProtection の鍵の束を証明書で包む (docs/saas.md の「PR 9」)</summary>
+[TestClass]
 public class KeyRingTests
 {
     sealed class Temp : IDisposable
@@ -66,8 +67,8 @@ public class KeyRingTests
         return services.BuildServiceProvider().GetRequiredService<IDataProtectionProvider>().CreateProtector("test");
     }
 
-    [Test]
-    public async Task 証明書で包んだ鍵の束に平文の鍵が無く_古い証明書を入れれば替えたあとも読める()
+    [TestMethod]
+    public void 証明書で包んだ鍵の束に平文の鍵が無く_古い証明書を入れれば替えたあとも読める()
     {
         using var t = new Temp();
         var a = t.Cert("a");
@@ -76,42 +77,42 @@ public class KeyRingTests
         var secret = Protector(keys, From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key))).Protect("値");
 
         var xml = string.Concat(Directory.GetFiles(keys, "*.xml").Select(File.ReadAllText));
-        await Assert.That(xml).Contains("EncryptedData");
-        await Assert.That(xml).DoesNotContain("<value>");
+        Assert.Contains("EncryptedData", xml);
+        Assert.DoesNotContain("<value>", xml);
 
         var rotated = From(false, ("DATAPROTECTION_CERT_PATH", b.Cert), ("DATAPROTECTION_KEY_PATH", b.Key), ("DATAPROTECTION_OLD_CERTS", a.Both));
-        await Assert.That(Protector(keys, rotated).Unprotect(secret)).IsEqualTo("値");
+        Assert.AreEqual("値", Protector(keys, rotated).Unprotect(secret));
         var withoutOld = From(false, ("DATAPROTECTION_CERT_PATH", b.Cert), ("DATAPROTECTION_KEY_PATH", b.Key));
-        await Assert.That(() => Protector(keys, withoutOld).Unprotect(secret)).Throws<CryptographicException>();
+        Assert.Throws<CryptographicException>(() => Protector(keys, withoutOld).Unprotect(secret));
     }
 
-    [Test]
-    public async Task 包まずに置いてある鍵も証明書を入れたあと読める()
+    [TestMethod]
+    public void 包まずに置いてある鍵も証明書を入れたあと読める()
     {
         using var t = new Temp();
         var a = t.Cert("a");
         var keys = Path.Combine(t.Dir, "keys");
         var secret = Protector(keys, null).Protect("値");
-        await Assert.That(Protector(keys, From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key))).Unprotect(secret)).IsEqualTo("値");
+        Assert.AreEqual("値", Protector(keys, From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key))).Unprotect(secret));
     }
 
-    [Test]
-    public async Task 設定の誤りでは起動しない()
+    [TestMethod]
+    public void 設定の誤りでは起動しない()
     {
         using var t = new Temp();
         var a = t.Cert("a");
         var b = t.Cert("b");
         var ec = t.Cert("ec", ecdsa: true);
-        await Assert.That(From(false)).IsNull();
-        await Assert.That(() => From(true)).Throws<InvalidOperationException>();
-        await Assert.That(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert))).Throws<InvalidOperationException>();
-        await Assert.That(() => From(false, ("DATAPROTECTION_KEY_PATH", a.Key))).Throws<InvalidOperationException>();
-        await Assert.That(() => From(false, ("DATAPROTECTION_OLD_CERTS", a.Both))).Throws<InvalidOperationException>();
-        await Assert.That(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", b.Key))).Throws<InvalidOperationException>();
-        await Assert.That(() => From(false, ("DATAPROTECTION_CERT_PATH", ec.Cert), ("DATAPROTECTION_KEY_PATH", ec.Key))).Throws<InvalidOperationException>();
-        await Assert.That(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", Path.Combine(t.Dir, "none.key")))).Throws<InvalidOperationException>();
+        Assert.IsNull(From(false));
+        Assert.Throws<InvalidOperationException>(() => From(true));
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert)));
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_KEY_PATH", a.Key)));
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_OLD_CERTS", a.Both)));
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", b.Key)));
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_CERT_PATH", ec.Cert), ("DATAPROTECTION_KEY_PATH", ec.Key)));
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", Path.Combine(t.Dir, "none.key"))));
         // 古いものは秘密鍵も 1 つの PEM に要る
-        await Assert.That(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key), ("DATAPROTECTION_OLD_CERTS", b.Cert))).Throws<InvalidOperationException>();
-        await Assert.That(From(true, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key), ("DATAPROTECTION_OLD_CERTS", $"{b.Both}; "))!.Old.Count).IsEqualTo(1);
+        Assert.Throws<InvalidOperationException>(() => From(false, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key), ("DATAPROTECTION_OLD_CERTS", b.Cert)));
+        Assert.AreEqual(1, From(true, ("DATAPROTECTION_CERT_PATH", a.Cert), ("DATAPROTECTION_KEY_PATH", a.Key), ("DATAPROTECTION_OLD_CERTS", $"{b.Both}; "))!.Old.Count);
     }
 }

@@ -12,6 +12,7 @@ using Noren.Endpoints;
 namespace Noren.Tests;
 
 /// <summary>クッキーの名前と属性・枠の禁止・他所からの要求を断る門 (docs/saas.md の「PR 9」)</summary>
+[TestClass]
 public class GuardTests
 {
     const string Base = "shop.test";
@@ -93,11 +94,11 @@ public class GuardTests
 
     static async Task FrameDenied(HttpResponseMessage res)
     {
-        await Assert.That(res.Headers.GetValues("X-Frame-Options").Single()).IsEqualTo("DENY");
-        await Assert.That(res.Headers.GetValues("Content-Security-Policy").Single()).IsEqualTo("frame-ancestors 'none'");
+        Assert.AreEqual("DENY", res.Headers.GetValues("X-Frame-Options").Single());
+        Assert.AreEqual("frame-ancestors 'none'", res.Headers.GetValues("Content-Security-Policy").Single());
     }
 
-    [Test]
+    [TestMethod]
     public async Task 枠の禁止は店の画面にも入口の404にもhealthにも付く()
     {
         await using (var saas = await App.Start(saas: true))
@@ -105,7 +106,7 @@ public class GuardTests
             foreach (var (host, path, status) in new[] { ("a." + Base, "/", HttpStatusCode.OK), ("nobody." + Base, "/", HttpStatusCode.NotFound), (Base, "/api/health", HttpStatusCode.OK) })
             {
                 using var res = await saas.Send(HttpMethod.Get, path, host);
-                await Assert.That(res.StatusCode).IsEqualTo(status).Because(host + path);
+                Assert.AreEqual(status, res.StatusCode, host + path);
                 await FrameDenied(res);
             }
         }
@@ -114,7 +115,7 @@ public class GuardTests
         await FrameDenied(page);
     }
 
-    [Test]
+    [TestMethod]
     public async Task saasの状態を変える要求は同じoriginだけが通る()
     {
         await using var app = await App.Start(saas: true);
@@ -123,7 +124,7 @@ public class GuardTests
             async Task Expect(HttpStatusCode status, string because, params (string, string)[] headers)
             {
                 using var res = await app.Send(method, "/act", headers: headers);
-                await Assert.That(res.StatusCode).IsEqualTo(status).Because($"{method} {because}");
+                Assert.AreEqual(status, res.StatusCode, $"{method} {because}");
             }
             await Expect(HttpStatusCode.OK, "同じ origin", ("Origin", ShopA));
             await Expect(HttpStatusCode.OK, "Origin が無く same-origin", ("Sec-Fetch-Site", "same-origin"));
@@ -135,62 +136,62 @@ public class GuardTests
         }
         // Stripe の Webhook はサーバーからの要求 (中で署名を確かめる)
         using var hook = await app.Send(HttpMethod.Post, "/api/stripe/webhook");
-        await Assert.That(hook.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, hook.StatusCode);
         // GET はそのまま
         using var get = await app.Send(HttpMethod.Get, "/");
-        await Assert.That(get.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, get.StatusCode);
     }
 
-    [Test]
+    [TestMethod]
     public async Task saasのGETで状態を変える口は画面の読み込みだけ()
     {
         await using var app = await App.Start(saas: true);
         foreach (var path in new[] { "/staff/square", "/STAFF/Square", "/staff/square/", "/login/callback", "/me/oidc/callback", "/Login/Callback/" })
         {
             using (var image = await app.Send(HttpMethod.Get, path, headers: ("Sec-Fetch-Dest", "image")))
-                await Assert.That(image.StatusCode).IsEqualTo(HttpStatusCode.Forbidden).Because(path);
+                Assert.AreEqual(HttpStatusCode.Forbidden, image.StatusCode, path);
             // Fetch Metadata の無い古いブラウザ: Square の戻りは断り、OIDC の戻りは state と PKCE に任せて通す
             using (var none = await app.Send(HttpMethod.Get, path))
-                await Assert.That(none.StatusCode).IsEqualTo(path.Contains("square", StringComparison.OrdinalIgnoreCase) ? HttpStatusCode.Forbidden : HttpStatusCode.OK).Because(path);
+                Assert.AreEqual(path.Contains("square", StringComparison.OrdinalIgnoreCase) ? HttpStatusCode.Forbidden : HttpStatusCode.OK, none.StatusCode, path);
             using var doc = await app.Send(HttpMethod.Get, path, headers: ("Sec-Fetch-Dest", "document"));
-            await Assert.That(doc.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(path);
+            Assert.AreEqual(HttpStatusCode.OK, doc.StatusCode, path);
         }
     }
 
-    [Test]
+    [TestMethod]
     public async Task singleは今のまま通る()
     {
         await using var app = await App.Start(saas: false);
         using var post = await app.Send(HttpMethod.Post, "/act", "localhost");
-        await Assert.That(post.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, post.StatusCode);
         using var square = await app.Send(HttpMethod.Get, "/staff/square", "localhost", ("Sec-Fetch-Dest", "image"));
-        await Assert.That(square.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, square.StatusCode);
     }
 
-    [Test]
+    [TestMethod]
     public async Task saasのクッキーは__Host_でhttpでもSecure_singleは今の名前()
     {
         await using (var saas = await App.Start(saas: true))
         {
             using var res = await saas.Send(HttpMethod.Get, "/cookie", headers: ("Cookie", "__Host-noren_session=s; noren_session=plain"));
-            await Assert.That(await res.Content.ReadAsStringAsync()).IsEqualTo("s");
+            Assert.AreEqual("s", await res.Content.ReadAsStringAsync());
             var set = res.Headers.GetValues("Set-Cookie").ToList();
-            await Assert.That(set.Count).IsEqualTo(2);
+            Assert.AreEqual(2, set.Count);
             foreach (var c in set)
             {
-                await Assert.That(c).StartsWith("__Host-");
-                await Assert.That(c).Contains("secure");
-                await Assert.That(c).Contains("path=/");
-                await Assert.That(c).DoesNotContain("domain");
+                Assert.StartsWith("__Host-", c);
+                Assert.Contains("secure", c);
+                Assert.Contains("path=/", c);
+                Assert.DoesNotContain("domain", c);
             }
         }
         await using var single = await App.Start(saas: false);
         using var plain = await single.Send(HttpMethod.Get, "/cookie", "localhost", ("Cookie", "noren_session=plain"));
-        await Assert.That(await plain.Content.ReadAsStringAsync()).IsEqualTo("plain");
+        Assert.AreEqual("plain", await plain.Content.ReadAsStringAsync());
         foreach (var c in plain.Headers.GetValues("Set-Cookie"))
         {
-            await Assert.That(c).StartsWith("noren_");
-            await Assert.That(c).DoesNotContain("secure");
+            Assert.StartsWith("noren_", c);
+            Assert.DoesNotContain("secure", c);
         }
     }
 }

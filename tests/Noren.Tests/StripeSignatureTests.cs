@@ -6,6 +6,7 @@ namespace Noren.Tests;
 /// Webhook の署名の確かめ方 (StripeSignature)。Stripe.net 53.2.1 の EventUtility.ValidateSignature と同じに通す・断ることを確かめる
 /// (Webhook を通した確かめは WebhookTests の「署名が無い_合わないものは400」など)
 /// </summary>
+[TestClass]
 public class StripeSignatureTests
 {
     const string Secret = "whsec_test_secret";
@@ -15,59 +16,59 @@ public class StripeSignatureTests
     static string? Verify(string header, string secret = Secret, long now = T, string payload = Payload) =>
         StripeSignature.Verify(payload, header, secret, 300, now);
 
-    [Test]
-    public async Task 正しい署名は通る_前後300秒まで()
+    [TestMethod]
+    public void 正しい署名は通る_前後300秒まで()
     {
         var header = StripeHeader.Sign(Payload, Secret, T);
-        await Assert.That(Verify(header)).IsNull();
-        await Assert.That(Verify(header, now: T + 300)).IsNull();
-        await Assert.That(Verify(header, now: T - 300)).IsNull();
+        Assert.IsNull(Verify(header));
+        Assert.IsNull(Verify(header, now: T + 300));
+        Assert.IsNull(Verify(header, now: T - 300));
         // 前にも後ろにも 301 秒ずれたら断る (先の時刻の署名も断る)
-        await Assert.That(Verify(header, now: T + 301)).IsNotNull();
-        await Assert.That(Verify(header, now: T - 301)).IsNotNull();
+        Assert.IsNotNull(Verify(header, now: T + 301));
+        Assert.IsNotNull(Verify(header, now: T - 301));
         // 極端な t は桁あふれせずに断る
-        await Assert.That(Verify(StripeHeader.Sign(Payload, Secret, long.MinValue))).IsNotNull();
-        await Assert.That(Verify(StripeHeader.Sign(Payload, Secret, long.MaxValue))).IsNotNull();
+        Assert.IsNotNull(Verify(StripeHeader.Sign(Payload, Secret, long.MinValue)));
+        Assert.IsNotNull(Verify(StripeHeader.Sign(Payload, Secret, long.MaxValue)));
     }
 
-    [Test]
-    public async Task 項目の前後の空白と知らない項目は無視する()
+    [TestMethod]
+    public void 項目の前後の空白と知らない項目は無視する()
     {
         var v1 = StripeHeader.V1(Payload, Secret, T);
-        await Assert.That(Verify($" t={T}, v0=abc , v1={v1} ")).IsNull();
+        Assert.IsNull(Verify($" t={T}, v0=abc , v1={v1} "));
     }
 
-    [Test]
-    public async Task v1が無い_v0だけ_tが無いものは断る()
+    [TestMethod]
+    public void v1が無い_v0だけ_tが無いものは断る()
     {
         var v1 = StripeHeader.V1(Payload, Secret, T);
-        await Assert.That(Verify($"t={T}")).IsNotNull();
-        await Assert.That(Verify($"t={T},v0={v1}")).IsNotNull();
-        await Assert.That(Verify($"v1={v1}")).IsNotNull();
-        await Assert.That(Verify($"t=abc,v1={v1}")).IsNotNull();
+        Assert.IsNotNull(Verify($"t={T}"));
+        Assert.IsNotNull(Verify($"t={T},v0={v1}"));
+        Assert.IsNotNull(Verify($"v1={v1}"));
+        Assert.IsNotNull(Verify($"t=abc,v1={v1}"));
     }
 
-    [Test]
-    public async Task 形の違うヘッダと空の秘密は断る()
+    [TestMethod]
+    public void 形の違うヘッダと空の秘密は断る()
     {
         var header = StripeHeader.Sign(Payload, Secret, T);
-        await Assert.That(Verify("garbage")).IsNotNull();
-        await Assert.That(Verify(header + ",x")).IsNotNull();
-        await Assert.That(Verify(header, secret: "")).IsNotNull();
-        await Assert.That(Verify(header, secret: " \t")).IsNotNull();
+        Assert.IsNotNull(Verify("garbage"));
+        Assert.IsNotNull(Verify(header + ",x"));
+        Assert.IsNotNull(Verify(header, secret: ""));
+        Assert.IsNotNull(Verify(header, secret: " \t"));
     }
 
-    [Test]
-    public async Task 大文字の16進は合わない()
+    [TestMethod]
+    public void 大文字の16進は合わない()
     {
         var v1 = StripeHeader.V1(Payload, Secret, T).ToUpperInvariant();
-        await Assert.That(Verify($"t={T},v1={v1}")).IsNotNull();
+        Assert.IsNotNull(Verify($"t={T},v1={v1}"));
     }
 
-    [Test]
-    public async Task 正しくないUTF16の本文は断る()
+    [TestMethod]
+    public void 正しくないUTF16の本文は断る()
     {
         const string broken = "{\"x\":\"\ud800\"}";
-        await Assert.That(Verify(StripeHeader.Sign(broken, Secret, T), payload: broken)).IsNotNull();
+        Assert.IsNotNull(Verify(StripeHeader.Sign(broken, Secret, T), payload: broken));
     }
 }

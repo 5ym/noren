@@ -20,7 +20,7 @@
 | メール       | SMTP(自前のクライアント `src/Noren/Services/Smtp.cs`)                                         |
 | ログイン     | OIDC(Microsoft.AspNetCore.Authentication.OpenIdConnect)                                       |
 | QR           | 生成はサーバで SVG(QRCoder)、読み取りは BarcodeDetector と zxing-wasm                         |
-| テスト       | TUnit(単体)、Playwright for .NET と Deque.AxeCore.Playwright(e2e、TUnit で回す)               |
+| テスト       | MSTest(単体)、Playwright for .NET と Deque.AxeCore.Playwright(e2e、MSTest で回す)             |
 | Lint/Format  | C# は `dotnet format`、TypeScript と CSS は Biome                                             |
 
 採った依存と採らなかった依存の理由は [docs/dotnet-rewrite.md](docs/dotnet-rewrite.md)。
@@ -155,9 +155,9 @@ ASPNETCORE_ENVIRONMENT=Development dotnet run --project src/Noren   # http://loc
 | コマンド                                                                 | 内容                                                                       |
 | ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
 | `dotnet build Noren.slnx`                                                | アプリと 2 つのテストをビルド(警告もエラー)                                |
-| `dotnet run --project tests/Noren.Tests`                                 | 単体テスト(TUnit)                                                          |
+| `dotnet run --project tests/Noren.Tests`                                 | 単体テスト(MSTest)                                                         |
 | `pwsh tests/Noren.E2E/bin/Debug/net11.0/playwright.ps1 install chromium` | e2e のブラウザを入れる(ビルドの後に 1 回。Linux の CI は `--with-deps` も) |
-| `dotnet run --project tests/Noren.E2E`                                   | e2e(Playwright for .NET と TUnit)                                          |
+| `dotnet run --project tests/Noren.E2E`                                   | e2e(Playwright for .NET と MSTest)                                         |
 | `dotnet format Noren.slnx --verify-no-changes`                           | 整形と analyzer の確認(CI と同じ。直すときは `--verify-no-changes` を外す) |
 | `dotnet msbuild src/Noren/Noren.csproj -t:BiomeCheck`                    | TypeScript と CSS の lint と整形の確認(CI と同じ)                          |
 | `dotnet msbuild src/Noren/Noren.csproj -t:BiomeFix`                      | 直せるものを直して書き戻す                                                 |
@@ -210,8 +210,8 @@ docker run -p 3000:3000 -e PUBLIC_URL=https://shop.example.com \
 
 |                                          | 何を                                                                                                                                                                                                                  | どう                                                                                                                                                                                                 |
 | ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`tests/Noren.Tests`](tests/Noren.Tests) | richtext の sanitize、SMTP の会話、OIDC のログインとロール、商品と種類、注文の状態(Webhook の署名・注文の引き方・返金・予約・受け渡し・Square)、ダウンロードの期限、お店の設定、DB の版、店のデータの DI | TUnit。偽 SMTP と偽 IdP はテスト内、Webhook は正しい署名で叩く                                                                                                                                       |
-| [`tests/Noren.E2E`](tests/Noren.E2E)     | 管理者のログインとロール、種類ごとの商品の作成、Checkout からの購入(ダウンロード・物販・チケット)、メールの注文ページと QR、スタッフの受け取り・入場、当日払いの予約、当日販売(現金・Square)、入金待ち・入金・失効、返金、axe(明暗の両方)、画面の写し | Playwright for .NET(Chromium)を TUnit で回す。[`AppHost.cs`](tests/Noren.E2E/AppHost.cs) が偽 IdP・偽 Stripe・偽 SMTP・通知の受け口([`Side.cs`](tests/Noren.E2E/Side.cs))を立て、アプリを別のプロセスで起動する |
+| [`tests/Noren.Tests`](tests/Noren.Tests) | richtext の sanitize、SMTP の会話、OIDC のログインとロール、商品と種類、注文の状態(Webhook の署名・注文の引き方・返金・予約・受け渡し・Square)、ダウンロードの期限、お店の設定、DB の版、店のデータの DI | MSTest。偽 SMTP と偽 IdP はテスト内、Webhook は正しい署名で叩く                                                                                                                                       |
+| [`tests/Noren.E2E`](tests/Noren.E2E)     | 管理者のログインとロール、種類ごとの商品の作成、Checkout からの購入(ダウンロード・物販・チケット)、メールの注文ページと QR、スタッフの受け取り・入場、当日払いの予約、当日販売(現金・Square)、入金待ち・入金・失効、返金、axe(明暗の両方)、画面の写し | Playwright for .NET(Chromium)を MSTest で回す。[`AppHost.cs`](tests/Noren.E2E/AppHost.cs) が偽 IdP・偽 Stripe・偽 SMTP・通知の受け口([`Side.cs`](tests/Noren.E2E/Side.cs))を立て、アプリを別のプロセスで起動する |
 
 テストは 1 つずつ流す(商品テーブルとメールの箱を共有するため)。画面の写しは `screens/`、落ちたときの画面は `test-results/` に置く。
 CI(`check.yml`)は整形 → lint → ビルド → 単体 → e2e の順。

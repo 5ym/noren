@@ -9,6 +9,7 @@ using Noren.Services;
 namespace Noren.Tests;
 
 /// <summary>店を止める・報告と問い合わせ (docs/saas.md の「PR 17a」)</summary>
+[TestClass]
 public class PauseReportTests
 {
     const string Base = "shop.test";
@@ -31,45 +32,45 @@ public class PauseReportTests
         using var authorize = await app.Get(challenge.Headers.Location!.ToString());
         using var callback = await app.Get(authorize.Headers.Location!.ToString());
         using var done = await app.Complete(callback.Headers.Location!.ToString());
-        await Assert.That((int)done.StatusCode).IsEqualTo(303);
+        Assert.AreEqual(303, (int)done.StatusCode);
     }
 
     static long Paused(AdminLoginTests.App app, string id) => app.P.Scalar($"SELECT count(*) FROM shop WHERE id = '{id}' AND pausedAt IS NOT NULL");
 
     // ---- 止める・戻す ----
 
-    [Test]
+    [TestMethod]
     public async Task 止める戻すはプラットフォームの管理者だけで_今のslugだけ_記録に残る()
     {
         await using var app = await AdminLoginTests.App.Start(platformAdmins: Admin);
         using (var anonymous = await Post(app, $"{App}/shop/pause", ("slug", "a")))
-            await Assert.That((int)anonymous.StatusCode).IsEqualTo(403);
-        await Assert.That(Paused(app, app.P.A)).IsEqualTo(0);
+            Assert.AreEqual(403, (int)anonymous.StatusCode);
+        Assert.AreEqual(0, Paused(app, app.P.A));
 
         await SignIn(app);
         using (var pause = await Post(app, $"{App}/shop/pause", ("slug", "a")))
         {
-            await Assert.That((int)pause.StatusCode).IsEqualTo(200);
-            await Assert.That(await pause.Content.ReadAsStringAsync()).Contains("a を止めました");
+            Assert.AreEqual(200, (int)pause.StatusCode);
+            Assert.Contains("a を止めました", await pause.Content.ReadAsStringAsync());
         }
-        await Assert.That(Paused(app, app.P.A)).IsEqualTo(1);
-        await Assert.That(Paused(app, app.P.B)).IsEqualTo(0);
-        await Assert.That(app.P.Scalar($"SELECT count(*) FROM audit WHERE action = 'platform.pause' AND shopId = '{app.P.A}'")).IsEqualTo(1);
+        Assert.AreEqual(1, Paused(app, app.P.A));
+        Assert.AreEqual(0, Paused(app, app.P.B));
+        Assert.AreEqual(1, app.P.Scalar($"SELECT count(*) FROM audit WHERE action = 'platform.pause' AND shopId = '{app.P.A}'"));
 
         using (var resume = await Post(app, $"{App}/shop/resume", ("slug", "a")))
-            await Assert.That((int)resume.StatusCode).IsEqualTo(200);
-        await Assert.That(Paused(app, app.P.A)).IsEqualTo(0);
-        await Assert.That(app.P.Scalar($"SELECT count(*) FROM audit WHERE action = 'platform.resume' AND shopId = '{app.P.A}'")).IsEqualTo(1);
+            Assert.AreEqual(200, (int)resume.StatusCode);
+        Assert.AreEqual(0, Paused(app, app.P.A));
+        Assert.AreEqual(1, app.P.Scalar($"SELECT count(*) FROM audit WHERE action = 'platform.resume' AND shopId = '{app.P.A}'"));
 
         // 古い slug・知らない slug・形の違う slug は断り、何も書かない
         app.P.Shops.Rename(app.P.A, "a2");
         foreach (var slug in new[] { "a", "nope", "A B" })
         {
             using var bad = await Post(app, $"{App}/shop/pause", ("slug", slug));
-            await Assert.That((int)bad.StatusCode).IsEqualTo(400).Because(slug);
+            Assert.AreEqual(400, (int)bad.StatusCode, slug);
         }
-        await Assert.That(app.P.Scalar("SELECT count(*) FROM shop WHERE pausedAt IS NOT NULL")).IsEqualTo(0);
-        await Assert.That(app.P.Scalar("SELECT count(*) FROM audit WHERE action LIKE 'platform.%'")).IsEqualTo(2);
+        Assert.AreEqual(0, app.P.Scalar("SELECT count(*) FROM shop WHERE pausedAt IS NOT NULL"));
+        Assert.AreEqual(2, app.P.Scalar("SELECT count(*) FROM audit WHERE action LIKE 'platform.%'"));
     }
 
     // ---- 止めた店の門番 ----
@@ -98,7 +99,7 @@ public class PauseReportTests
     static readonly string[] Stopped = ["/", "/items/x", "/about", "/me", "/me/start", "/products/x/images/01.png", "/not-found", "/adminx"];
     static readonly string[] Open = ["/admin", "/admin/orders", "/ADMIN/settings", "/staff/scan", "/login", "/login/complete", "/login/callback", "/logout", "/invite", "/orders/t", "/dl/t/s/f.zip", "/thanks", "/tokushoho", "/vendor/zxing/reader/zxing_reader.wasm"];
 
-    [Test]
+    [TestMethod]
     public async Task 止めた店は公開の画面を503にし_管理とスタッフともうある注文は通す()
     {
         using var p = new AdminLoginTests.Platform(Admin);
@@ -110,27 +111,27 @@ public class PauseReportTests
             foreach (var path in Stopped)
             {
                 using var res = await Get(client, $"a.{Base}", path);
-                await Assert.That((int)res.StatusCode).IsEqualTo(503).Because(path);
+                Assert.AreEqual(503, (int)res.StatusCode, path);
                 var html = await res.Content.ReadAsStringAsync();
-                await Assert.That(html).Contains("この店は今、止まっています");
+                Assert.Contains("この店は今、止まっています", html);
                 // Turnstile が無ければ報告の口は無いので、リンクも出さない
-                await Assert.That(html).DoesNotContain("/buyer/report");
+                Assert.DoesNotContain("/buyer/report", html);
             }
             foreach (var path in Open)
             {
                 using var res = await Get(client, $"a.{Base}", path);
-                await Assert.That((int)res.StatusCode).IsEqualTo(200).Because(path);
+                Assert.AreEqual(200, (int)res.StatusCode, path);
             }
             // 止めていない店は全部通る
             foreach (var path in Stopped)
             {
                 using var res = await Get(client, $"b.{Base}", path);
-                await Assert.That((int)res.StatusCode).IsEqualTo(200).Because(path);
+                Assert.AreEqual(200, (int)res.StatusCode, path);
             }
             // 戻すとすぐ開く (毎回 control を読む)
             p.Exec($"UPDATE shop SET pausedAt = NULL WHERE id = '{p.A}'");
             using var again = await Get(client, $"a.{Base}", "/");
-            await Assert.That((int)again.StatusCode).IsEqualTo(200);
+            Assert.AreEqual(200, (int)again.StatusCode);
         }
     }
 
@@ -141,47 +142,47 @@ public class PauseReportTests
 
     static long Rows(BuyerAuthTests.App app) => app.P.Scalar("SELECT count(*) FROM report");
 
-    [Test]
+    [TestMethod]
     public async Task 報告はTurnstileが通ったときだけ書き_店の外でログインは要らない()
     {
         await using var app = await BuyerAuthTests.App.Start();
         using (var page = await app.Get($"{Auth}/buyer/report?shop=a"))
         {
-            await Assert.That((int)page.StatusCode).IsEqualTo(200);
+            Assert.AreEqual(200, (int)page.StatusCode);
             var html = await page.Content.ReadAsStringAsync();
-            await Assert.That(html).Contains($"data-action=\"{TurnstileConfig.ReportAction}\"");
-            await Assert.That(html).Contains("売り手の情報の開示の請求");
+            Assert.Contains($"data-action=\"{TurnstileConfig.ReportAction}\"", html);
+            Assert.Contains("売り手の情報の開示の請求", html);
         }
         // ログインの action の答えは通さない
         using (var wrong = await Report(app, "a", turnstile: "ok"))
-            await Assert.That((int)wrong.StatusCode).IsEqualTo(400);
+            Assert.AreEqual(400, (int)wrong.StatusCode);
         using (var bad = await Report(app, "a", turnstile: "ng"))
-            await Assert.That((int)bad.StatusCode).IsEqualTo(400);
-        await Assert.That(Rows(app)).IsEqualTo(0);
+            Assert.AreEqual(400, (int)bad.StatusCode);
+        Assert.AreEqual(0, Rows(app));
 
         using (var ok = await Report(app, "a", "disclosure", " Who@Example.test ", "<b>住所を</b>"))
         {
-            await Assert.That((int)ok.StatusCode).IsEqualTo(200);
-            await Assert.That(await ok.Content.ReadAsStringAsync()).Contains("受け付けました");
+            Assert.AreEqual(200, (int)ok.StatusCode);
+            Assert.Contains("受け付けました", await ok.Content.ReadAsStringAsync());
         }
-        await Assert.That(app.P.Scalar($"SELECT count(*) FROM report WHERE shopId = '{app.P.A}' AND kind = 'disclosure' AND email = 'who@example.test' AND body = '<b>住所を</b>'")).IsEqualTo(1);
+        Assert.AreEqual(1, app.P.Scalar($"SELECT count(*) FROM report WHERE shopId = '{app.P.A}' AND kind = 'disclosure' AND email = 'who@example.test' AND body = '<b>住所を</b>'"));
         // 店の控えもメールも作らない
-        await Assert.That(app.Mail.Sent.Count).IsEqualTo(0);
-        await Assert.That(app.P.Scalar("SELECT count(*) FROM buyer_consent")).IsEqualTo(0);
+        Assert.AreEqual(0, app.Mail.Sent.Count);
+        Assert.AreEqual(0, app.P.Scalar("SELECT count(*) FROM buyer_consent"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 報告の店と欄の確かめ()
     {
         await using var app = await BuyerAuthTests.App.Start();
         // 古い slug でも受け、知らない slug は 404
         app.P.Shops.Rename(app.P.A, "a2");
         using (var old = await Report(app, "a"))
-            await Assert.That((int)old.StatusCode).IsEqualTo(200);
+            Assert.AreEqual(200, (int)old.StatusCode);
         using (var unknown = await app.Get($"{Auth}/buyer/report?shop=nope"))
-            await Assert.That((int)unknown.StatusCode).IsEqualTo(404);
+            Assert.AreEqual(404, (int)unknown.StatusCode);
         using (var unknownPost = await Report(app, "nope"))
-            await Assert.That((int)unknownPost.StatusCode).IsEqualTo(404);
+            Assert.AreEqual(404, (int)unknownPost.StatusCode);
         foreach (var (kind, email, body) in new[]
         {
             ("other", "x@example.test", "本文"),
@@ -191,76 +192,76 @@ public class PauseReportTests
         })
         {
             using var res = await Report(app, "a2", kind, email, body);
-            await Assert.That((int)res.StatusCode).IsEqualTo(400).Because(kind + email);
+            Assert.AreEqual(400, (int)res.StatusCode, kind + email);
         }
-        await Assert.That(Rows(app)).IsEqualTo(1);
+        Assert.AreEqual(1, Rows(app));
         // 他所からの POST は断る
         using var cross = await app.Send(HttpMethod.Post, $"{Auth}/buyer/report", r =>
         {
             r.Headers.Add("Origin", $"https://a2.{Base}");
             r.Content = new FormUrlEncodedContent([new("shop", "a2"), new("kind", "report"), new("email", "x@example.test"), new("body", "b"), new("cf-turnstile-response", "ok-report")]);
         });
-        await Assert.That((int)cross.StatusCode).IsEqualTo(403);
-        await Assert.That(Rows(app)).IsEqualTo(1);
+        Assert.AreEqual(403, (int)cross.StatusCode);
+        Assert.AreEqual(1, Rows(app));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 同じアドレスは24時間で5件まで()
     {
         await using var app = await BuyerAuthTests.App.Start();
         for (var i = 0; i < Reports.PerEmail; i++)
         {
             using var ok = await Report(app, i % 2 == 0 ? "a" : "b");
-            await Assert.That((int)ok.StatusCode).IsEqualTo(200);
+            Assert.AreEqual(200, (int)ok.StatusCode);
         }
         using (var over = await Report(app, "a"))
-            await Assert.That((int)over.StatusCode).IsEqualTo(429);
+            Assert.AreEqual(429, (int)over.StatusCode);
         using (var other = await Report(app, "a", email: "other@example.test"))
-            await Assert.That((int)other.StatusCode).IsEqualTo(200);
-        await Assert.That(Rows(app)).IsEqualTo(Reports.PerEmail + 1);
+            Assert.AreEqual(200, (int)other.StatusCode);
+        Assert.AreEqual(Reports.PerEmail + 1, Rows(app));
     }
 
-    [Test]
+    [TestMethod]
     public async Task Turnstileが無ければ報告の口も無い()
     {
         await using var app = await BuyerAuthTests.App.Start(turnstile: false);
         using var page = await app.Get($"{Auth}/buyer/report?shop=a");
-        await Assert.That((int)page.StatusCode).IsEqualTo(404);
+        Assert.AreEqual(404, (int)page.StatusCode);
     }
 
-    [Test]
-    public async Task IPごとの上限と_知らせは全体で1時間100通まで()
+    [TestMethod]
+    public void IPごとの上限と_知らせは全体で1時間100通まで()
     {
         using var p = new AdminLoginTests.Platform(Admin);
         var reports = p.Shops.Reports;
         for (var i = 0; i < Reports.PerIp; i++)
-            await Assert.That(reports.Add(p.A, "report", $"u{i}@example.test", "b", "203.0.113.1").Outcome).IsEqualTo(Reports.Outcome.Ok);
-        await Assert.That(reports.Add(p.A, "report", "z@example.test", "b", "203.0.113.1").Outcome).IsEqualTo(Reports.Outcome.TooMany);
+            Assert.AreEqual(Reports.Outcome.Ok, reports.Add(p.A, "report", $"u{i}@example.test", "b", "203.0.113.1").Outcome);
+        Assert.AreEqual(Reports.Outcome.TooMany, reports.Add(p.A, "report", "z@example.test", "b", "203.0.113.1").Outcome);
         // IP の無い (CLIENT_IP_HEADER の無い) ときは IP で数えない。全体の数で書くのは止めず、知らせだけを止める
         var notified = 0;
         for (var i = 0; i < Reports.NotifyPerHour + 5; i++)
         {
             var (outcome, notify) = reports.Add(p.A, "report", $"n{i}@example.test", "b", null);
-            await Assert.That(outcome).IsEqualTo(Reports.Outcome.Ok);
+            Assert.AreEqual(Reports.Outcome.Ok, outcome);
             if (notify) notified++;
         }
-        await Assert.That(notified).IsEqualTo(Reports.NotifyPerHour - Reports.PerIp);
-        await Assert.That(p.Scalar("SELECT count(*) FROM report")).IsEqualTo(Reports.PerIp + Reports.NotifyPerHour + 5);
+        Assert.AreEqual(Reports.NotifyPerHour - Reports.PerIp, notified);
+        Assert.AreEqual(Reports.PerIp + Reports.NotifyPerHour + 5, p.Scalar("SELECT count(*) FROM report"));
     }
 
-    [Test]
-    public async Task 知らせに本文とアドレスは載らない()
+    [TestMethod]
+    public void 知らせに本文とアドレスは載らない()
     {
         var text = ReportIntake.Notice("disclosure", "a", App);
-        await Assert.That(text).Contains("売り手の情報の開示の請求");
-        await Assert.That(text).Contains("a");
-        await Assert.That(text).Contains(App);
-        await Assert.That(text).DoesNotContain("@");
+        Assert.Contains("売り手の情報の開示の請求", text);
+        Assert.Contains("a", text);
+        Assert.Contains(App, text);
+        Assert.DoesNotContain("@", text);
     }
 
     // ---- app. の一覧 ----
 
-    [Test]
+    [TestMethod]
     public async Task appの一覧は新しい順に50件と前へで_値は逃がし_開示の請求には店の表記が出る()
     {
         await using var app = await AdminLoginTests.App.Start(platformAdmins: Admin);
@@ -279,34 +280,34 @@ public class PauseReportTests
         for (var i = 0; i < 55; i++) reports.Add(app.P.B, "report", $"u{i}@example.test", $"<script>x{i}</script>", null);
         using var page = await app.Get($"{App}/");
         var html = await page.Content.ReadAsStringAsync();
-        await Assert.That(html).Contains("x54");
-        await Assert.That(html).DoesNotContain("<script>x");
-        await Assert.That(html).Contains("&lt;script&gt;x54");
-        await Assert.That(html).DoesNotContain("first@example.test");
+        Assert.Contains("x54", html);
+        Assert.DoesNotContain("<script>x", html);
+        Assert.Contains("&lt;script&gt;x54", html);
+        Assert.DoesNotContain("first@example.test", html);
         var before = System.Text.RegularExpressions.Regex.Match(html, @"/\?before=(\d+)").Groups[1].Value;
         using var older = await app.Get($"{App}/?before={before}");
         var html2 = await older.Content.ReadAsStringAsync();
-        await Assert.That(html2).Contains("first@example.test");
-        await Assert.That(html2).Contains("東京都どこか 1-2-3");
-        await Assert.That(html2).Contains("売り手の名前");
-        await Assert.That(html2).Contains("shop@example.test");
-        await Assert.That(html2).DoesNotContain("x54");
+        Assert.Contains("first@example.test", html2);
+        Assert.Contains("東京都どこか 1-2-3", html2);
+        Assert.Contains("売り手の名前", html2);
+        Assert.Contains("shop@example.test", html2);
+        Assert.DoesNotContain("x54", html2);
     }
 
-    [Test]
-    public async Task 止めた店の印と報告の口のURL()
+    [TestMethod]
+    public void 止めた店の印と報告の口のURL()
     {
         using var p = new AdminLoginTests.Platform(Admin);
         p.Exec($"UPDATE shop SET pausedAt = 1 WHERE id = '{p.A}'");
-        await Assert.That(p.Shops.Find($"a.{Base}", "/").Shop!.Paused).IsTrue();
-        await Assert.That(p.Shops.Find($"b.{Base}", "/").Shop!.Paused).IsFalse();
-        await Assert.That(p.Shops.Find($"b.{Base}", "/").Shop!.Slug).IsEqualTo("b");
+        Assert.IsTrue(p.Shops.Find($"a.{Base}", "/").Shop!.Paused);
+        Assert.IsFalse(p.Shops.Find($"b.{Base}", "/").Shop!.Paused);
+        Assert.AreEqual("b", p.Shops.Find($"b.{Base}", "/").Shop!.Slug);
         var services = new ServiceCollection().AddSingleton<IShopResolver>(p.Shops).BuildServiceProvider();
-        await Assert.That(ReportIntake.Url(services, "b")).IsNull();
+        Assert.IsNull(ReportIntake.Url(services, "b"));
         var withTurnstile = new ServiceCollection().AddSingleton<IShopResolver>(p.Shops)
             .AddSingleton(new Turnstile(new TurnstileConfig("k", "s", "https://verify.test"), new HttpClient(), p.Config.AuthHost, Microsoft.Extensions.Logging.Abstractions.NullLogger<Turnstile>.Instance))
             .BuildServiceProvider();
-        await Assert.That(ReportIntake.Url(withTurnstile, "b")).IsEqualTo($"{Auth}/buyer/report?shop=b");
-        await Assert.That(ReportIntake.Url(withTurnstile, null)).IsNull();
+        Assert.AreEqual($"{Auth}/buyer/report?shop=b", ReportIntake.Url(withTurnstile, "b"));
+        Assert.IsNull(ReportIntake.Url(withTurnstile, null));
     }
 }

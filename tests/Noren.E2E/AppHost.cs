@@ -15,6 +15,7 @@ namespace Noren.E2E;
 ///
 /// アプリのビルドは、このプロジェクトのビルドが先に済ませる (Noren.E2E.csproj の ProjectReference)。
 /// </summary>
+[TestClass]
 public static class AppHost
 {
     public const int Port = 4173;
@@ -68,8 +69,8 @@ public static class AppHost
         throw new InvalidOperationException("Noren.slnx が見つかりません");
     }
 
-    [Before(HookType.TestSession)]
-    public static async Task Start()
+    [AssemblyInitialize]
+    public static async Task Start(TestContext _)
     {
         var tmp = Path.Combine(Root, "tests", "Noren.E2E", ".tmp");
         if (Directory.Exists(tmp)) Directory.Delete(tmp, recursive: true);
@@ -227,7 +228,7 @@ public static class AppHost
         throw new TimeoutException($"{url}/api/health が 120 秒のうちに返らない");
     }
 
-    [After(HookType.TestSession)]
+    [AssemblyCleanup]
     public static async Task Stop()
     {
         if (Browser is not null) await Browser.CloseAsync();

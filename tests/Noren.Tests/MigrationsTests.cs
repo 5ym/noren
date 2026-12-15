@@ -4,6 +4,7 @@ using Noren.Data;
 namespace Noren.Tests;
 
 /// <summary>DB の版 (PRAGMA user_version) と、足りない版を流す仕組み (Data/Migrations.cs)。</summary>
+[TestClass]
 public class MigrationsTests
 {
     sealed class TempFile : IDisposable
@@ -50,8 +51,8 @@ public class MigrationsTests
         public string Name { get; set; } = "";
     }
 
-    [Test]
-    public async Task 版3は古いログインの控えを消し_ハッシュの表を作る()
+    [TestMethod]
+    public void 版3は古いログインの控えを消し_ハッシュの表を作る()
     {
         using var t = new TempFile();
         using (var c = t.Open())
@@ -61,23 +62,23 @@ public class MigrationsTests
         }
         _ = new Db(t.File);
         using var after = t.Open();
-        await Assert.That(Migrations.Version(after)).IsEqualTo(Migrations.Shop.Count);
-        await Assert.That(after.ExecuteScalar<long>("SELECT COUNT(*) FROM session")).IsEqualTo(0);
-        await Assert.That(Tables(after)).Contains("login");
+        Assert.AreEqual(Migrations.Shop.Count, Migrations.Version(after));
+        Assert.AreEqual(0, after.ExecuteScalar<long>("SELECT COUNT(*) FROM session"));
+        Assert.Contains("login", Tables(after));
     }
 
-    [Test]
-    public async Task 空のファイルは最新の版になり_テーブルがそろう()
+    [TestMethod]
+    public void 空のファイルは最新の版になり_テーブルがそろう()
     {
         using var t = new TempFile();
         _ = new Db(t.File);
         using var c = t.Open();
-        await Assert.That(Migrations.Version(c)).IsEqualTo(Migrations.Shop.Count);
-        await Assert.That(Join.Of(Tables(c))).IsEqualTo("login,product,purchase,purchase_item,session,setting,variant");
+        Assert.AreEqual(Migrations.Shop.Count, Migrations.Version(c));
+        Assert.AreEqual("login,product,purchase,purchase_item,session,setting,variant", Join.Of(Tables(c)));
     }
 
-    [Test]
-    public async Task 版を持たない今の形のDBは_データを残したまま版1になる()
+    [TestMethod]
+    public void 版を持たない今の形のDBは_データを残したまま版1になる()
     {
         using var t = new TempFile();
         // 版の仕組みより前のアプリが作った DB: 同じテーブルがあり、user_version は 0
@@ -86,31 +87,31 @@ public class MigrationsTests
             Exec(c, Migrations.Shop[0].Sql);
             Exec(c, "INSERT INTO product (slug, name, price, createdAt, updatedAt) VALUES ('old', '前からある商品', 500, 1, 1)");
             Exec(c, "INSERT INTO setting (key, value) VALUES ('name', '前からある店')");
-            await Assert.That(Migrations.Version(c)).IsEqualTo(0);
+            Assert.AreEqual(0, Migrations.Version(c));
         }
         var db = new Db(t.File);
         using (var c = t.Open())
         {
-            await Assert.That(Migrations.Version(c)).IsEqualTo(Migrations.Shop.Count);
+            Assert.AreEqual(Migrations.Shop.Count, Migrations.Version(c));
         }
-        await Assert.That(new Products(db, Path.Combine(t.Dir, "products")).Get("old")?.Name).IsEqualTo("前からある商品");
-        await Assert.That(new Settings(db).Shop().Name).IsEqualTo("前からある店");
+        Assert.AreEqual("前からある商品", new Products(db, Path.Combine(t.Dir, "products")).Get("old")?.Name);
+        Assert.AreEqual("前からある店", new Settings(db).Shop().Name);
     }
 
-    [Test]
-    public async Task 二回開いても同じ()
+    [TestMethod]
+    public void 二回開いても同じ()
     {
         using var t = new TempFile();
         var first = new Db(t.File);
         new Products(first, Path.Combine(t.Dir, "products")).Create("p", "商品", "100", null);
         var second = new Db(t.File);
         using var c = t.Open();
-        await Assert.That(Migrations.Version(c)).IsEqualTo(Migrations.Shop.Count);
-        await Assert.That(new Products(second, Path.Combine(t.Dir, "products")).Get("p")?.Name).IsEqualTo("商品");
+        Assert.AreEqual(Migrations.Shop.Count, Migrations.Version(c));
+        Assert.AreEqual("商品", new Products(second, Path.Combine(t.Dir, "products")).Get("p")?.Name);
     }
 
-    [Test]
-    public async Task 足りない版だけを古い順に流す()
+    [TestMethod]
+    public void 足りない版だけを古い順に流す()
     {
         using var t = new TempFile();
         Migrations.Step[] steps =
@@ -121,18 +122,18 @@ public class MigrationsTests
         ];
         using var c = t.Open();
         Migrations.Run(c, steps[..1]);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(1);
+        Assert.AreEqual(1, Migrations.Version(c));
         Exec(c, "INSERT INTO t (id) VALUES (1)");
         // 版 1 はもう流れているので、版 1 の CREATE TABLE (IF NOT EXISTS なし) を二度流すと落ちる。落ちないことで、流していないと分かる
         Migrations.Run(c, steps);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(3);
-        await Assert.That(c.ExecuteScalar<long>("SELECT count(*) FROM t WHERE a IS NULL AND b IS NULL")).IsEqualTo(1L);
+        Assert.AreEqual(3, Migrations.Version(c));
+        Assert.AreEqual(1L, c.ExecuteScalar<long>("SELECT count(*) FROM t WHERE a IS NULL AND b IS NULL"));
         Migrations.Run(c, steps);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(3);
+        Assert.AreEqual(3, Migrations.Version(c));
     }
 
-    [Test]
-    public async Task 途中の版で落ちたら_その版は戻り_版の番号は前のまま()
+    [TestMethod]
+    public void 途中の版で落ちたら_その版は戻り_版の番号は前のまま()
     {
         using var t = new TempFile();
         Migrations.Step[] steps =
@@ -141,27 +142,27 @@ public class MigrationsTests
             new("ALTER TABLE t ADD COLUMN a TEXT; ALTER TABLE no_such_table ADD COLUMN b TEXT;"),
         ];
         using var c = t.Open();
-        await Assert.That(() => Migrations.Run(c, steps)).Throws<SqliteException>();
-        await Assert.That(Migrations.Version(c)).IsEqualTo(1);
+        Assert.Throws<SqliteException>(() => Migrations.Run(c, steps));
+        Assert.AreEqual(1, Migrations.Version(c));
         // 版 2 の前半 (a を足す) も戻っている
-        await Assert.That(c.ExecuteScalar<long>("SELECT count(*) FROM pragma_table_info('t') WHERE name = 'a'")).IsEqualTo(0L);
+        Assert.AreEqual(0L, c.ExecuteScalar<long>("SELECT count(*) FROM pragma_table_info('t') WHERE name = 'a'"));
         // 直した版 2 で開き直すと、版 2 から流れる
         Migrations.Run(c, [steps[0], new("ALTER TABLE t ADD COLUMN a TEXT;")]);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(2);
+        Assert.AreEqual(2, Migrations.Version(c));
     }
 
-    [Test]
-    public async Task 足すだけの新しい版のDBは_前のアプリでもそのまま開ける()
+    [TestMethod]
+    public void 足すだけの新しい版のDBは_前のアプリでもそのまま開ける()
     {
         using var t = new TempFile();
         Migrations.Step[] v1 = [new("CREATE TABLE t (id INTEGER PRIMARY KEY);")];
         Migrations.Step[] v2 = [.. v1, new("ALTER TABLE t ADD COLUMN a TEXT;")];
         using var c = t.Open();
         Migrations.Run(c, v2);
-        await Assert.That(Migrations.MinReader(c)).IsEqualTo(0L);
+        Assert.AreEqual(0L, Migrations.MinReader(c));
         // 版 1 しか知らない前のアプリ (悪いリリースを戻したとき・入れ替えの間の古いプロセス)
         Migrations.Run(c, v1);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(2);
+        Assert.AreEqual(2, Migrations.Version(c));
         // 新しい DB で、今の Db (版 1 まで) も開ける
         using (var d = t.Open())
         {
@@ -175,8 +176,8 @@ public class MigrationsTests
         _ = new Db(t.File);
     }
 
-    [Test]
-    public async Task 足すだけで済まない版のあとは_前のアプリでは開かない()
+    [TestMethod]
+    public void 足すだけで済まない版のあとは_前のアプリでは開かない()
     {
         using var t = new TempFile();
         Migrations.Step[] v1 = [new("CREATE TABLE t (id INTEGER PRIMARY KEY, a TEXT);")];
@@ -188,18 +189,18 @@ public class MigrationsTests
         ];
         using var c = t.Open();
         Migrations.Run(c, v3);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(3);
-        await Assert.That(Migrations.MinReader(c)).IsEqualTo(3L);
-        await Assert.That(() => Migrations.Run(c, v1)).Throws<InvalidOperationException>();
-        await Assert.That(() => Migrations.Run(c, v3[..2])).Throws<InvalidOperationException>();
+        Assert.AreEqual(3, Migrations.Version(c));
+        Assert.AreEqual(3L, Migrations.MinReader(c));
+        Assert.Throws<InvalidOperationException>(() => Migrations.Run(c, v1));
+        Assert.Throws<InvalidOperationException>(() => Migrations.Run(c, v3[..2]));
         // 版 3 を知るアプリと、その後に足すだけの版を足したアプリは開ける
         Migrations.Run(c, v3);
         Migrations.Run(c, [.. v3, new("CREATE TABLE w (id INTEGER PRIMARY KEY);")]);
-        await Assert.That(Migrations.Version(c)).IsEqualTo(4);
-        await Assert.That(Migrations.MinReader(c)).IsEqualTo(3L);
+        Assert.AreEqual(4, Migrations.Version(c));
+        Assert.AreEqual(3L, Migrations.MinReader(c));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 二つのプロセスが同時に開いても_版は一度だけ流れる()
     {
         using var t = new TempFile();
@@ -222,6 +223,6 @@ public class MigrationsTests
         }));
         await Task.WhenAll(runs);
         using var check = t.Open();
-        await Assert.That(Migrations.Version(check)).IsEqualTo(2);
+        Assert.AreEqual(2, Migrations.Version(check));
     }
 }

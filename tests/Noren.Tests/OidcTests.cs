@@ -16,6 +16,7 @@ using Noren.Services;
 namespace Noren.Tests;
 
 /// <summary>誰を通すか (ロール) と、戻り先の決め方。IdP は使わない</summary>
+[TestClass]
 public class OidcRoleTests
 {
     static OidcConfig Config(string adminRole = "admin", string staffRole = "staff", string roleClaim = "") => new()
@@ -36,57 +37,57 @@ public class OidcRoleTests
         GroupsOverflow = overflow,
     };
 
-    [Test]
-    public async Task 管理者のロールならadminでスタッフのロールだけならstaff_groupsでもよい()
+    [TestMethod]
+    public void 管理者のロールならadminでスタッフのロールだけならstaff_groupsでもよい()
     {
         var config = Config();
-        await Assert.That(Oidc.Allowed(config, C(roles: ["admin"])).Role).IsEqualTo("admin");
-        await Assert.That(Oidc.Allowed(config, C(groups: ["admin", "staff"])).Role).IsEqualTo("admin");
-        await Assert.That(Oidc.Allowed(config, C(roles: ["staff"])).Role).IsEqualTo("staff");
-        await Assert.That(Oidc.Allowed(config, C(roles: ["reader"])).Role).IsNull();
-        await Assert.That(Oidc.Allowed(config, C()).Role).IsNull();
-        await Assert.That(Oidc.Allowed(config, C(overflow: true)).Reason!).Contains("多すぎ");
+        Assert.AreEqual("admin", Oidc.Allowed(config, C(roles: ["admin"])).Role);
+        Assert.AreEqual("admin", Oidc.Allowed(config, C(groups: ["admin", "staff"])).Role);
+        Assert.AreEqual("staff", Oidc.Allowed(config, C(roles: ["staff"])).Role);
+        Assert.IsNull(Oidc.Allowed(config, C(roles: ["reader"])).Role);
+        Assert.IsNull(Oidc.Allowed(config, C()).Role);
+        Assert.Contains("多すぎ", Oidc.Allowed(config, C(overflow: true)).Reason!);
 
         // ロールの値は差し替えられる
         var custom = Config(adminRole: "boss", staffRole: "crew");
-        await Assert.That(Oidc.Allowed(custom, C(roles: ["admin"])).Role).IsNull();
-        await Assert.That(Oidc.Allowed(custom, C(roles: ["crew"])).Role).IsEqualTo("staff");
-        await Assert.That(Oidc.Allowed(custom, C(roles: ["boss"])).Role).IsEqualTo("admin");
+        Assert.IsNull(Oidc.Allowed(custom, C(roles: ["admin"])).Role);
+        Assert.AreEqual("staff", Oidc.Allowed(custom, C(roles: ["crew"])).Role);
+        Assert.AreEqual("admin", Oidc.Allowed(custom, C(roles: ["boss"])).Role);
     }
 
-    [Test]
-    public async Task OIDC_ROLE_CLAIMで入れ子のclaimからロールを読む()
+    [TestMethod]
+    public void OIDC_ROLE_CLAIMで入れ子のclaimからロールを読む()
     {
         var nested = Config(roleClaim: "realm_access.roles");
         var claims = Oidc.ReadClaims(nested, """{"sub":"u","roles":["admin"],"realm_access":{"roles":["staff"]}}""");
-        await Assert.That(claims.Custom!).IsEquivalentTo(["staff"]);
+        Assert.AreSequenceEqual(["staff"], claims.Custom!, SequenceOrder.InAnyOrder);
         // 指定したら roles / groups は見ない
-        await Assert.That(Oidc.Allowed(nested, claims).Role).IsEqualTo("staff");
+        Assert.AreEqual("staff", Oidc.Allowed(nested, claims).Role);
 
         var single = Config(roleClaim: "role");
-        await Assert.That(Oidc.Allowed(single, Oidc.ReadClaims(single, """{"sub":"u","role":"admin"}""")).Role).IsEqualTo("admin");
+        Assert.AreEqual("admin", Oidc.Allowed(single, Oidc.ReadClaims(single, """{"sub":"u","role":"admin"}""")).Role);
 
         var plain = Oidc.ReadClaims(Config(), """{"sub":"u","name":"テスト 太郎","groups":["staff"],"_claim_names":{"groups":"src1"}}""");
-        await Assert.That(plain.DisplayName).IsEqualTo("テスト 太郎");
-        await Assert.That(plain.Groups!).IsEquivalentTo(["staff"]);
-        await Assert.That(plain.GroupsOverflow).IsTrue();
+        Assert.AreEqual("テスト 太郎", plain.DisplayName);
+        Assert.AreSequenceEqual(["staff"], plain.Groups!, SequenceOrder.InAnyOrder);
+        Assert.IsTrue(plain.GroupsOverflow);
     }
 
-    [Test]
-    public async Task 戻り先は自分のところの絶対パスだけ()
+    [TestMethod]
+    public void 戻り先は自分のところの絶対パスだけ()
     {
-        await Assert.That(Oidc.SafeReturn(null)).IsEqualTo("/");
-        await Assert.That(Oidc.SafeReturn("//evil.example")).IsEqualTo("/");
-        await Assert.That(Oidc.SafeReturn("/\\evil.example")).IsEqualTo("/");
-        await Assert.That(Oidc.SafeReturn("https://evil.example")).IsEqualTo("/");
+        Assert.AreEqual("/", Oidc.SafeReturn(null));
+        Assert.AreEqual("/", Oidc.SafeReturn("//evil.example"));
+        Assert.AreEqual("/", Oidc.SafeReturn("/\\evil.example"));
+        Assert.AreEqual("/", Oidc.SafeReturn("https://evil.example"));
         // ブラウザは URL のタブと改行を取り除くので、/<TAB>/evil は //evil になる
-        await Assert.That(Oidc.SafeReturn("/\t/evil.example")).IsEqualTo("/");
-        await Assert.That(Oidc.SafeReturn("/\n/evil.example")).IsEqualTo("/");
-        await Assert.That(Oidc.SafeReturn("/a\\b")).IsEqualTo("/");
-        await Assert.That(Oidc.SafeReturn("/admin/x")).IsEqualTo("/admin/x");
+        Assert.AreEqual("/", Oidc.SafeReturn("/\t/evil.example"));
+        Assert.AreEqual("/", Oidc.SafeReturn("/\n/evil.example"));
+        Assert.AreEqual("/", Oidc.SafeReturn("/a\\b"));
+        Assert.AreEqual("/admin/x", Oidc.SafeReturn("/admin/x"));
         // ASCII でない文字は %XX に (Location のヘッダに書けるように)。4 バイトの文字も
-        await Assert.That(Oidc.SafeReturn("/admin/x?q=日本")).IsEqualTo("/admin/x?q=%E6%97%A5%E6%9C%AC");
-        await Assert.That(Oidc.SafeReturn("/あ/😀")).IsEqualTo("/%E3%81%82/%F0%9F%98%80");
+        Assert.AreEqual("/admin/x?q=%E6%97%A5%E6%9C%AC", Oidc.SafeReturn("/admin/x?q=日本"));
+        Assert.AreEqual("/%E3%81%82/%F0%9F%98%80", Oidc.SafeReturn("/あ/😀"));
     }
 }
 
@@ -95,6 +96,7 @@ public class OidcRoleTests
 /// リダイレクトを手で追う (/login → IdP の authorize → /login/callback)。
 /// 偽の IdP は ID トークンの中身や署名をテストごとに崩せる。
 /// </summary>
+[TestClass]
 public class OidcLoginTests
 {
     internal const string ClientId = "noren-test";
@@ -261,10 +263,10 @@ public class OidcLoginTests
         public async Task<HttpResponseMessage> Login(string to = "")
         {
             using var start = await Client.GetAsync($"{Url}/login{(to == "" ? "" : $"?to={Uri.EscapeDataString(to)}")}");
-            await Assert.That(start.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
-            await Assert.That(start.Headers.Location!.ToString()).StartsWith($"{Idp.Issuer}/authorize?");
+            Assert.AreEqual(HttpStatusCode.Redirect, start.StatusCode);
+            Assert.StartsWith($"{Idp.Issuer}/authorize?", start.Headers.Location!.ToString());
             using var authorize = await Client.GetAsync(start.Headers.Location);
-            await Assert.That(authorize.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+            Assert.AreEqual(HttpStatusCode.Redirect, authorize.StatusCode);
             return await Client.GetAsync(authorize.Headers.Location);
         }
 
@@ -277,40 +279,40 @@ public class OidcLoginTests
         }
     }
 
-    [Test]
+    [TestMethod]
     public async Task 正しいログインは控えを作りロールの画面へ送る()
     {
         await using var s = await Shop.Start();
         using var res = await s.Login();
-        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
-        await Assert.That(res.Headers.Location!.ToString()).IsEqualTo("/admin");
+        Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+        Assert.AreEqual("/admin", res.Headers.Location!.ToString());
         // PKCE の verifier が challenge に合い、戻り先は /login/callback
-        await Assert.That(s.Idp.PkceMatched == true).IsTrue();
-        await Assert.That(s.Idp.RedirectUri).IsEqualTo($"{s.Url}/login/callback");
+        Assert.IsTrue(s.Idp.PkceMatched == true);
+        Assert.AreEqual($"{s.Url}/login/callback", s.Idp.RedirectUri);
         var cookie = res.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith($"{Sessions.Cookie}=", StringComparison.Ordinal));
         var id = cookie[(Sessions.Cookie.Length + 1)..cookie.IndexOf(';', StringComparison.Ordinal)];
         var session = new Sessions(s.F.Db).Find(id);
-        await Assert.That(session?.Role).IsEqualTo("admin");
-        await Assert.That(session?.Name).IsEqualTo("テスト 太郎");
-        await Assert.That(cookie).Contains("httponly", StringComparison.OrdinalIgnoreCase);
-        await Assert.That(cookie).Contains("samesite=lax", StringComparison.OrdinalIgnoreCase);
+        Assert.AreEqual("admin", session?.Role);
+        Assert.AreEqual("テスト 太郎", session?.Name);
+        Assert.Contains("httponly", cookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
         // ログインしたので管理画面が開く
         using var admin = await s.Client.GetAsync($"{s.Url}/admin");
-        await Assert.That(admin.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        Assert.AreEqual(HttpStatusCode.OK, admin.StatusCode);
     }
 
-    [Test]
+    [TestMethod]
     public async Task スタッフは頼んだ戻り先へ_外への戻り先は使わない()
     {
         await using var s = await Shop.Start();
         s.Idp.Claims = c => c["roles"] = new[] { "staff" };
         using var res = await s.Login("/staff/o/ABC");
-        await Assert.That(res.Headers.Location!.ToString()).IsEqualTo("/staff/o/ABC");
+        Assert.AreEqual("/staff/o/ABC", res.Headers.Location!.ToString());
         using var evil = await s.Login("//evil.example/x");
-        await Assert.That(evil.Headers.Location!.ToString()).IsEqualTo("/staff");
+        Assert.AreEqual("/staff", evil.Headers.Location!.ToString());
         // スタッフに管理画面は開けない
         using var admin = await s.Client.GetAsync($"{s.Url}/admin");
-        await Assert.That(admin.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, admin.StatusCode);
     }
 
     /// <summary>断られたときは 403 で理由を出し、ログインの控えは作らない</summary>
@@ -318,15 +320,15 @@ public class OidcLoginTests
     {
         using var res = await s.Login();
         var body = await res.Content.ReadAsStringAsync();
-        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
-        await Assert.That(body).StartsWith("ログインできませんでした");
-        await Assert.That(res.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith($"{Sessions.Cookie}=", StringComparison.Ordinal))).IsFalse();
+        Assert.AreEqual(HttpStatusCode.Forbidden, res.StatusCode);
+        Assert.StartsWith("ログインできませんでした", body);
+        Assert.IsFalse(res.Headers.TryGetValues("Set-Cookie", out var cookies) && cookies.Any(c => c.StartsWith($"{Sessions.Cookie}=", StringComparison.Ordinal)));
         using var c = s.F.Db.Open();
-        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login")).IsEqualTo(0);
+        Assert.AreEqual(0, c.ExecuteScalar<long>("SELECT COUNT(*) FROM login"));
         return body;
     }
 
-    [Test]
+    [TestMethod]
     public async Task 署名を崩したIDトークンは断る()
     {
         await using var s = await Shop.Start();
@@ -348,7 +350,7 @@ public class OidcLoginTests
         return s.PadRight(s.Length + ((4 - (s.Length % 4)) % 4), '=');
     }
 
-    [Test]
+    [TestMethod]
     public async Task jwksに無い鍵で署名したIDトークンは断る()
     {
         await using var s = await Shop.Start();
@@ -357,7 +359,7 @@ public class OidcLoginTests
         await Refused(s);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 署名の無いIDトークン_algがnoneは断る()
     {
         await using var s = await Shop.Start();
@@ -366,10 +368,10 @@ public class OidcLoginTests
         await Refused(s);
     }
 
-    [Test]
-    [Arguments("iss", "https://evil.example")]
-    [Arguments("aud", "someone-else")]
-    [Arguments("nonce", "replayed")]
+    [TestMethod]
+    [DataRow("iss", "https://evil.example")]
+    [DataRow("aud", "someone-else")]
+    [DataRow("nonce", "replayed")]
     public async Task 発行元_宛先_nonceが違うIDトークンは断る(string claim, string value)
     {
         await using var s = await Shop.Start();
@@ -377,7 +379,7 @@ public class OidcLoginTests
         await Refused(s);
     }
 
-    [Test]
+    [TestMethod]
     public async Task 期限の切れたIDトークンは断る()
     {
         await using var s = await Shop.Start();
@@ -390,52 +392,52 @@ public class OidcLoginTests
         await Refused(s);
     }
 
-    [Test]
+    [TestMethod]
     public async Task ロールの無い人は理由を出して断る()
     {
         await using var s = await Shop.Start();
         s.Idp.Claims = c => c["roles"] = new[] { "reader" };
-        await Assert.That(await Refused(s)).Contains("持っていません");
+        Assert.Contains("持っていません", await Refused(s));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 自分で始めていないcallbackは断る()
     {
         await using var s = await Shop.Start();
         // 相関のクッキー (state の控え) が無い callback。他人のブラウザに code を踏ませる攻撃の形
         using var res = await s.Client.GetAsync($"{s.Url}/login/callback?code=x&state=forged");
-        await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, res.StatusCode);
         // IdP がエラーで戻したとき
         using var denied = await s.Client.GetAsync($"{s.Url}/login/callback?error=access_denied");
-        await Assert.That(denied.StatusCode).IsEqualTo(HttpStatusCode.Forbidden);
+        Assert.AreEqual(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
-    [Test]
+    [TestMethod]
     public async Task ログインし直すと前の控えは消える()
     {
         await using var s = await Shop.Start();
         using var first = await s.Login();
-        await Assert.That(first.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
+        Assert.AreEqual(HttpStatusCode.Redirect, first.StatusCode);
         s.Idp.Claims = c => c["roles"] = new[] { "staff" };
         using var second = await s.Login();
-        await Assert.That(second.Headers.Location!.ToString()).IsEqualTo("/staff");
+        Assert.AreEqual("/staff", second.Headers.Location!.ToString());
         using var c = s.F.Db.Open();
-        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login")).IsEqualTo(1);
-        await Assert.That(c.ExecuteScalar<string>("SELECT role FROM login")).IsEqualTo("staff");
+        Assert.AreEqual(1, c.ExecuteScalar<long>("SELECT COUNT(*) FROM login"));
+        Assert.AreEqual("staff", c.ExecuteScalar<string>("SELECT role FROM login"));
     }
 
-    [Test]
+    [TestMethod]
     public async Task IdPのエラーの中身は画面に出さない()
     {
         await using var s = await Shop.Start();
         s.Idp.Claims = c => c["aud"] = "someone-else";
         var body = await Refused(s);
-        await Assert.That(body).DoesNotContain("IDX");
-        await Assert.That(body).DoesNotContain("someone-else");
+        Assert.DoesNotContain("IDX", body);
+        Assert.DoesNotContain("someone-else", body);
     }
 
-    [Test]
-    public async Task フォームのOriginはPUBLIC_URLと比べHostは見ない()
+    [TestMethod]
+    public void フォームのOriginはPUBLIC_URLと比べHostは見ない()
     {
         static DefaultHttpContext Request(string host, string? origin)
         {
@@ -446,15 +448,15 @@ public class OidcLoginTests
             return http;
         }
         const string pub = "https://shop.example";
-        await Assert.That(AuthEndpoints.SameOrigin(Request("shop.example", "https://shop.example"), pub)).IsTrue();
+        Assert.IsTrue(AuthEndpoints.SameOrigin(Request("shop.example", "https://shop.example"), pub));
         // Host を偽っても、偽った Host の Origin は通らない
-        await Assert.That(AuthEndpoints.SameOrigin(Request("evil.example", "https://evil.example"), pub)).IsFalse();
-        await Assert.That(AuthEndpoints.SameOrigin(Request("shop.example", "http://shop.example"), pub)).IsFalse();
+        Assert.IsFalse(AuthEndpoints.SameOrigin(Request("evil.example", "https://evil.example"), pub));
+        Assert.IsFalse(AuthEndpoints.SameOrigin(Request("shop.example", "http://shop.example"), pub));
         // Origin の無い送信 (古いブラウザ・curl) は通す
-        await Assert.That(AuthEndpoints.SameOrigin(Request("shop.example", null), pub)).IsTrue();
+        Assert.IsTrue(AuthEndpoints.SameOrigin(Request("shop.example", null), pub));
     }
 
-    [Test]
+    [TestMethod]
     public async Task 管理画面は大文字小文字を変えてもログインへ送る()
     {
         await using var s = await Shop.Start();
@@ -463,48 +465,49 @@ public class OidcLoginTests
             using var req = new HttpRequestMessage(HttpMethod.Get, $"{s.Url}{path}");
             req.Headers.Accept.ParseAdd("text/html");
             using var res = await s.Client.SendAsync(req);
-            await Assert.That(res.StatusCode).IsEqualTo(HttpStatusCode.Redirect);
-            await Assert.That(res.Headers.Location!.ToString()).StartsWith("/login?to=");
+            Assert.AreEqual(HttpStatusCode.Redirect, res.StatusCode);
+            Assert.StartsWith("/login?to=", res.Headers.Location!.ToString());
         }
         using var api = await s.Client.PostAsync($"{s.Url}/ADMIN", null);
-        await Assert.That(api.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
+        Assert.AreEqual(HttpStatusCode.Unauthorized, api.StatusCode);
     }
 }
 
+[TestClass]
 public class SessionsTests
 {
-    [Test]
-    public async Task 作った控えは引けて消せば引けない()
+    [TestMethod]
+    public void 作った控えは引けて消せば引けない()
     {
         using var f = new Fixture();
         var sessions = new Sessions(f.Db);
         var s = sessions.Create("user-1", "テスト 太郎", "staff");
         var found = sessions.Find(s.Id);
-        await Assert.That(found?.Subject).IsEqualTo("user-1");
-        await Assert.That(found?.Role).IsEqualTo("staff");
-        await Assert.That(sessions.Find("nope")).IsNull();
-        await Assert.That(sessions.Find(null)).IsNull();
+        Assert.AreEqual("user-1", found?.Subject);
+        Assert.AreEqual("staff", found?.Role);
+        Assert.IsNull(sessions.Find("nope"));
+        Assert.IsNull(sessions.Find(null));
         sessions.Destroy(s.Id);
-        await Assert.That(sessions.Find(s.Id)).IsNull();
+        Assert.IsNull(sessions.Find(s.Id));
     }
 
-    [Test]
-    public async Task DBにはトークンをそのまま書かない()
+    [TestMethod]
+    public void DBにはトークンをそのまま書かない()
     {
         using var f = new Fixture();
         var s = new Sessions(f.Db).Create("user-1", "テスト 太郎", "admin");
         using var c = f.Db.Open();
-        await Assert.That(c.ExecuteScalar<long>("SELECT COUNT(*) FROM login WHERE tokenHash = @t", Sql.Args(new { t = s.Id }))).IsEqualTo(0);
-        await Assert.That(c.ExecuteScalar<string>("SELECT tokenHash FROM login")).IsEqualTo(Sessions.Hash(s.Id));
+        Assert.AreEqual(0, c.ExecuteScalar<long>("SELECT COUNT(*) FROM login WHERE tokenHash = @t", Sql.Args(new { t = s.Id })));
+        Assert.AreEqual(Sessions.Hash(s.Id), c.ExecuteScalar<string>("SELECT tokenHash FROM login"));
     }
 
-    [Test]
-    public async Task 切れた控えは通らない()
+    [TestMethod]
+    public void 切れた控えは通らない()
     {
         using var f = new Fixture();
         var sessions = new Sessions(f.Db);
         var s = sessions.Create("user-1", "テスト 太郎", "admin");
         using (var c = f.Db.Open()) c.Execute("UPDATE login SET expiresAt = 1");
-        await Assert.That(sessions.Find(s.Id)).IsNull();
+        Assert.IsNull(sessions.Find(s.Id));
     }
 }
