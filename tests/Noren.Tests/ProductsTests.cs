@@ -237,6 +237,22 @@ public class ImagesTests
     }
 
     [TestMethod]
+    public async Task 配信する画像は置き場の一覧にある名前だけ()
+    {
+        using var f = new Fixture();
+        f.Products.Create("img", "画像", "100", null);
+        await f.Products.SaveImage("img", "image/png", 7, Png(), TestContext.CancellationToken);
+        Assert.AreEqual(f.Products.ImagePath("img", "01.png"), f.Products.ServedImagePath("img", "01.png"));
+        // 無い番号・置き場の外を指す名前・形式に合わないファイルは出さない
+        File.WriteAllText(Path.Combine(f.Dir, "products", "img", "images", "x.png"), "x");
+        foreach (var name in new[] { "02.png", "x.png", "../01.png", "..\\01.png", "images/01.png", "..", "" })
+            Assert.IsNull(f.Products.ServedImagePath("img", name), name);
+        // 画像がまだ無い商品は何も出さない
+        f.Products.Create("empty", "空", "100", null);
+        Assert.IsNull(f.Products.ServedImagePath("empty", "01.png"));
+    }
+
+    [TestMethod]
     public void PRODUCTS_DIRの末尾に区切りがあっても使える()
     {
         using var f = new Fixture();

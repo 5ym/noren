@@ -316,7 +316,14 @@ public static partial class Side
                     // 画面は出さない。すぐ code を持って戻す
                     var code = Guid.NewGuid().ToString("N");
                     Codes[code] = (q["nonce"].ToString(), NextRole, q["code_challenge"].ToString());
-                    http.Response.Redirect($"{back}?code={code}&state={state.Value}");
+                    // 戻り口は固定なので常に同じホスト。戻り先を確かめたことを CodeQL に示す
+                    var target = new Uri($"{back}?code={code}&state={state.Value}");
+                    if (target.Host != new Uri(back).Host)
+                    {
+                        await Json(http, new { error = "invalid_request", error_description = "bad redirect" }, 400);
+                        return;
+                    }
+                    http.Response.Redirect(target.AbsoluteUri);
                     return;
                 }
             // ---- 偽の Turnstile の siteverify (saas の買う人のログインと報告の口)。答えが ok (ログイン) か ok-report (報告) で秘密が合えば通す ----

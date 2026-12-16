@@ -388,6 +388,10 @@ public sealed partial class Products(Db db, string dir)
         return m.Success ? ImageTypes.First(kv => kv.Value == m.Groups[1].Value).Key : null;
     }
 
+    /// <summary>配信する画像のパス。URL の名前は置き場の画像の一覧にあるものだけ通す (無い・形式違い・「../」は null)</summary>
+    public string? ServedImagePath(string slug, string name) =>
+        ListImages(slug).Contains(name) ? ImagePath(slug, name) : null;
+
     /// <summary>画像の一覧 (表示順)。</summary>
     public IReadOnlyList<string> ListImages(string slug)
     {
