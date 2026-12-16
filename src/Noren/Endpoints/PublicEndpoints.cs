@@ -51,10 +51,10 @@ public static class PublicEndpoints
         {
             var type = Products.ImageMime(name);
             if (type is null || products.Get(slug) is null) return Text(404, "Not Found");
-            var path = products.ImagePath(slug, name);
-            if (!File.Exists(path)) return Text(404, "Not Found");
+            var path = products.ServedImagePath(slug, name);
+            if (path is null) return Text(404, "Not Found");
             http.Response.Headers.CacheControl = "public, max-age=86400";
-            return Results.File(Path.GetFullPath(path), type);
+            return Results.File(path, type);
         });
     }
 }
