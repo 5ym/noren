@@ -51,19 +51,19 @@ DNS (`SAAS_BASE_DOMAIN` のゾーン):
 
 ## Stripe
 
-| どこ                         | 何を                                                                                                                                        |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| どこ                         | 何を                                                                                                                                                                              |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 開発者 → API キー            | シークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、PaymentIntents・Charges の読み取り(Charges が無いと返金のイベントが 500 になり続ける) |
-| 開発者 → Webhook             | 送り先 `https://shop.example.com/api/stripe/webhook`、イベントは下の 6 つ。署名シークレット(`whsec_…`)を `STRIPE_WEBHOOK_SECRET` に       |
-| 設定 → 支払い方法            | Checkout に出るのはここで有効にしたもの                                                                                                     |
-| 設定 → ビジネス → 送信メール | 「決済成功時」の領収書と「返金」を入れる。注文のメールはアプリ、領収書と返金の知らせは Stripe から送る                                      |
-| 商品・価格                   | Stripe 側に登録しない。値段はアプリの商品だけが持つ                                                                                         |
+| 開発者 → Webhook             | 送り先 `https://shop.example.com/api/stripe/webhook`、イベントは下の 6 つ。署名シークレット(`whsec_…`)を `STRIPE_WEBHOOK_SECRET` に                                               |
+| 設定 → 支払い方法            | Checkout に出るのはここで有効にしたもの                                                                                                                                           |
+| 設定 → ビジネス → 送信メール | 「決済成功時」の領収書と「返金」を入れる。注文のメールはアプリ、領収書と返金の知らせは Stripe から送る                                                                            |
+| 商品・価格                   | Stripe 側に登録しない。値段はアプリの商品だけが持つ                                                                                                                               |
 
-| イベント                                                            | 無いと                                                   |
-| ------------------------------------------------------------------- | -------------------------------------------------------- |
-| `checkout.session.completed`                                        | 注文が進まず、メールも出ない                             |
-| `checkout.session.async_payment_succeeded`                          | 入金待ちの注文に入金されてもメールが出ない               |
-| `checkout.session.async_payment_failed`・`checkout.session.expired` | 入金待ちの注文が「入金待ち」のまま残る                   |
+| イベント                                                            | 無いと                                                     |
+| ------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `checkout.session.completed`                                        | 注文が進まず、メールも出ない                               |
+| `checkout.session.async_payment_succeeded`                          | 入金待ちの注文に入金されてもメールが出ない                 |
+| `checkout.session.async_payment_failed`・`checkout.session.expired` | 入金待ちの注文が「入金待ち」のまま残る                     |
 | `charge.refunded`・`refund.updated`                                 | 全額を返しても注文が「支払い済み」のままダウンロードできる |
 
 前段に Cloudflare などの WAF を置くなら、Stripe からの Webhook の POST をチャレンジしないこと
@@ -73,13 +73,13 @@ DNS (`SAAS_BASE_DOMAIN` のゾーン):
 
 `saas` の決済は、プラットフォームの Stripe のキーと店ごとの連結アカウントで行う (direct charges。[docs/saas.md](saas.md) の「PR 13」「PR 14」)。連結アカウントは店の owner が管理画面の「決済」から作り (Accounts v2)、本人確認と口座は Stripe の画面 (Account Links) で入れる。プラットフォームの運営者が 1 回だけ設定する:
 
-| どこ | 何を |
-| ---- | ---- |
-| Connect を始める | プラットフォームとして登録し、Accounts v2 を使えるようにする (店はフルのダッシュボードを持ち、手数料と損失は店。国は日本)。プラットフォームの名前・アイコン・色 (Stripe の登録の画面に出る) を入れる |
-| 開発者 → API キー | プラットフォームのシークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、Checkout Sessions・PaymentIntents・Charges・Refunds の読み取り (連結アカウントの呼び出し (`Stripe-Account`) にも効くことを確かめる) と、v2 の Accounts の読み書き・Account Links の書き込み・Application Fees の読み書き (手数料を返す。名前は Stripe の画面で確かめる) |
-| 開発者 → Webhook (イベントの送り先) | 送り先 `https://api.<SAAS_BASE_DOMAIN>/stripe/webhook`、ペイロードは **thin**、イベントの出どころは **連結アカウント** (`events_from: @accounts`)、イベントは `v1.checkout.session.completed`・`v1.checkout.session.async_payment_succeeded`・`v1.checkout.session.async_payment_failed`・`v1.checkout.session.expired`・`v1.charge.refunded`・`v1.refund.updated`。署名シークレットを `STRIPE_WEBHOOK_SECRET` に |
-| `PLATFORM_FEE_PERCENT` | 手数料の百分率 (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める)。注文を作るときの率で注文ごとに決まる。店が全額を返すと、返金が決まってから手数料も返す (一部の返金では返さない) |
-| `SHOP_FREE_BUYERS_PER_MONTH`・`SHOP_STORAGE_MB` | 店ごとの上限 (既定 1000 アドレス・1024 MB。数字は持ち主が決める)。管理画面の最初の画面に今の使い方が出る。手数料の無い注文を悪用して上限を使い切られたら、値を上げる。Cloudflare Tunnel を通すアップロードで Content-Length が残るかは確かめる |
+| どこ                                            | 何を                                                                                                                                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Connect を始める                                | プラットフォームとして登録し、Accounts v2 を使えるようにする (店はフルのダッシュボードを持ち、手数料と損失は店。国は日本)。プラットフォームの名前・アイコン・色 (Stripe の登録の画面に出る) を入れる                                                                                                                                                                                                              |
+| 開発者 → API キー                               | プラットフォームのシークレットキーを `STRIPE_SECRET_KEY` に。制限付きキーなら Checkout Sessions の書き込みと、Checkout Sessions・PaymentIntents・Charges・Refunds の読み取り (連結アカウントの呼び出し (`Stripe-Account`) にも効くことを確かめる) と、v2 の Accounts の読み書き・Account Links の書き込み・Application Fees の読み書き (手数料を返す。名前は Stripe の画面で確かめる)                             |
+| 開発者 → Webhook (イベントの送り先)             | 送り先 `https://api.<SAAS_BASE_DOMAIN>/stripe/webhook`、ペイロードは **thin**、イベントの出どころは **連結アカウント** (`events_from: @accounts`)、イベントは `v1.checkout.session.completed`・`v1.checkout.session.async_payment_succeeded`・`v1.checkout.session.async_payment_failed`・`v1.checkout.session.expired`・`v1.charge.refunded`・`v1.refund.updated`。署名シークレットを `STRIPE_WEBHOOK_SECRET` に |
+| `PLATFORM_FEE_PERCENT`                          | 手数料の百分率 (0 以上 100 未満、小数 2 桁まで。数字は持ち主が決める)。注文を作るときの率で注文ごとに決まる。店が全額を返すと、返金が決まってから手数料も返す (一部の返金では返さない)                                                                                                                                                                                                                            |
+| `SHOP_FREE_BUYERS_PER_MONTH`・`SHOP_STORAGE_MB` | 店ごとの上限 (既定 1000 アドレス・1024 MB。数字は持ち主が決める)。管理画面の最初の画面に今の使い方が出る。手数料の無い注文を悪用して上限を使い切られたら、値を上げる。Cloudflare Tunnel を通すアップロードで Content-Length が残るかは確かめる                                                                                                                                                                    |
 
 - 「決済できるか」は noren に持たない。店の「決済」の画面を開いたときに Stripe から読み、購入を Stripe が断る (400) と「この店は今、決済を受け付けていません」と出る (ログに Stripe の言葉)。アカウントの作成・登録のリンクは `audit` に `stripe.account`・`stripe.link` で残る
 - PR 14 のアプリへ戻している間の全額の返金は、手数料を返さずに 200 で終わる。戻したあとは、ダッシュボードの集めた手数料で、全額を返した決済の手数料を返す
@@ -92,12 +92,12 @@ DNS (`SAAS_BASE_DOMAIN` のゾーン):
 
 集めた手数料の適格請求書を、連結アカウントごとに月 1 枚、Stripe の Invoicing と決まった 1 つの税率 (消費税 10%・税込み) で出す ([docs/saas.md](saas.md) の「PR 15b」)。返した手数料は、返した月に元の月の請求書への credit note (返還の請求書) になる。アプリの中の仕事が起動の 1 分後と 24 時間ごとに、日本時間の月 M を次の月の 2 日から扱い、支払い済み (`paid_out_of_band`。手数料は決済のときに取ってある) にする。店は「決済」の画面で PDF を開く。noren はメールを送らない。運用者が手ですることは無い。
 
-| どこ | 何を |
-| ---- | ---- |
-| 設定 → 税 → 税率 | 日本・消費税 (JCT)・10%・**税込み** の税率を作り、`txr_…` を `STRIPE_INVOICE_TAX_RATE` に。Stripe Tax (自動の税) は使わない |
-| 設定 → 請求書 → 税 ID | 登録番号を `jp_trn` (`T` + 13 桁) で入れ、`txi_…` を `STRIPE_INVOICE_TAX_ID` に (請求書に毎回付ける) |
-| 設定 → 請求書 | 会社名・住所・ロゴ。顧客へのメール (確定した請求書・支払い) は切る |
-| 開発者 → API キー | 制限付きキーなら、Invoices・Credit Notes・Balance Transactions・Application Fees・Tax Rates・Tax IDs の読み取りと、Invoices・Credit Notes の書き込みと、v2 の Accounts の書き込み (customer の構成を足す)・Customers の残高の取引の読み書き (サンドボックスで、Invoice Items と Products の書き込みも要るかを確かめる) |
+| どこ                  | 何を                                                                                                                                                                                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 設定 → 税 → 税率      | 日本・消費税 (JCT)・10%・**税込み** の税率を作り、`txr_…` を `STRIPE_INVOICE_TAX_RATE` に。Stripe Tax (自動の税) は使わない                                                                                                                                                                                            |
+| 設定 → 請求書 → 税 ID | 登録番号を `jp_trn` (`T` + 13 桁) で入れ、`txi_…` を `STRIPE_INVOICE_TAX_ID` に (請求書に毎回付ける)                                                                                                                                                                                                                   |
+| 設定 → 請求書         | 会社名・住所・ロゴ。顧客へのメール (確定した請求書・支払い) は切る                                                                                                                                                                                                                                                     |
+| 開発者 → API キー     | 制限付きキーなら、Invoices・Credit Notes・Balance Transactions・Application Fees・Tax Rates・Tax IDs の読み取りと、Invoices・Credit Notes の書き込みと、v2 の Accounts の書き込み (customer の構成を足す)・Customers の残高の取引の読み書き (サンドボックスで、Invoice Items と Products の書き込みも要るかを確かめる) |
 
 - 2 つの設定の片方だけ・形の違う値では起動しない。2 つとも無ければ請求書を出さない (起動のログに 1 行)。回のはじめに税 ID (`jp_trn`・自分のもの) と税率 (有効・税込み・10%・JP・JCT) を Stripe で確かめ、違えば何も出さずにログ (`[fee-invoice] 設定を確かめられない`)
 - 初めて動かすと、各アカウントを入れた月の前の月から、扱える最後の月 (2 日からは前の月、1 日はその前の月) までを 1 回で出す。出し終えた (アカウント, 月) は control の `fee_invoice` に入る (本番とテストのキーで別)
@@ -260,12 +260,12 @@ Square の開発者ダッシュボードでアプリを作り、アプリケー�
 
 イメージは chiseled(シェル無し)で、uid 1000:1000 で動く。
 
-| 何を                     | どこ(Docker イメージ)        |
-| ------------------------ | ---------------------------- |
-| SQLite(商品・注文・設定) | `/usr/src/app/data/noren.db` |
+| 何を                       | どこ(Docker イメージ)          |
+| -------------------------- | ------------------------------ |
+| SQLite(商品・注文・設定)   | `/usr/src/app/data/noren.db`   |
 | 買う人のログイン(使うとき) | `/usr/src/app/data/control.db` |
-| フォームの改ざん防止の鍵 | `/usr/src/app/data/keys`     |
-| 商品の画像と送るファイル | `/usr/src/app/files`         |
+| フォームの改ざん防止の鍵   | `/usr/src/app/data/keys`       |
+| 商品の画像と送るファイル   | `/usr/src/app/files`           |
 
 鍵は `DB_PATH` と同じフォルダの `keys/` に置く(入れ替えても開いていた画面のフォームが通る)。どれもバックアップする。
 

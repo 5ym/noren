@@ -3,29 +3,19 @@
   "extends": ["github>5ym/repo-config"],
   "customManagers": [
     {
-      "description": "src/Noren/Noren.csproj の ZxingWasmVersion (QR の読み取りに配る zxing-wasm)・TypeScriptVersion (画面のスクリプトを書き出す tsc)・BiomeVersion (TypeScript と CSS の lint と整形)。ビルドが npm の tarball を取って integrity と照らす",
+      "description": "src/Noren/Noren.csproj の ZxingWasmVersion (QR の読み取りに配る zxing-wasm)・TypeScriptVersion (画面のスクリプトを書き出す tsc)。ビルドが npm の tarball を取って integrity と照らす",
       "customType": "regex",
       "managerFilePatterns": ["/^src/Noren/Noren\\.csproj$/"],
       "matchStrings": [
-        "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+) -->\\s*<(?:ZxingWasm|TypeScript|Biome)Version>(?<currentValue>[^<]+)</(?:ZxingWasm|TypeScript|Biome)Version>"
+        "<!-- renovate: datasource=(?<datasource>[a-z-]+) depName=(?<depName>[^\\s]+) -->\\s*<(?:ZxingWasm|TypeScript)Version>(?<currentValue>[^<]+)</(?:ZxingWasm|TypeScript)Version>"
       ]
-    },
-    {
-      "description": "biome.jsonc の $schema の版。BiomeVersion と同じ PR で上げる (packageRules の biome の組)",
-      "customType": "regex",
-      "managerFilePatterns": ["/^biome\\.jsonc$/"],
-      "matchStrings": [
-        "\"\\$schema\": \"https://biomejs\\.dev/schemas/(?<currentValue>[^/]+)/schema\\.json\""
-      ],
-      "datasourceTemplate": "npm",
-      "depNameTemplate": "@biomejs/biome"
     }
   ],
   "packageRules": [
     {
       "description": "Noren.csproj の版を上げたら、同じ枝で *Integrity を新しい版の npm の dist.integrity に書き換える (scripts/renovate-post-upgrade.mjs。README の「版上げ」)",
       "matchManagers": ["custom.regex"],
-      "matchPackageNames": ["zxing-wasm", "typescript", "@biomejs/biome"],
+      "matchPackageNames": ["zxing-wasm", "typescript"],
       "postUpgradeTasks": {
         "commands": ["node scripts/renovate-post-upgrade.mjs"],
         "fileFilters": ["src/Noren/Noren.csproj"],
@@ -45,14 +35,6 @@
       "matchPackageNames": ["typescript"],
       "groupName": "typescript",
       "groupSlug": "typescript",
-      "minimumReleaseAge": "3 days"
-    },
-    {
-      "description": "Biome は別の PR にする (新しい規則に引っかかってもほかの依存を止めない)。TypeScript と同じく 3 日待つ",
-      "matchManagers": ["custom.regex"],
-      "matchPackageNames": ["@biomejs/biome"],
-      "groupName": "biome",
-      "groupSlug": "biome",
       "minimumReleaseAge": "3 days"
     }
   ]
