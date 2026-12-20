@@ -24,6 +24,7 @@
 /README.md
 /LICENSE
 /renovate.json
+/.bun-version
 /docs
 /compose.override.yml
 
