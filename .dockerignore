@@ -24,7 +24,7 @@
 /README.md
 /LICENSE
 /renovate.json
-/biome.jsonc
+/.bun-version
 /docs
 /compose.override.yml
 
