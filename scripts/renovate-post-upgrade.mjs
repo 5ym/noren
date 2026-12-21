@@ -49,6 +49,7 @@ async function integrity(pkg, version) {
 let xml = readFileSync(FILE, "utf8");
 for (const d of DEPS) {
   const version = xml.match(
+    // nosemgrep: javascript_dos_rule-non-literal-regexp -- d.version は DEPS の固定の値
     new RegExp(`<${d.version}>([^<]+)</${d.version}>`),
   )?.[1];
   if (!version) throw new Error(`${FILE} に ${d.version} が無い`);
@@ -56,6 +57,7 @@ for (const d of DEPS) {
     ? [[d.prefix, null]]
     : PLATFORMS.map((p) => [d.prefix + pascal(p), p]);
   for (const [name, p] of names) {
+    // nosemgrep: javascript_dos_rule-non-literal-regexp -- name は DEPS と PLATFORMS の固定の値から作る
     const re = new RegExp(`<${name}>[^<]*</${name}>`);
     if (!re.test(xml)) throw new Error(`${FILE} に ${name} が無い`);
     const value = await integrity(d.pkg(p), version);

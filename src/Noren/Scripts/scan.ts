@@ -102,6 +102,7 @@ function workerReader(root: HTMLElement, video: HTMLVideoElement): Reader {
 async function start(root: HTMLElement) {
   const video = root.querySelector("video");
   if (!video) return;
+  // nosemgrep: javascript_dos_rule-non-literal-regexp -- 型はサーバーが描いた data 属性 (自分の設定の正規表現。利用者の入力ではない)
   const code = new RegExp(data(root, "codePattern"));
   const orderPath = data(root, "orderPath");
   if (!navigator.mediaDevices?.getUserMedia) {
