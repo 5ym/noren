@@ -42,6 +42,7 @@ else
 }
 var oidc = OidcConfig.FromEnvironment();
 builder.Services.AddNorenOidc(oidc);
+builder.Services.AddResponseCompression(o => o.EnableForHttps = true);
 // 門番が読む今の人。saas は auth. の窓口と Google・Microsoft (docs/saas.md の「PR 10a」「PR 10b」)
 AdminIdp?[] idps = saas is null ? [] : [AdminIdp.Google(Env.Get, saas), AdminIdp.Microsoft(Env.Get, saas)];
 builder.Services.AddAdminLogin(saas, oidc, idps);
@@ -147,6 +148,8 @@ else
 }
 
 app.UseForwardedHeaders();
+// HTML を圧縮する (wwwroot は圧縮済みのものを配る)。よそのサイトから始まった要求には圧縮しない (BREACH)
+app.UseWhen(ctx => ctx.Request.Headers["Sec-Fetch-Site"].ToString() is not ("cross-site" or "same-site"), b => b.UseResponseCompression());
 // 全部の応答を枠に入れさせない (入口の 404 と /api/health にも)
 app.UseFrameDeny();
 // saas のログインの窓口 (auth.<SAAS_BASE_DOMAIN>)。店の入口より前の別の枝で、店のデータを使わない

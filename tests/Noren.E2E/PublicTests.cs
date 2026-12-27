@@ -21,6 +21,20 @@ public class PublicTests : E2ETest
         await Expect(Page.GetByRole(AriaRole.Heading, new() { Name = "ご購入の流れ" })).ToBeVisibleAsync();
     }
 
+    [TestMethod(DisplayName = "圧縮して返す。よそのサイトから始まった要求には圧縮しない")]
+    [DataRow("same-origin", "gzip")]
+    [DataRow("cross-site", "")]
+    [DataRow("same-site", "")]
+    public async Task Compressed(string site, string encoding)
+    {
+        using var http = new HttpClient();
+        using var req = new HttpRequestMessage(HttpMethod.Get, AppHost.Url);
+        req.Headers.AcceptEncoding.ParseAdd("gzip");
+        req.Headers.Add("Sec-Fetch-Site", site);
+        using var res = await http.SendAsync(req, TestContext.CancellationToken);
+        Assert.AreEqual(encoding, res.Content.Headers.ContentEncoding.ToString());
+    }
+
     [TestMethod(DisplayName = "商品ページ: 物販は種類ごとの数量と当日払いの予約、ダウンロードは購入だけ")]
     public async Task ItemPages()
     {
