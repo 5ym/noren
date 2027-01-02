@@ -29,8 +29,8 @@
   -->
   <PropertyGroup>
     <!-- renovate: datasource=npm depName=zxing-wasm -->
-    <ZxingWasmVersion>3.1.9</ZxingWasmVersion>
-    <ZxingWasmIntegrity>sha512-JcAPYEebzxAg739eg3d3x9CQEFFDL/kjeFExjAT976w2ULqdOz5spxSZhi+QC/Ge8vF6Q8jGHhNsjGtoNSeu/Q==</ZxingWasmIntegrity>
+    <ZxingWasmVersion>3.1.10</ZxingWasmVersion>
+    <ZxingWasmIntegrity>sha512-VcIijp+87jFDv4Wc4Iamj9m8GV8kyHdmrAhnlBMzam6O3K9Z+rg3IIYjQ9LsYKSdpxJADwzrEfLtqp7UOBzkJQ==</ZxingWasmIntegrity>
     <_ZxingDir>$(BaseIntermediateOutputPath)zxing-wasm/$(ZxingWasmVersion)/</_ZxingDir>
     <_ZxingTarball>$(_ZxingDir)zxing-wasm-$(ZxingWasmVersion).tgz</_ZxingTarball>
     <_ZxingStamp>$(_ZxingDir)verified</_ZxingStamp>
